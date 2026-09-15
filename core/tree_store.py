@@ -1,160 +1,174 @@
 """
 tree_store.py
 =============
-点群データとクリップ状態の管理。
+メモリ上の点群と表示状態の管理（docs/data_structure.md §6 のメモリモデル）。
 
-データ構造:
+**2プール構成**。旧実装（ソース -> 全点xyz ＋ 同じ長さのassignment配列）は流用していない。
+点は「未分類プール」か「個体プール」のどちらか一方にだけ存在し、両者は交わらない（§5 不変条件11）。
+
+    未分類プール（ソース単位）              個体プール（個体単位）
+    loaded_sources[sid] = SourcePool(       loaded_trees[tid] = TreePool(
+        xyz      (M,3) float64                 xyz       (K,3) float64
+        local_id (M,)  int32                   source_id (K,)  uint16
+    )                                          local_id  (K,)  int32
+      ↑ assignment == 0 の点のみ           )
+
+- assignment配列そのものはメモリに持たない。未分類プールの点は定義上すべて0であり、
+  個体プールの点は定義上すべてそのtree_idだからである。代わりに保存時の書き戻しに使う
+  local_id（元ソース内での位置）を各プールが持つ（§6.1、§7.2）。
+- ロードされていないソース・個体の情報（名前・点数・未分類%・bbox）は
+  `meta`（現在の世代の目録 `revs/<rev>.json` のキャッシュ）から答えられる。
+  ロード状態と無関係に一覧表示できる。
+
+プールキー（PoolKey）:
 ──────────────────────────────────────
-sources : dict[int, np.ndarray]
-    {1: xyz_array(N,3), ...}  source_id -> xyzデータ
+選択・clip・visible は両プールをまたぐため、`("src", source_id)` / `("tree", tree_id)` の
+タプルを共通キーとして使う。`layer_id()` でシーンのレイヤ名（"src:1" / "tree:12"）に1対1で写る。
 
-source_names : dict[int, str]
-    source_id -> ファイル名（例: "a.las"）。
+編集（§6.4, §6.5）:
+──────────────────────────────────────
+すべての編集は「点をプール間で移動し、`pending` に記録する」形に統一されている。
 
-tree_names : dict[int, str]
-    tree_id -> 個体名。
+    pending: dict[source_id, list[(local_id配列, 新しい個体ID)]]   書き戻すべきassignmentの変更
+    dirty_trees: set[tree_id]                                      書き直すべき個体
 
-tree_assignments : dict[int, np.ndarray]
-    source_id -> sources と同じ長さのint32配列。各点がどの個体に属するかを示す
-    （0=未分類、REMAIN_ID(-1)=remain＝意図的に捨てた点、
-    n>0=個体nに属する）。
-
-source_colors : dict[int, list[float]]
-    source_id -> RGB色（add_source時にPALETTE_COLORSからid順に割り当て）。保存はしない
-    （プロジェクトを開くたびにid順で再割り当てされる）。手動変更はset_source_colorで可能だが
-    実行中のみ（project.jsonには書き出さない）。
-
-tree_colors : dict[int, list[float]]
-    tree_id -> RGB色（create_tree時にPALETTE_COLORSからid順に割り当て）。保存はしない
-    （プロジェクトを開くたびにid順で再割り当てされる）。手動変更はset_tree_colorで可能だが
-    実行中のみ（project.jsonには書き出さない）。
+個体プールが `source_id` / `local_id` を自分で持っているため、**由来ソースをロードしていなくても
+個体の分類をやり直せる**（個体間の点の移動が、ソース側のファイルに触れずに成立する）。
 
 view_state:
-    表示状態一式。パイプライン順（一次出力 → その入力群 → 二次出力 → その追加入力）で定義する。
-
-    visible_indices : dict[int, np.ndarray]          ★ 一次アウトプット
-        実際に表示される点のインデックス。clip_indices を
-        source_visible / tree_visible / height_range でさらに絞り込んだ結果で、
-        _update_visible_indices() により書き込み時に再計算・キャッシュされる。
-        ビュー側はこれを読むだけでよい。
-    clip_indices    : dict[int, np.ndarray]            └─ feeds visible_indices
-        手動で非表示にしていない点のインデックス（未分類/個体所属を問わず全点が対象）。
-        source_id -> インデックス配列。
-        ポリゴンクリップのUndo/リセットはこの集合を直接操作する。
-    clip_history    : deque(maxlen=20)                 └─ feeds visible_indices (Undo用)
-        クリップ前の clip_indices を積んだスタック（Undo用）。
-    source_visible  : dict[int, bool]                  └─ feeds visible_indices
-        source_id -> 表示/非表示。ソースファイルごとの表示トグル用
-        （未分類プールのみに影響し、個体の表示には連動しない）。
-    tree_visible    : dict[int, bool]                  └─ feeds visible_indices
-        tree_id -> 表示/非表示。個体ごとの表示トグル用。
-    height_range    : tuple[float, float] | None       └─ feeds visible_indices
-        表示するZ座標の区間 [z_min, z_max]（両端含む）。Noneなら高さによる絞り込み無し。
-        clip_indices/tree_visible/source_visibleとは独立した追加フィルタとして
-        visible_indices にAND条件で適用される。
-    remain_visible  : bool                              └─ feeds visible_indices
-        remain（tree_assignments==REMAIN_ID）点群の表示/非表示。source_visible/
-        tree_visibleと異なりid別ではなく単一フラグ（全ソース横断で一括）。専用のロック概念は
-        持たない（表示中なら常にselectable_indicesにも含まれる）。
-    selectable_indices : dict[int, np.ndarray]         ★ 二次アウトプット
-        ポリゴン選択の対象にできる点のインデックス。visible_indices を
-        source_locked / tree_locked でさらに絞り込んだ結果で、
-        _update_visible_indices() により同時に再計算・キャッシュされる。
-    source_locked   : dict[int, bool]                  └─ feeds selectable_indices
-        source_id -> ロック中か。ロック中のソースの未分類点はselectable_indicesから
-        除外される（source_visibleと同様、未分類プールのみに影響）。選択できない＝Hide
-        （clip_by_indices_exclude）でも差し引かれないので、結果的に非表示操作から保護される。
-    tree_locked     : dict[int, bool]                  └─ feeds selectable_indices
-        tree_id -> ロック中か。ロック中の個体の点はselectable_indicesから除外される
-        （表示は変わらず、ポリゴン選択の対象外になるだけ）。選択できない＝Hideでも
-        差し引かれないので、結果的に非表示操作から保護される。
-
-
-データ構造例:
 ──────────────────────────────────────
-sources = {
-    1: np.array([[0.0, 0.0, 1.2],
-                  [0.1, 0.0, 1.3],
-                  [0.2, 0.1, 1.5]]),  # shape (3, 3)
-    2: np.array([[5.0, 5.0, 2.0],
-                  [5.1, 5.0, 2.1]]),  # shape (2, 3)
-}
+    visible_indices    : dict[PoolKey, np.ndarray]   ★一次アウトプット（描画が読む）
+        clip_mask を source_visible/tree_visible/height_range で絞った結果。
+        値は「そのプール内の行番号」であり、ソース内のインデックス(local_id)ではない。
+        flatnonzeroはここを組み立てる最後の1回だけで行う（§12.2）。
+    clip_mask          : dict[PoolKey, np.ndarray[bool]]  └─ feeds visible: 手動で隠していない行
+        （長さ＝そのプールの点数のboolマスク。True=表示、1 byte/点。§12.2）
+    clip_history       : deque(maxlen=20)             └─ feeds visible: Hideで除外した行の差分
+    source_visible     : dict[source_id, bool]        └─ feeds visible
+    tree_visible       : dict[tree_id, bool]          └─ feeds visible
+    height_range       : tuple[float,float] | None    └─ feeds visible
+    selectable_indices : dict[PoolKey, np.ndarray]   ★二次アウトプット（ポリゴン選択が読む）
+    source_locked      : dict[source_id, bool]        └─ feeds selectable
+    tree_locked        : dict[tree_id, bool]          └─ feeds selectable
 
-source_names = {1: "a.las", 2: "b.las"}
-
-tree_names = {1: "tree_001"}
-
-tree_assignments = {
-    1: np.array([0, 1, 1], dtype=np.int32),  # 2,3番目がtree_id=1の個体
-    2: np.array([0, 0], dtype=np.int32),
-}
-
-source_colors = {1: [0.31, 0.76, 0.97], 2: [0.65, 0.84, 0.23]}
-
-tree_colors = {1: [1.00, 0.55, 0.26]}
-
-view_state = {
-    "visible_indices": {                          # ★ 一次アウトプット
-        1: np.array([0, 2], dtype=np.int32),
-        2: np.array([0], dtype=np.int32),  # source 2は非表示中
-    },
-    "clip_indices": {                             # └─ feeds visible
-        1: np.array([0, 2], dtype=np.int32),  # 1番目の点は非表示
-        2: np.array([0, 1], dtype=np.int32),
-    },
-    "clip_history": deque([                       # └─ feeds visible (Undo)
-        # 各エントリはHideで「除外したインデックス（差分）」のみ。
-        # Undoは差分をclip_indicesに戻して復元する（全点スナップショットは持たない）
-        {1: np.array([1], dtype=np.int32)},
-        {...},
-         ...
-    ], maxlen=20),
-    "source_visible": {1: True},                  # └─ feeds visible
-    "tree_visible": {1: True},                    # └─ feeds visible
-    "height_range": None,                         # └─ feeds visible
-    "selectable_indices": {                       # ★ 二次アウトプット
-        1: np.array([2], dtype=np.int32),  # 個体1がロック中のため0番目は選択不可
-        2: np.array([0], dtype=np.int32),
-    },
-    "source_locked": {1: False, 2: False},        # └─ feeds selectable
-    "tree_locked": {1: False},                    # └─ feeds selectable
-}
-
+旧実装の「assignmentの値で未分類/個体を振り分けるルックアップテーブル」はプールが最初から
+バケツになったため不要になり、削除した（§6.3）。
 
 関数一覧：
 ──────────────────────────────────────
-[公開メソッド：データ・表示状態の操作API（main.pyから呼ばれる）]
-add_source             ：　ソースを追加（source_id発行、clip_indices/visible_indices/tree_assignmentsを初期化）
-set_source_visible     ：　ソースの表示/非表示を切り替え、visible_indicesを再計算
-set_tree_visible       ：　個体の表示/非表示を切り替え、visible_indicesを再計算
-set_source_locked      ：　ソースのロック状態を切り替え、selectable_indicesを再計算
-set_tree_locked        ：　個体のロック状態を切り替え、selectable_indicesを再計算
-set_height_range       ：　表示するZ座標の区間を設定（Noneで解除）し、visible_indicesを再計算
-clip_by_indices_exclude：　指定インデックス（選択点）を非表示にする＝Hide（Undo用スナップショットを記録）
-undo_clip              ：　直前のクリップ状態に戻す
-reset_clip             ：　全点を表示状態に戻す（clip_historyもクリア）
-create_tree            ：　選択範囲を新しい個体として登録する（tree_assignments/tree_names/view_state["tree_visible"]を更新）
-load_segmentation      ：　保存済みのtree_names/tree_assignmentsを復元する（プロジェクト読込用）
-set_source_color       ：　source_colors[source_id]を手動で変更する
-set_tree_color         ：　tree_colors[tree_id]を手動で変更する
-unclassified_percent   ：　各ソースの未分類点(tree_assignments==0)が占める割合(%)を返す
-transfer_unclassified_to_remain：　指定ソースの未分類点(==0)をすべてremain(REMAIN_ID)に変換する
-revert_remain_to_unclassified：　指定ソースのremain点(==REMAIN_ID)をすべて未分類(0)に戻す
-set_remain_visible     ：　remain点群の表示/非表示を切り替え、visible_indicesを再計算
-remain_counts          ：　各ソースのremain点(tree_assignments==REMAIN_ID)の件数を返す
+[モジュール関数]
+layer_id               ：　PoolKeyをシーンのレイヤ名（"src:1" / "tree:12"）へ変換する
+source_name_key        ：　ソース名の同一性キー（拡張子を落とし大文字小文字を無視、§3.1）
+find_duplicate_sources ：　目録・入力どうしで同名になるファイルを検出する（§3.2）
 
-[内部メソッド（_prefix、クラス内の各操作からのみ呼ばれる）]
-_set_view_flag         ：　view_state["tree_visible"/"source_visible"/"tree_locked"/"source_locked"]の1エントリを設定し、visible_indices/selectable_indicesを再計算する
-_set_clip_indices      ：　view_state["clip_indices"]を置き換え、visible_indicesを再計算する
-_update_visible_indices：　clip_indices を view_state["source_visible"]/view_state["tree_visible"]/tree_assignments/view_state["height_range"] で絞り込み visible_indices を再計算し、さらに view_state["source_locked"]/view_state["tree_locked"] で絞り込み selectable_indices を再計算する
+[カタログ（目録 revs/<rev>.json 由来。ロード状態と無関係に答えられる）]
+TreeStore.open         ：　プロジェクトフォルダを開く（ポインタ → 目録 → 存在確認、v3 §6.1）
+TreeStore.source_names ：　source_id -> ファイル名（property）
+TreeStore.tree_names   ：　tree_id -> 個体名（property）
+TreeStore.unclassified_percent：　各ソースの未分類点の割合(%)。未ロードのソースでも返る
+TreeStore.project_bbox ：　全ソースbboxの合成（カメラ初期化・高さ範囲用）
+TreeStore.loaded_bbox  ：　ロード済みプールのbboxの合成
+TreeStore.visible_bbox ：　ロード済みかつeye ONのプールのbboxの合成（Zoom to Fit用、§5.3）
+TreeStore.add_source   ：　インポート済みソースをmetaに登録しsource_idを発行する（ロードはしない）
+TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §10.1）。
+                          同名は弾く（`find_duplicate_sources`、docs/duplicate_source_plan.md）
+
+[ロード / アンロード（§6.2）]
+TreeStore.load_source  ：　assignment==0 の点だけを未分類プールへ載せる
+TreeStore.unload_source：　未分類プールを破棄する
+TreeStore.load_tree    ：　Trees/<tid>/の3ファイルを個体プールへ載せる
+TreeStore.unload_tree  ：　個体プールを破棄する（未保存の変更があれば拒否）
+TreeStore.is_source_loaded / is_tree_loaded / is_tree_dirty / has_loaded_pools
+TreeStore.pool_xyz     ：　PoolKeyからそのプールのxyzを取り出す
+TreeStore.pool_len     ：　PoolKeyからそのプールの点数を取り出す
+
+[表示状態]
+TreeStore.set_source_visible / set_tree_visible / set_source_locked / set_tree_locked
+TreeStore.set_height_range     ：　表示するZ区間を設定（Noneで解除）
+TreeStore.clip_by_indices_exclude：　指定行を非表示にする＝Hide（差分をUndo履歴へ積む）
+TreeStore.undo_clip / reset_clip
+
+[編集（§6.4）]
+TreeStore.create_tree  ：　選択点を両プールから抜き取り、新しい個体プールへ移す
+TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない、§7.5）
+TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（docs/unassign_tree_plan.md, v3 §5.7）
+TreeStore.set_source_color / set_tree_color
+
+[保存（v3 §5）]
+TreeStore.has_unsaved_changes：　pending / dirty_trees が空でないか
+TreeStore.save         ：　dirty_treesの全書き換え → pendingのassignment書き戻し → 目録 → ポインタ
+                          の順に新しい世代を1つ作る（v3 §5.2）。既存ファイルには一切触れない
+
+[内部メソッド]
+TreeStore._commit_generation：　目録を書きポインタを置換して新しい世代を確定させる（v3 §5.2手順4-5）。
+                          _unassigned_tree_snapshotがあればprev_cat側にだけ一時的に戻す
+                          （unassign_treeが削除した個体をGCから1世代だけ保護するため）
+TreeStore._collect_garbage：　2世代から参照されない版を削除する（v3 §5.4。失敗は無視する）
+TreeStore._sync_catalog ：　metaに載っている全ソース・個体の色と表示フラグを初期化する
+TreeStore._record_pending：　pendingに (local_id配列, 新tree_id) を1件積む
+TreeStore._shrink_source_pool / _shrink_tree_pool：　プールから行を抜き、clip_maskを縮小する
+TreeStore._shrink_clip_mask：　行削除に伴いclip_maskを新しい行番号へ縮小する（keepで引くだけ、§12.2）
+TreeStore._update_visible_indices：　プール単位でvisible_indices/selectable_indicesを再計算する
 """
 
 from __future__ import annotations
+
 from collections import deque
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Callable
+
 import numpy as np
 
+from core import project_store as ps
+from core.project_store import Catalog, SourceEntry, TreeEntry
 
-REMAIN_ID = -1       # 意図的に捨てた点（noise/floating）を示す特殊な個体ID
+
+class ProjectPointerMissingError(Exception):
+    """project.jsonが無い（または壊れている）が、revs/に目録が残っている場合（v3 §6.3）。
+
+    ポインタは再生成できるが、**自動では書き込まず可否をユーザーに確認する**と決まって
+    いるため、TreeStore側では再生成せずこの例外で呼び出し側（GUI）へ委ねる。
+    `latest_rev`は連番が最大の目録＝現在の世代とみなすべきrev ID。
+    """
+
+    def __init__(self, latest_rev: str):
+        super().__init__(
+            f"project.json が見つかりません。目録 {latest_rev} から再生成できます。"
+        )
+        self.latest_rev = latest_rev
+
+
+class ProjectRefsMissingError(Exception):
+    """目録が参照するファイルが実在しない（不変条件12違反、v3 §6.2）。
+
+    `prev_rev`（＝目録のparent）で開き直せる可能性があるため、呼び出し側が
+    「1つ前の世代で開く / 中止」を選べるように両方を持たせる（§6.1 手順4）。
+    """
+
+    def __init__(self, rev: str, missing: list[str], prev_rev: str | None):
+        super().__init__(
+            f"世代 {rev} が参照するファイルが {len(missing)} 件見つかりません。"
+        )
+        self.rev = rev
+        self.missing = missing
+        self.prev_rev = prev_rev
+
+
+class DuplicateSourceNameError(ValueError):
+    """同名のソースが生じるため、1ファイルも書かずにインポートを中止した
+    （docs/duplicate_source_plan.md §3.3）。
+
+    `ValueError`を継承するのは、`import_las_files`の未保存ガードが既に`ValueError`を
+    投げており、呼び出し側の`except`の粒度を変えないため。メッセージの本文（1件ずつの
+    列挙）はGUIの関心事なのでここでは組み立てず、`duplicates`を持たせるだけにする。
+    """
+
+    def __init__(self, duplicates: list["DuplicateSource"]):
+        super().__init__(
+            f"同名のソースがあるためインポートを中止しました（{len(duplicates)} 件）。"
+        )
+        self.duplicates = duplicates
 
 
 PALETTE_COLORS: list[list[float]] = [
@@ -175,45 +189,494 @@ PALETTE_COLORS: list[list[float]] = [
     [0.48, 0.80, 0.78],  # 15 #7ACDC6
 ]
 
+POOL_SOURCE = "src"
+POOL_TREE = "tree"
+
+PoolKey = tuple[str, int]  # ("src", source_id) / ("tree", tree_id)
+
+_GATHER_CHUNK = 1_000_000  # ソースロード時のgatherチャンク（一時バッファを24MBに抑える）
+
+
+def layer_id(key: PoolKey) -> str:
+    """PoolKeyをシーンのレイヤ名へ変換する（("src",1) -> "src:1"）。"""
+    kind, ident = key
+    return f"{kind}:{ident}"
+
+
+def source_name_key(name: str | Path) -> str:
+    """ソース名の同一性キー。拡張子を落とし、大文字小文字を無視する
+    （docs/duplicate_source_plan.md §2.2, §3.1）。`a.las` / `a.laz` / `A.LAS` / `a`
+    はすべて `"a"` に写る。
+    """
+    return Path(name).stem.casefold()
+
+
+@dataclass(frozen=True)
+class DuplicateSource:
+    """インポートを弾かれた入力ファイル1件と、その衝突相手（docs/duplicate_source_plan.md §3.2）。"""
+    path: Path        # 弾かれた入力ファイル
+    conflict: str     # 衝突相手の名前（目録のname、または選択内で先に現れたファイル名）
+    in_catalog: bool  # True: 目録との衝突 / False: 今回選択したファイル同士の衝突
+
+
+def find_duplicate_sources(
+    paths: list[str | Path], source_names: dict[int, str],
+) -> list["DuplicateSource"]:
+    """同名になる入力ファイルを入力順に返す。空リストなら重複は無い
+    （docs/duplicate_source_plan.md §3.2）。`TreeStore`に依存しない純関数。
+
+    - 目録との衝突を先に見る。目録にも選択内にも相手がいる場合は目録側を理由とする
+    - 選択内では最初に現れたものを正とし、2つ目以降を重複として報告する
+    - 目録側が既に同名を2行持っていても落ちない（`setdefault`で最初の名前を相手にする）
+    - 入力順を保つ
+
+    Parameters
+    ----------
+    source_names : 現在の目録の {source_id: name}（`TreeStore.source_names`）
+    """
+    catalog_by_key: dict[str, str] = {}
+    for name in source_names.values():
+        catalog_by_key.setdefault(source_name_key(name), name)
+
+    duplicates: list[DuplicateSource] = []
+    batch_by_key: dict[str, Path] = {}
+    for p in paths:
+        path = Path(p)
+        key = source_name_key(path.name)
+        catalog_conflict = catalog_by_key.get(key)
+        if catalog_conflict is not None:
+            duplicates.append(DuplicateSource(path=path, conflict=catalog_conflict, in_catalog=True))
+            continue
+        batch_conflict = batch_by_key.get(key)
+        if batch_conflict is not None:
+            duplicates.append(DuplicateSource(path=path, conflict=batch_conflict.name, in_catalog=False))
+            continue
+        batch_by_key[key] = path
+    return duplicates
+
+
+def _bbox_of(xyz: np.ndarray) -> ps.BBox:
+    if len(xyz) == 0:
+        return ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    return (tuple(float(v) for v in xyz.min(axis=0)),
+            tuple(float(v) for v in xyz.max(axis=0)))
+
+
+def _combine_bboxes(bboxes: list[ps.BBox]) -> tuple[np.ndarray, np.ndarray] | None:
+    if not bboxes:
+        return None
+    lo = np.min(np.array([b[0] for b in bboxes], dtype=np.float64), axis=0)
+    hi = np.max(np.array([b[1] for b in bboxes], dtype=np.float64), axis=0)
+    return lo, hi
+
+
+@dataclass
+class SourcePool:
+    """未分類プール（§6.1）。assignment == 0 の点のみを持つ。"""
+    xyz: np.ndarray       # (M,3) float64
+    local_id: np.ndarray  # (M,)  int32  由来ソース内でのインデックス
+
+
+@dataclass
+class TreePool:
+    """個体プール（§6.1）。Trees/<tid>/ の3ファイルをそのまま載せたもの。"""
+    xyz: np.ndarray        # (K,3) float64
+    source_id: np.ndarray  # (K,)  uint16
+    local_id: np.ndarray   # (K,)  int32
+
 
 class TreeStore:
 
-    def __init__(self):
-        self.sources: dict[int, np.ndarray] = {}
-        self.source_names: dict[int, str] = {}       # source_id -> ファイル名
-        self.tree_assignments: dict[int, np.ndarray] = {}    # source_id -> 各点の所属個体ID（0=未分類）
-        self.tree_names: dict[int, str] = {}         # tree_id -> 個体名
-        self.source_colors: dict[int, list[float]] = {}  # source_id -> RGB色
-        self.tree_colors: dict[int, list[float]] = {}    # tree_id -> RGB色
+    def __init__(self, folder: str | Path | None = None, meta: Catalog | None = None):
+        self.folder: Path | None = Path(folder) if folder is not None else None
+        # 現在の世代の目録。`meta.rev`が現在の世代、各エントリの`ref`がその版（v3 §4.2）
+        self.meta: Catalog = meta if meta is not None else ps.empty_catalog(ps.UNWRITTEN_REF)
+        # ゴミ回収が見つけた、どちらの目録にも載っていないraw/のsid（削除せず報告のみ、v3 §5.4）
+        self.orphan_raw_source_ids: list[int] = []
+        # unassign_treeがmeta.treesから即座に取り除いた個体のエントリ（tree_id -> 削除前のTreeEntry）。
+        # self.meta.treesの削除はここでしか起きない。削除を直接self.meta.treesへ反映すると、
+        # 次に_commit_generationが呼ばれたとき（このメソッド自身の即時コミット経路でも、
+        # 後続のsave()経由でも）prev_cat（=self.meta）も同じオブジェクトなので既に削除済みに
+        # なってしまい、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを見失って
+        # 実体をその場で消してしまう（docs/unassign_tree_plan.md §2の「戻せるのは1世代だけ」が
+        # 壊れる）。ここに退避しておき、_commit_generationがprev_cat側にだけ一時的に
+        # 戻してからGCへ渡す（new_cat側には反映しないので削除自体は正しく効く）
+        self._unassigned_tree_snapshot: dict[int, TreeEntry] = {}
+
+        self.loaded_sources: dict[int, SourcePool] = {}
+        self.loaded_trees: dict[int, TreePool] = {}
+
+        self.source_colors: dict[int, list[float]] = {}
+        self.tree_colors: dict[int, list[float]] = {}
+
+        # 未保存の変更（§6.5）。保存完了時にクリアする
+        self.pending: dict[int, list[tuple[np.ndarray, int]]] = {}
+        self.dirty_trees: set[int] = set()
 
         self.view_state: dict = {
-            "visible_indices": {},     # ★一次アウトプット: clip+visible flags+height から導出（都度更新）
-            "clip_indices": {},        #   └─ feeds visible: 手動非表示でない点のインデックス
-            "clip_history": deque(maxlen=20),  #   └─ clip_indices の Undo 履歴
-            "source_visible": {},     #   └─ feeds visible: source_id -> 表示/非表示
-            "tree_visible": {},       #   └─ feeds visible: tree_id -> 表示/非表示
-            "height_range": None,     #   └─ feeds visible: (z_min, z_max) | None
-            "remain_visible": True,   #   └─ feeds visible: remain(-1)点群の表示/非表示（一括）
-            "selectable_indices": {},  # ★二次アウトプット: visible_indices + lock flags から導出（都度更新）
-            "source_locked": {},      #   └─ feeds selectable: source_id -> ロック中か
-            "tree_locked": {},        #   └─ feeds selectable: tree_id -> ロック中か
+            "visible_indices": {},      # ★一次アウトプット: dict[PoolKey, np.ndarray]
+            "clip_mask": {},            #   └─ feeds visible: 手動で隠していない行のboolマスク（§12.2）
+            "clip_history": deque(maxlen=20),  #   └─ feeds visible: Hideの差分（Undo用）
+            "source_visible": {},       #   └─ feeds visible: source_id -> 表示/非表示
+            "tree_visible": {},         #   └─ feeds visible: tree_id -> 表示/非表示
+            "height_range": None,       #   └─ feeds visible: (z_min, z_max) | None
+            "selectable_indices": {},   # ★二次アウトプット: dict[PoolKey, np.ndarray]
+            "source_locked": {},        #   └─ feeds selectable
+            "tree_locked": {},          #   └─ feeds selectable
         }
 
+        self._sync_catalog()
+
     # ──────────────────────────────────────
-    # ソース管理
+    # カタログ（project.json由来。ロード状態と無関係）
     # ──────────────────────────────────────
 
-    def add_source(self, name: str, xyz: np.ndarray) -> int:
-        source_id = len(self.source_names) + 1
-        self.source_names[source_id] = name
-        self.sources[source_id] = xyz.astype(np.float64)
-        self.tree_assignments[source_id] = np.zeros(len(xyz), dtype=np.int32)
-        self.source_colors[source_id] = list(PALETTE_COLORS[(source_id - 1) % len(PALETTE_COLORS)])
-        self.view_state["source_visible"][source_id] = True
-        self.view_state["source_locked"][source_id] = False
-        self.view_state["clip_indices"][source_id] = np.arange(len(xyz), dtype=np.int32)
-        self._update_visible_indices()
+    @classmethod
+    def open(cls, folder: str | Path, rev: str | None = None) -> "TreeStore":
+        """プロジェクトフォルダを開く（v3 §6.1: ポインタ → 目録 → 存在確認 → ゴミ回収）。
+
+        v3では保存が既存ファイルに触れずコミット点も1つしかないため、中断した保存の
+        復旧処理（v2のマニフェスト方式）は不要になった。読むのは`project.json`と
+        目録の2ファイルだけで、**点データは1バイトも読まない**（遅延ロード、§6.1手順6）。
+
+        Parameters
+        ----------
+        rev : Noneなら`project.json`が指す世代を開く。rev IDを渡すとポインタを読まずに
+            その世代を開く（§6.1手順4の「1つ前の世代で開く」と、§6.3のポインタ再生成）。
+
+        Raises
+        ------
+        ps.UnsupportedProjectVersionError : json_versionが3以外（旧形式を含む、§8）
+        ProjectPointerMissingError : project.jsonは無いが目録は残っている（§6.3）
+        ProjectRefsMissingError : 目録が参照するファイルが実在しない（§6.2）
+        """
+        folder = Path(folder)
+
+        from_pointer = rev is None
+        if from_pointer:
+            if not (folder / ps.PROJECT_JSON_NAME).exists():
+                latest = ps.find_latest_rev(folder)
+                if latest is not None:
+                    # ポインタだけを失った状態。再生成の可否はユーザーが決める（§6.3）
+                    raise ProjectPointerMissingError(latest)
+                # 目録も無い＝新しいフォルダ。最初の世代を作って開く
+                cat = ps.empty_catalog(ps.new_rev_id(None))
+                ps.commit_catalog(folder, cat, prev_rev=None)
+                return cls(folder, cat)
+            try:
+                rev = ps.load_pointer(folder).rev
+            except ps.UnsupportedProjectVersionError:
+                raise  # 旧形式は再生成の対象ではない。必ずエラーで中止する（§8）
+            except Exception:
+                # project.jsonが壊れている。中身が読めない以上、無いのと同じ扱い（§6.1手順1）
+                rev = None
+
+        try:
+            cat = ps.load_catalog(folder, rev) if rev is not None else None
+        except OSError:
+            cat = None  # ポインタが指す目録が読めない
+        if cat is None:
+            latest = ps.find_latest_rev(folder) if from_pointer else None
+            if latest is None:
+                raise FileNotFoundError(
+                    f"目録が読めません（rev={rev}）。revs/ に目録が残っていません。"
+                )
+            raise ProjectPointerMissingError(latest)
+
+        missing = ps.check_refs(folder, cat)
+        if missing:
+            raise ProjectRefsMissingError(rev=cat.rev, missing=missing, prev_rev=cat.parent)
+
+        store = cls(folder, cat)
+        store._collect_garbage(store._load_parent_catalog())
+        return store
+
+    def _load_parent_catalog(self) -> Catalog | None:
+        """1つ前の世代の目録を読む。無い/読めない場合はNone。
+
+        ポインタの`prev_rev`ではなく目録の`parent`から辿る。両者は必ず一致し（§4.2）、
+        目録は自己記述的なのでポインタが古くても正しい親に行き着く。
+        """
+        if self.folder is None or self.meta.parent is None:
+            return None
+        try:
+            return ps.load_catalog(self.folder, self.meta.parent)
+        except Exception:
+            return None
+
+    def _sync_catalog(self):
+        """metaに載っている全ソース・個体について、色と表示/ロックフラグを初期化する。
+
+        色は§3.2のとおり保存しないため、毎回PALETTE_COLORSからid順に割り当てる。
+        表示/ロック状態も保存しないため、常に「全表示・ロック無し」で開始する。
+        """
+        for source_id in self.meta.sources:
+            self._init_source_state(source_id)
+        for tree_id in self.meta.trees:
+            self._init_tree_state(tree_id)
+
+    def _init_source_state(self, source_id: int):
+        self.source_colors.setdefault(
+            source_id, list(PALETTE_COLORS[(source_id - 1) % len(PALETTE_COLORS)]))
+        self.view_state["source_visible"].setdefault(source_id, True)
+        self.view_state["source_locked"].setdefault(source_id, False)
+
+    def _init_tree_state(self, tree_id: int):
+        self.tree_colors.setdefault(
+            tree_id, list(PALETTE_COLORS[(tree_id - 1) % len(PALETTE_COLORS)]))
+        self.view_state["tree_visible"].setdefault(tree_id, True)
+        self.view_state["tree_locked"].setdefault(tree_id, False)
+
+    @property
+    def source_names(self) -> dict[int, str]:
+        return {sid: s.name for sid, s in self.meta.sources.items()}
+
+    @property
+    def tree_names(self) -> dict[int, str]:
+        return {tid: t.name for tid, t in self.meta.trees.items()}
+
+    def unclassified_percent(self) -> dict[int, float]:
+        """各ソースについて未分類点の割合(%)を返す。metaのキャッシュから算出するため
+        ソースがロードされていなくても答えられる（§3.1 n_assigned）。"""
+        result = {}
+        for source_id, s in self.meta.sources.items():
+            result[source_id] = (
+                0.0 if s.n_points == 0
+                else float(s.n_points - s.n_assigned) / s.n_points * 100
+            )
+        return result
+
+    def project_bbox(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """全ソースbboxの合成（min, max）。ソースが1つも無ければNone。"""
+        return _combine_bboxes([s.bbox for s in self.meta.sources.values()])
+
+    def loaded_bbox(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """ロード済みのソース・個体のbboxの合成（min, max）。npyは読まない（§11.4）。"""
+        bboxes = [self.meta.sources[sid].bbox for sid in self.loaded_sources
+                  if sid in self.meta.sources]
+        bboxes += [self.meta.trees[tid].bbox for tid in self.loaded_trees
+                   if tid in self.meta.trees]
+        return _combine_bboxes(bboxes)
+
+    def visible_bbox(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """ロード済みかつeye ONのプールのbboxの合成（min, max）。npyは読まない（§11.4と同じ原則）。
+
+        目録のbboxはプール全体の範囲なので、Height Clipやポリゴンクリップ（clip_mask）は
+        反映されない。実際に描かれている点より枠がやや大きく出ることがあるが、
+        npyを読まないための意図的な妥協である（v3 §5.3）。
+        """
+        bboxes = [self.meta.sources[sid].bbox for sid in self.loaded_sources
+                  if sid in self.meta.sources and self.view_state["source_visible"].get(sid, True)]
+        bboxes += [self.meta.trees[tid].bbox for tid in self.loaded_trees
+                   if tid in self.meta.trees and self.view_state["tree_visible"].get(tid, True)]
+        return _combine_bboxes(bboxes)
+
+    def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str) -> int:
+        """インポート済みのソースをmetaへ登録しsource_idを発行する。
+
+        xyzは受け取らない。インポートの出口は raw/Sources/NNNN/xyz.npy であり、
+        インポートは常にアンロード状態で完了する（§11.3 / v3 §10.1）。
+        `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §4.3）。
+        """
+        source_id = self.meta.next_source_id
+        self.meta.next_source_id += 1
+        self.meta.sources[source_id] = SourceEntry(
+            name=name, ref=ref, n_points=int(n_points), n_assigned=0, bbox=bbox,
+        )
+        self._init_source_state(source_id)
         return source_id
+
+    def import_las_files(
+        self,
+        paths: list[str | Path],
+        on_file: Callable[[int, Path], None] | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> list[int]:
+        """複数のLASを**まとめて1つの世代**としてインポートする（v3 §10.1）。
+
+        手順は §10.1 のとおり: rev IDを1つ採番 → 各LASを
+        `raw/Sources/<sid>/xyz.npy` と `data/Sources/<sid>/<rev>/assignment.npy` へ書く
+        → 目録に全ソースを足して `revs/<rev>.json` を書く → `project.json` を置換
+        （★コミット点）→ ゴミ回収。**インポートは常にアンロード状態で完了する**ので、
+        3Dビューには何も出ず、目録に行が増えるだけである。
+
+        途中で失敗した場合、`project.json` は元のままなので書きかけのファイルは
+        どちらの目録にも載らない孤児になる（`data/`側は次のゴミ回収で消え、`raw/`側は
+        報告のみ）。メモリ側も呼び出し前の状態へ巻き戻すので、ディスクと食い違わない。
+        やり直しは同じ`sid`が再発行されるが、`import_las_to_npy`が
+        「目録に無いsidの`raw/`」だけを回収するので成功する（§10.1）。
+
+        未保存の変更があるときは実行できない。目録には新しい個体の`ref`（保存されるまで
+        `UNWRITTEN_REF`）やnpyより先に進んだサマリが載っており、それをコミットすると
+        不変条件12を破るためである（設計書に規定が無いための実装上の判断）。
+
+        同名（拡張子を落とし大文字小文字を無視したキー、`source_name_key`）になる
+        ファイルは1件でもあれば全件中止する（`DuplicateSourceNameError`）。目録との
+        衝突・今回選択したファイル同士の衝突のどちらも対象。rev IDの採番より前に
+        検査するので、1ファイルも書かず世代も作らない（docs/duplicate_source_plan.md §3, §4.1）。
+
+        Parameters
+        ----------
+        on_file : callable(index, path), optional  … 各ファイルの読み込み開始時に呼ぶ
+        on_progress : callable(points_done, points_total), optional … 現在のファイルの進捗
+
+        Returns
+        -------
+        発行した source_id のリスト（入力の順）
+        """
+        folder = self._require_folder()
+        if self.has_unsaved_changes():
+            raise ValueError(
+                "未保存の変更があります。LASのインポートの前に保存してください。"
+            )
+
+        duplicates = find_duplicate_sources(paths, self.source_names)
+        if duplicates:
+            raise DuplicateSourceNameError(duplicates)
+
+        rev = ps.new_rev_id(self.meta.rev)
+        saved_sources = dict(self.meta.sources)
+        saved_next_source_id = self.meta.next_source_id
+        added: list[int] = []
+        try:
+            for i, p in enumerate(paths):
+                path = Path(p)
+                if on_file is not None:
+                    on_file(i, path)
+                # 出力先のパスにidが要るので、発行前のidを先に見る（add_sourceが同じidを
+                # 発行することを確認してから使う）。この時点でsidは目録に無いため、
+                # 中断したインポートの残骸があれば import_las_to_npy が回収する
+                source_id = self.meta.next_source_id
+                info = ps.import_las_to_npy(
+                    path, folder, self.meta, source_id, rev, on_progress=on_progress,
+                )
+                assigned = self.add_source(path.name, info["n_points"], info["bbox"], ref=rev)
+                assert assigned == source_id
+                added.append(source_id)
+
+            prev_cat = self._commit_generation(rev)
+        except Exception:
+            # ディスクは何も確定していない。メモリも呼び出し前の状態へ戻す
+            self.meta.sources = saved_sources
+            self.meta.next_source_id = saved_next_source_id
+            raise
+
+        self._collect_garbage(prev_cat)
+        return added
+
+    # ──────────────────────────────────────
+    # ロード / アンロード（§6.2）
+    # ──────────────────────────────────────
+
+    def _require_folder(self) -> Path:
+        if self.folder is None:
+            raise RuntimeError("プロジェクトフォルダが開かれていません")
+        return self.folder
+
+    def is_source_loaded(self, source_id: int) -> bool:
+        return source_id in self.loaded_sources
+
+    def is_tree_loaded(self, tree_id: int) -> bool:
+        return tree_id in self.loaded_trees
+
+    def is_tree_dirty(self, tree_id: int) -> bool:
+        return tree_id in self.dirty_trees
+
+    def has_loaded_pools(self) -> bool:
+        return bool(self.loaded_sources or self.loaded_trees)
+
+    def pool_xyz(self, key: PoolKey) -> np.ndarray:
+        kind, ident = key
+        pool = self.loaded_sources[ident] if kind == POOL_SOURCE else self.loaded_trees[ident]
+        return pool.xyz
+
+    def pool_len(self, key: PoolKey) -> int:
+        return len(self.pool_xyz(key))
+
+    def load_source(self, source_id: int):
+        """assignment.npyを読み、==0 の点のxyzだけを未分類プールへ載せる（§6.2）。
+
+        xyz.npyはmmapで開いてチャンクごとにgatherするため、ディスクからは全域を読むが
+        **メモリに残るのは未分類点だけ**になる。
+
+        未保存のpendingがあるソースでは、ディスクのassignment.npyがまだ古い。そのまま
+        ==0 を取ると既に個体へ移した点が未分類プールに再出現し、不変条件11（2プールが
+        交わらない）を破るため、pendingを先に適用してから ==0 を取る。
+        """
+        if source_id in self.loaded_sources:
+            return
+        folder = self._require_folder()
+
+        assignment = np.asarray(
+            ps.load_source_assignment(folder, self.meta, source_id)).copy()
+        for local_ids, tid in self.pending.get(source_id, []):
+            assignment[local_ids] = tid
+
+        local_id = np.flatnonzero(assignment == 0).astype(np.int32)
+        mm = ps.load_source_xyz(folder, source_id, mmap=True)
+        xyz = np.empty((len(local_id), 3), dtype=np.float64)
+        for s in range(0, len(local_id), _GATHER_CHUNK):
+            xyz[s:s + _GATHER_CHUNK] = mm[local_id[s:s + _GATHER_CHUNK]]
+        del mm  # mmapのファイルハンドルを掴み続けない（§7.2のWindows注意）
+
+        self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id)
+        self._init_source_state(source_id)
+        self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
+            np.ones(len(xyz), dtype=bool)
+        self.view_state["clip_history"].clear()  # プール構成が変わるため（§11.5）
+        self._update_visible_indices()
+
+    def unload_source(self, source_id: int):
+        """未分類プールを破棄する。ディスクアクセスも他プールへの移動も発生しない（§6.2）。
+
+        そのソースにpendingが残っていても失われない（pendingはプールと独立に保持され、
+        次回の保存で書き戻される）。
+        """
+        if source_id not in self.loaded_sources:
+            return
+        del self.loaded_sources[source_id]
+        self.view_state["clip_mask"].pop((POOL_SOURCE, source_id), None)
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+
+    def load_tree(self, tree_id: int):
+        """Trees/<tid>/ の3ファイルをそのまま個体プールへ載せる（§6.2）。"""
+        if tree_id in self.loaded_trees:
+            return
+        folder = self._require_folder()
+        xyz, source_id_arr, local_id_arr = ps.load_tree_arrays(folder, self.meta, tree_id)
+        self.loaded_trees[tree_id] = TreePool(
+            xyz=np.ascontiguousarray(xyz, dtype=np.float64),
+            source_id=np.ascontiguousarray(source_id_arr, dtype=np.uint16),
+            local_id=np.ascontiguousarray(local_id_arr, dtype=np.int32),
+        )
+        self._init_tree_state(tree_id)
+        self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
+            np.ones(len(xyz), dtype=bool)
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+
+    def unload_tree(self, tree_id: int):
+        """個体プールを破棄する。
+
+        個体プールはメモリが唯一の真値なので、未保存の変更（dirty_trees）がある個体を
+        破棄すると変更が失われる。その場合は破棄せずValueErrorを送出する（§11.5）。
+        """
+        if tree_id not in self.loaded_trees:
+            return
+        if tree_id in self.dirty_trees:
+            raise ValueError(
+                f"個体 {self.meta.trees[tree_id].name} には未保存の変更があります。"
+                "先に保存してください。"
+            )
+        del self.loaded_trees[tree_id]
+        self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+
+    # ──────────────────────────────────────
+    # 表示状態（§6.3）
+    # ──────────────────────────────────────
 
     def set_source_visible(self, source_id: int, visible: bool):
         self._set_view_flag("source_visible", source_id, visible)
@@ -232,226 +695,466 @@ class TreeStore:
         self.view_state["height_range"] = height_range
         self._update_visible_indices()
 
-    def set_remain_visible(self, visible: bool):
-        """remain（範囲外）点群（tree_assignments==REMAIN_ID）の表示/非表示を一括で切り替える。"""
-        self.view_state["remain_visible"] = visible
-        self._update_visible_indices()
-
-    # ──────────────────────────────────────
-    # 表示状態の再計算
-    # ──────────────────────────────────────
-
     def _set_view_flag(self, category: str, key, value: bool):
-        """view_state[category][key] = value を設定し、visible_indices/selectable_indices を再計算する。
-        category は "tree_visible"/"source_visible"/"tree_locked"/"source_locked" のいずれか。
-        この関数を経由しない直接書き込みは禁止（visible_indices/selectable_indicesとの不整合を防ぐ）。"""
+        """view_state[category][key] = value を設定し、派生インデックスを再計算する。
+        この関数を経由しない直接書き込みは禁止（visible/selectableとの不整合を防ぐ）。"""
         self.view_state[category][key] = value
         self._update_visible_indices()
 
-    def _set_clip_indices(self, new_clip_indices: dict[int, np.ndarray]):
-        """view_state["clip_indices"] を新しい辞書で置き換え、visible_indices を再計算する。
-        この関数を経由しない直接書き込みは禁止（visible_indicesとの不整合を防ぐ）。"""
-        self.view_state["clip_indices"] = new_clip_indices
-        self._update_visible_indices()
-
     def _update_visible_indices(self):
-        """clip_indices を view_state["source_visible"] / view_state["tree_visible"] / tree_assignments /
-        view_state["height_range"] で絞り込み、visible_indices を再計算する。さらに
-        view_state["source_locked"] / view_state["tree_locked"] で絞り込み、selectable_indices を再計算する。"""
+        """プール単位で visible_indices / selectable_indices を再計算する。
+
+        プールが最初からバケツに分かれているため、旧実装のような
+        「assignmentの値で振り分けるルックアップテーブル」は不要（§6.3）。
+
+        clip_maskはboolマスクのまま保持し、flatnonzeroはここで1回だけ行う（§12.2）。
+        """
         height_range = self.view_state.get("height_range")
-        result = {}
-        selectable = {}
+        clip_mask = self.view_state["clip_mask"]
+        visible: dict[PoolKey, np.ndarray] = {}
+        selectable: dict[PoolKey, np.ndarray] = {}
 
-        # tree_assignmentsの値 {REMAIN_ID(-1), 0(未分類), 1..T(個体)} を `ids + 1` で
-        # 参照するルックアップテーブル。個体ごとの全点比較ループ（O(個体数×N)）を
-        # 1回のgather（O(N)）に置き換える。
-        #   index 0     : remain（全ソース共通。remainにロックはない）
-        #   index 1     : 未分類（source_visible/source_lockedをソース毎に差し替え）
-        #   index tid+1 : 個体tid
-        max_id = max(self.tree_names, default=0)
-        vis_lut = np.zeros(max_id + 2, dtype=bool)
-        sel_lut = np.ones(max_id + 2, dtype=bool)
-        vis_lut[0] = self.view_state.get("remain_visible", True)
-        for tree_id in self.tree_names:
-            vis_lut[tree_id + 1] = self.view_state["tree_visible"].get(tree_id, True)
-            sel_lut[tree_id + 1] = not self.view_state["tree_locked"].get(tree_id, False)
-
-        for source_id in self.sources:
-            clip = self.view_state["clip_indices"].get(source_id)
-            if clip is None or len(clip) == 0:
-                continue
-            ids = self.tree_assignments[source_id][clip]
-            vis_lut[1] = self.view_state["source_visible"].get(source_id, True)
-            sel_lut[1] = not self.view_state["source_locked"].get(source_id, False)
-            lut_idx = ids + 1
-            mask = vis_lut[lut_idx]
+        def _add(key: PoolKey, xyz: np.ndarray, shown: bool, unlocked: bool):
+            mask = clip_mask.get(key)
+            if mask is None or not shown or not mask.any():
+                return
+            idx = np.flatnonzero(mask)
             if height_range is not None:
-                z = self.sources[source_id][clip, 2]
-                mask &= (z >= height_range[0]) & (z <= height_range[1])
-            if mask.any():
-                result[source_id] = clip[mask].astype(np.int32)
+                z = xyz[idx, 2]
+                idx = idx[(z >= height_range[0]) & (z <= height_range[1])]
+            if len(idx) == 0:
+                return
+            visible[key] = idx
+            if unlocked:
+                selectable[key] = idx
 
-                lock_mask = mask & sel_lut[lut_idx]
-                if lock_mask.any():
-                    selectable[source_id] = clip[lock_mask].astype(np.int32)
-        self.view_state["visible_indices"] = result
+        for source_id, pool in self.loaded_sources.items():
+            _add((POOL_SOURCE, source_id), pool.xyz,
+                 self.view_state["source_visible"].get(source_id, True),
+                 not self.view_state["source_locked"].get(source_id, False))
+        for tree_id, pool in self.loaded_trees.items():
+            _add((POOL_TREE, tree_id), pool.xyz,
+                 self.view_state["tree_visible"].get(tree_id, True),
+                 not self.view_state["tree_locked"].get(tree_id, False))
+
+        self.view_state["visible_indices"] = visible
         self.view_state["selectable_indices"] = selectable
 
     # ──────────────────────────────────────
     # クリップ操作
     # ──────────────────────────────────────
 
-    def clip_by_indices_exclude(self, excluded: dict[int, np.ndarray]):
-        """指定インデックスを非表示にする（選択範囲を除外）。
+    def clip_by_indices_exclude(self, excluded: dict[PoolKey, np.ndarray]):
+        """指定行を非表示にする（選択範囲を除外）＝Hide。
 
-        減算はソート系(setdiff1d)ではなくscatterマスクで行う（O(N)、clipは昇順なので
-        結果も昇順のまま）。Undo履歴にはclip_indices全体のコピーではなく
-        「実際に除外したインデックス（差分）」だけを積む — 全点コピーだと
-        大規模点群で履歴20件が数GBに膨らむため。
+        clip_maskはプールごとのboolマスク（True=表示、§12.2）。除外はマスクへの
+        scatter書き込みだけで済む。Undo履歴にはマスク全体ではなく
+        「実際に除外した行（差分）」だけを積む。
         """
-        delta = {}
-        new_clip = dict(self.view_state["clip_indices"])
-        for source_id, ex_indices in excluded.items():
-            clip = new_clip.get(source_id)
-            if clip is None or len(ex_indices) == 0:
+        delta: dict[PoolKey, np.ndarray] = {}
+        clip_mask = self.view_state["clip_mask"]
+        for key, ex_indices in excluded.items():
+            mask = clip_mask.get(key)
+            if mask is None or len(ex_indices) == 0:
                 continue
-            ex_mask = np.zeros(len(self.sources[source_id]), dtype=bool)
-            ex_mask[ex_indices] = True
-            keep = ~ex_mask[clip]
-            removed = clip[~keep]
+            ex_indices = np.asarray(ex_indices)
+            removed = ex_indices[mask[ex_indices]]  # 実際に消えた分だけを履歴へ
             if len(removed) == 0:
                 continue
-            delta[source_id] = removed
-            new_clip[source_id] = clip[keep]
+            delta[key] = removed
+            mask[removed] = False
         self.view_state["clip_history"].append(delta)
-        self._set_clip_indices(new_clip)
+        self._update_visible_indices()
 
     def undo_clip(self) -> bool:
-        """1つ前の状態に戻す。戻れたらTrue。
-
-        履歴の差分（除外したインデックス）を現在のclip_indicesに戻して復元する。
-        """
+        """1つ前の状態に戻す。戻れたらTrue。"""
         if not self.view_state["clip_history"]:
             return False
         delta = self.view_state["clip_history"].pop()
-        new_clip = dict(self.view_state["clip_indices"])
-        for source_id, removed in delta.items():
-            keep = np.zeros(len(self.sources[source_id]), dtype=bool)
-            cur = new_clip.get(source_id)
-            if cur is not None:
-                keep[cur] = True
-            keep[removed] = True
-            new_clip[source_id] = np.flatnonzero(keep).astype(np.int32)
-        self._set_clip_indices(new_clip)
+        clip_mask = self.view_state["clip_mask"]
+        for key, removed in delta.items():
+            mask = clip_mask.get(key)
+            if mask is None:
+                continue  # 対象プールがアンロードされている
+            mask[removed] = True
+        self._update_visible_indices()
         return True
 
     def reset_clip(self):
-        """全点を表示に戻す。"""
+        """ロード済みの全プールを表示に戻す。"""
         self.view_state["clip_history"].clear()
-        new_clip = {source_id: np.arange(len(self.sources[source_id]), dtype=np.int32) for source_id in self.sources}
-        self._set_clip_indices(new_clip)
-
+        for source_id, pool in self.loaded_sources.items():
+            self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
+                np.ones(len(pool.xyz), dtype=bool)
+        for tree_id, pool in self.loaded_trees.items():
+            self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
+                np.ones(len(pool.xyz), dtype=bool)
+        self._update_visible_indices()
 
     # ──────────────────────────────────────
-    # 個体（tree）管理
+    # 編集（§6.4, §6.5）
     # ──────────────────────────────────────
 
-    def create_tree(self, name: str, selected: dict[int, np.ndarray]):
-        """選択範囲を個体として登録する。
+    def _record_pending(self, source_id: int, local_ids: np.ndarray, tree_id: int):
+        """assignment.npyへ書き戻すべき変更を1件積む（§6.5）。
 
-        clip_indices（手動非表示の管理）は変更しない。tree_assignments の更新により
-        _update_visible_indices が未分類/個体プールを自動的に再分類する。
-        個体作成より前のクリップ状態へはUndoできなくなる（シンプルさのため）。
+        由来ソースがロードされているかどうかに関係なく記録できる。これが
+        「ソースを開かずに個体の分類をやり直せる」性質の実体である（§7.2）。
         """
-        tree_id = len(self.tree_names) + 1
-        self.tree_names[tree_id] = name
-        self.tree_colors[tree_id] = list(PALETTE_COLORS[(tree_id - 1) % len(PALETTE_COLORS)])
-        self.view_state["tree_visible"][tree_id] = True
-        self.view_state["tree_locked"][tree_id] = False
-        for source_id, idx in selected.items():
-            if len(idx) > 0:
-                self.tree_assignments[source_id][idx] = tree_id
+        if len(local_ids) == 0:
+            return
+        self.pending.setdefault(source_id, []).append(
+            (np.ascontiguousarray(local_ids, dtype=np.int32), int(tree_id))
+        )
+
+    def _shrink_clip_mask(self, key: PoolKey, keep: np.ndarray):
+        """行削除に伴い clip_mask を新しい行番号へ縮小する（§6.4）。
+
+        boolマスクなので、削除されない行だけを keep で引き直すだけでよい
+        （旧実装のcumsumによる行番号の写像は不要になった、§12.2）。
+        """
+        mask = self.view_state["clip_mask"].get(key)
+        self.view_state["clip_mask"][key] = (
+            mask[keep] if mask is not None else np.ones(int(keep.sum()), dtype=bool)
+        )
+
+    def _shrink_source_pool(self, source_id: int, rows: np.ndarray):
+        pool = self.loaded_sources[source_id]
+        keep = np.ones(len(pool.xyz), dtype=bool)
+        keep[rows] = False
+        pool.xyz = pool.xyz[keep]
+        pool.local_id = pool.local_id[keep]
+        self._shrink_clip_mask((POOL_SOURCE, source_id), keep)
+
+    def _shrink_tree_pool(self, tree_id: int, rows: np.ndarray):
+        pool = self.loaded_trees[tree_id]
+        keep = np.ones(len(pool.xyz), dtype=bool)
+        keep[rows] = False
+        pool.xyz = pool.xyz[keep]
+        pool.source_id = pool.source_id[keep]
+        pool.local_id = pool.local_id[keep]
+        self._shrink_clip_mask((POOL_TREE, tree_id), keep)
+        self._refresh_tree_meta(tree_id)
+
+    def _refresh_tree_meta(self, tree_id: int):
+        """個体プールの現在の内容からmetaのサマリ（n_points/sources/bbox）を作り直す。"""
+        pool = self.loaded_trees[tree_id]
+        sids, counts = np.unique(pool.source_id, return_counts=True)
+        self.meta.trees[tree_id].n_points = len(pool.xyz)
+        self.meta.trees[tree_id].sources = {int(s): int(c) for s, c in zip(sids, counts)}
+        self.meta.trees[tree_id].bbox = _bbox_of(pool.xyz)
+
+    def create_tree(self, name: str, selected: dict[PoolKey, np.ndarray]) -> int:
+        """選択点を両プールから抜き取り、新しい個体プールへ移す（§6.4）。
+
+        - 未分類プールから取った点 … source_idはそのソース、local_idはプールが持つ値
+        - 既存の個体プールから取った点 … source_id/local_idをそのまま引き継ぐ。
+          奪われた側の個体もdirty_treesに入る（保存時に書き直す必要があるため）
+        どちらの場合も assignment.npy への書き戻しは (local_id配列, 新tree_id) の
+        1つの形に統一される（元の所属が0でも他の個体でも同じ）。
+
+        Returns
+        -------
+        新しく発行した tree_id
+        """
+        tree_id = self.meta.next_tree_id
+        self.meta.next_tree_id += 1
+
+        parts_xyz: list[np.ndarray] = []
+        parts_sid: list[np.ndarray] = []
+        parts_lid: list[np.ndarray] = []
+        victims: set[int] = set()
+        gained: dict[int, int] = {}  # source_id -> 未分類から個体へ移った点数
+
+        for key, rows in selected.items():
+            rows = np.asarray(rows)
+            if len(rows) == 0:
+                continue
+            kind, ident = key
+            if kind == POOL_SOURCE:
+                pool = self.loaded_sources[ident]
+                local_ids = pool.local_id[rows]
+                parts_xyz.append(pool.xyz[rows])
+                parts_sid.append(np.full(len(rows), ident, dtype=np.uint16))
+                parts_lid.append(local_ids)
+                self._record_pending(ident, local_ids, tree_id)
+                gained[ident] = gained.get(ident, 0) + len(rows)
+                self._shrink_source_pool(ident, rows)
+            else:
+                pool = self.loaded_trees[ident]
+                sub_sid = pool.source_id[rows]
+                sub_lid = pool.local_id[rows]
+                parts_xyz.append(pool.xyz[rows])
+                parts_sid.append(sub_sid)
+                parts_lid.append(sub_lid)
+                for sid in np.unique(sub_sid):
+                    self._record_pending(int(sid), sub_lid[sub_sid == sid], tree_id)
+                victims.add(ident)
+                self._shrink_tree_pool(ident, rows)
+
+        if parts_xyz:
+            xyz = np.vstack(parts_xyz)
+            source_id_arr = np.concatenate(parts_sid).astype(np.uint16)
+            local_id_arr = np.concatenate(parts_lid).astype(np.int32)
+        else:
+            xyz = np.empty((0, 3), dtype=np.float64)
+            source_id_arr = np.empty(0, dtype=np.uint16)
+            local_id_arr = np.empty(0, dtype=np.int32)
+
+        self.loaded_trees[tree_id] = TreePool(xyz, source_id_arr, local_id_arr)
+        # まだディスクに版が無いのでrefはセンチネル。保存時にその世代のrev IDへ差し替わる
+        self.meta.trees[tree_id] = TreeEntry(
+            name=name, ref=ps.UNWRITTEN_REF, n_points=0, sources={},
+            bbox=((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+        )
+        self._refresh_tree_meta(tree_id)
+        self._init_tree_state(tree_id)
+
+        for source_id, n in gained.items():
+            self.meta.sources[source_id].n_assigned += n
+
+        self.dirty_trees.add(tree_id)
+        self.dirty_trees |= victims
+
+        self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
+            np.ones(len(xyz), dtype=bool)
+        # プール構成が変わりUndoの差分が意味を失うため履歴を捨てる（旧実装と同じ扱い）
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+        return tree_id
+
+    def unassign_tree(self, tree_id: int) -> bool:
+        """個体を削除し、その全点を由来ソースの未分類点へ戻す（§6.4の3行目）。
+
+        点が「未分類になる」の実体は assignment が 0 に戻ることであり、未分類プールは
+        その射影に過ぎない。したがって由来ソースがロード済みならプールへ追加し、
+        未ロードなら pending に積むだけでよい（次の load_source が pending を適用して
+        から ==0 を取るため、自然に未分類点として現れる）。
+
+        個体プールが source_id / local_id を自分で持っているため、**由来ソースを1つも
+        ロードしていなくても実行できる**（§7.2 と同じ性質）。個体そのものは local_id が
+        要るので、未ロードならここでロードする（load_treeは冪等）。
+
+        奪われた点は元の持ち主へは戻らない。個体Bが個体Aから奪った点を含む場合、
+        Bを戻すとその点は未分類（0）になり、Aには帰らない。「un-assign」の意味どおり。
+
+        目録から個体の行が消えるため、反映には新しい世代が必要になる。規則は
+        `rename_tree` と同じ（v3 §5.6 / §5.7）:
+          - 未保存の変更が残らない場合（0点の個体）… その場で目録だけの世代を作る
+          - 未保存の変更がある場合 … 次の save() に相乗りさせる
+
+        tree_id は欠番のまま残す（next_tree_id を戻さない）。1つ前の世代の目録が
+        同じIDで別のデータを指しているため、再利用すると切り戻しが壊れる。
+
+        `meta.trees`からの削除は`self.meta`を直接書き換えるため、そのままでは
+        `_commit_generation`が返す`prev_cat`（=次のコミット時点の`self.meta`）まで
+        削除済みになり、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを
+        見失って実データを1世代早く消してしまう。削除した`TreeEntry`は
+        `_unassigned_tree_snapshot`に退避し、`_commit_generation`側で`prev_cat`にだけ
+        一時的に戻す（v3 §5.7、docs/unassign_tree_plan.md §2）。
+
+        Returns
+        -------
+        その場で新しい世代を作ったか（Falseなら次回の保存に載る）
+        """
+        self.load_tree(tree_id)  # local_id が要る。ロード済みなら何もしない
+        pool = self.loaded_trees[tree_id]
+
+        for sid in np.unique(pool.source_id):
+            sid = int(sid)
+            rows = pool.source_id == sid
+            local_ids = pool.local_id[rows]
+            self._record_pending(sid, local_ids, 0)
+            if sid in self.meta.sources:
+                # 保存時に書いた配列から数え直されるが、保存までの右パネル表示のために合わせる
+                self.meta.sources[sid].n_assigned -= int(len(local_ids))
+            src = self.loaded_sources.get(sid)
+            if src is None:
+                continue  # 未ロード。pendingだけで足りる
+            key = (POOL_SOURCE, sid)
+            mask = self.view_state["clip_mask"].get(key)
+            if mask is None:
+                mask = np.ones(len(src.xyz), dtype=bool)
+            # clip_mask は追加前の長さで作ってから連結する（順序を逆にすると長さがずれる）
+            self.view_state["clip_mask"][key] = np.concatenate(
+                [mask, np.ones(len(local_ids), dtype=bool)])
+            src.xyz = np.vstack([src.xyz, pool.xyz[rows]])
+            src.local_id = np.concatenate([src.local_id, local_ids]).astype(np.int32)
+
+        del self.loaded_trees[tree_id]
+        self._unassigned_tree_snapshot[tree_id] = self.meta.trees[tree_id]
+        del self.meta.trees[tree_id]
+        self.dirty_trees.discard(tree_id)  # 外さないと save() が「ロードされていない」で落ちる
+        self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
+        self.view_state["tree_visible"].pop(tree_id, None)
+        self.view_state["tree_locked"].pop(tree_id, None)
+        self.tree_colors.pop(tree_id, None)
+        # プール構成が変わりUndoの差分が意味を失うため履歴を捨てる（create_treeと同じ扱い）
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
 
-    def rename_tree(self, tree_id: int, new_name: str):
-        self.tree_names[tree_id] = new_name
+        if self.folder is None or self.has_unsaved_changes():
+            return False
+        prev_cat = self._commit_generation(ps.new_rev_id(self.meta.rev))
+        self._collect_garbage(prev_cat)
+        return True
 
-    # ──────────────────────────────────────
-    # プロジェクト読込
-    # ──────────────────────────────────────
+    def rename_tree(self, tree_id: int, new_name: str) -> bool:
+        """個体名を変更する。npyには一切触れない（v3 §5.6）。
 
-    def load_segmentation(self, tree_names: dict[int, str], tree_assignments: dict[int, np.ndarray]):
-        """保存済みのtree_names/tree_assignmentsを復元する。
+        目録は不変なので、リネームの反映にも新しい世代の作成が必要になる。ただし
+        書くのは目録だけで、すべてのオブジェクトの`ref`は前の世代から引き継がれるため
+        データの書き込みはゼロである。
 
-        tree_colors/view_state["tree_visible"]はtree_idから初期割り当てを行う。
+        - **未保存の変更がない** … その場で目録だけの新しい世代を作る
+        - **未保存の変更がある** … 次の保存に相乗りさせる（目録のサマリがnpyより
+          先に進むのを防ぐため）
+
+        Returns
+        -------
+        新しい世代を作ったか（Falseなら次回の保存に載る）
         """
-        self.tree_names = dict(tree_names)
-        self.tree_colors = {
-            tree_id: list(PALETTE_COLORS[(tree_id - 1) % len(PALETTE_COLORS)])
-            for tree_id in tree_names
-        }
-        for tree_id in tree_names:
-            self.view_state["tree_visible"][tree_id] = True
-            self.view_state["tree_locked"][tree_id] = False
-
-        for source_id, assignments in tree_assignments.items():
-            if source_id in self.tree_assignments:
-                # 旧「近傍抽出」機能で保存された第二remainクラス(-2)は廃止したため、
-                # 読み込み時に通常のremain(-1)へ畳み込む（どのバケットにも属さず消える点を防ぐ）。
-                assignments = np.where(assignments == -2, REMAIN_ID, assignments)
-                self.tree_assignments[source_id] = assignments
-
-        self._update_visible_indices()
+        self.meta.trees[tree_id].name = new_name
+        if self.folder is None or self.has_unsaved_changes():
+            return False
+        prev_cat = self._commit_generation(ps.new_rev_id(self.meta.rev))
+        self._collect_garbage(prev_cat)
+        return True
 
     def set_source_color(self, source_id: int, color: list[float]):
-        """source_colors[source_id]を手動で変更する。"""
         self.source_colors[source_id] = list(color)
 
     def set_tree_color(self, tree_id: int, color: list[float]):
-        """tree_colors[tree_id]を手動で変更する。"""
         self.tree_colors[tree_id] = list(color)
 
-    def unclassified_percent(self) -> dict[int, float]:
-        """各ソースについて、未分類点(tree_assignments==0)が全体に占める割合(%)を返す。"""
-        result = {}
-        for source_id, assignments in self.tree_assignments.items():
-            total = len(assignments)
-            if total == 0:
-                result[source_id] = 0.0
-            else:
-                result[source_id] = float(np.count_nonzero(assignments == 0)) / total * 100
-        return result
+    # ──────────────────────────────────────
+    # 保存（§7.1〜7.3）
+    # ──────────────────────────────────────
 
-    def transfer_unclassified_to_remain(self, source_id: int) -> int:
-        """指定ソースの未分類点(==0)をすべてremain(REMAIN_ID)に変換する。変換した点数を返す。
+    def has_unsaved_changes(self) -> bool:
+        return bool(self.pending or self.dirty_trees)
 
-        個体分類済みの点（>0）には触れない。clip_indices（手動非表示の管理）も変更しない。
+    def save(self) -> bool:
+        """変更されたオブジェクトだけを新しい版として書き、1つの世代を作る（v3 §5.2）。
+
+        手順:
+          1. 新しいrev ID `R` を採番する
+          2. `dirty_trees` の各個体を `data/Trees/<tid>/R/` へ書く。個体はロード中にしか
+             変更されず、ロード中は全点がメモリにあるので全書き換えでよい
+          3. `pending` の各ソースについて、現在の版の `assignment.npy` を読んで
+             scatter writeし、`data/Sources/<sid>/R/assignment.npy` へ書く。
+             **対象ソースがロードされていなくても実行できる**（個体が source_id /
+             local_id を持っているため）
+          4. 触れなかったオブジェクトの `ref` はそのまま書き写して `revs/R.json` を書く
+          5. `project.json` を差し替える ← ★ コミット点（ここ1回だけ）
+          6. `pending` / `dirty_trees` をクリアする
+          7. ゴミ回収（失敗は無視する）
+
+        **既存のファイルには一切触れない**ので、5 より前で中断してもディスクの状態は
+        まったく変わらず、書きかけのファイルはどちらの目録にも載らない孤児として残る
+        だけである（次回のゴミ回収で消える）。
+
+        Returns
+        -------
+        新しい世代を作ったか（変更が無ければ何も書かずFalse）
         """
-        assignments = self.tree_assignments[source_id]
-        mask = assignments == 0
-        count = int(np.count_nonzero(mask))
-        if count > 0:
-            assignments[mask] = REMAIN_ID
-            self._update_visible_indices()
-        return count
+        folder = self._require_folder()
+        if not self.has_unsaved_changes():
+            return False  # 変更なし: 新しい世代を作らない（§5.2）
 
-    def revert_remain_to_unclassified(self, source_id: int) -> int:
-        """指定ソースのremain点(==REMAIN_ID)をすべて未分類(0)に戻す。変換した点数を返す。
+        rev = ps.new_rev_id(self.meta.rev)
+        new_sources = dict(self.meta.sources)
+        new_trees = dict(self.meta.trees)
 
-        transfer_unclassified_to_remainの逆操作。clip_indicesは変更しない。
+        # 2. dirtyな個体を書く。サマリ（n_points/sources/bbox）は編集時点で
+        #    _refresh_tree_meta が更新済みなので、refだけを新しい版に差し替える
+        for tree_id in sorted(self.dirty_trees):
+            pool = self.loaded_trees.get(tree_id)
+            if pool is None:
+                # 個体はロード中にしか編集されないため、ここに来るのは実装バグ
+                raise RuntimeError(f"個体 {tree_id} に未保存の変更があるがロードされていない")
+            ps.write_tree_arrays(folder, tree_id, rev,
+                                 pool.xyz, pool.source_id, pool.local_id)
+            new_trees[tree_id] = replace(self.meta.trees[tree_id], ref=rev)
+
+        # 3. assignmentの書き戻し。n_assignedは書いた配列から数え直す（こちらが正）
+        for source_id, edits in self.pending.items():
+            assignment = np.asarray(
+                ps.load_source_assignment(folder, self.meta, source_id)).copy()
+            for local_ids, tree_id in edits:
+                assignment[local_ids] = tree_id
+            ps.write_source_assignment(folder, source_id, rev, assignment)
+            new_sources[source_id] = replace(
+                self.meta.sources[source_id], ref=rev,
+                n_assigned=int(np.count_nonzero(assignment > 0)),
+            )
+
+        # 4-5. 目録 → ポインタ（★コミット点）
+        prev_cat = self._commit_generation(rev, sources=new_sources, trees=new_trees)
+
+        # 6.
+        self.pending = {}
+        self.dirty_trees = set()
+
+        # 7.
+        self._collect_garbage(prev_cat)
+        return True
+
+    # ──────────────────────────────────────
+    # 世代の確定とゴミ回収（v3 §5.2 手順4-5, §5.4）
+    # ──────────────────────────────────────
+
+    def _commit_generation(self, rev: str,
+                           sources: dict[int, SourceEntry] | None = None,
+                           trees: dict[int, TreeEntry] | None = None) -> Catalog | None:
+        """新しい目録を書き`project.json`を置換して世代を確定させる（§5.2 手順4-5）。
+
+        目録は差分ではなくその世代の完全な状態なので（§4.4）、変更のなかった
+        オブジェクトのエントリも前の世代からそのまま書き写す。`sources`/`trees`を
+        省略すると現在のものをそのまま引き継ぐ（＝データを書かない、リネームのみの世代）。
+
+        成功した場合だけ`self.meta`を新しい目録へ差し替え、**1つ前の目録を返す**
+        （ゴミ回収が参照集合を組み立てるのに要る）。
         """
-        assignments = self.tree_assignments[source_id]
-        mask = assignments == REMAIN_ID
-        count = int(np.count_nonzero(mask))
-        if count > 0:
-            assignments[mask] = 0
-            self._update_visible_indices()
-        return count
+        folder = self._require_folder()
+        parent = self.meta.rev if self.meta.rev != ps.UNWRITTEN_REF else None
+        new_cat = Catalog(
+            rev=rev,
+            parent=parent,
+            created_at=ps.utc_now_iso(),
+            next_source_id=self.meta.next_source_id,
+            next_tree_id=self.meta.next_tree_id,
+            sources=dict(self.meta.sources) if sources is None else sources,
+            trees=dict(self.meta.trees) if trees is None else trees,
+        )
+        ps.commit_catalog(folder, new_cat, prev_rev=parent)  # ★ コミット点
+        prev_cat = self.meta
+        if self._unassigned_tree_snapshot:
+            # unassign_treeがmeta.treesから直接取り除いた個体を、GCの参照集合計算のためだけ
+            # prev_cat側に一時的に戻す（new_catには含めないので削除自体はそのまま効く）。
+            # 復元しないと、その個体の実データが1世代早く回収されてしまう
+            # （docs/unassign_tree_plan.md §2）
+            prev_cat = replace(prev_cat, trees={**prev_cat.trees, **self._unassigned_tree_snapshot})
+            self._unassigned_tree_snapshot = {}
+        self.meta = new_cat
+        return prev_cat if parent is not None else None
 
-    def remain_counts(self) -> dict[int, int]:
-        """各ソースについて、remain点(tree_assignments==REMAIN_ID)の件数を返す。"""
-        return {
-            source_id: int(np.count_nonzero(assignments == REMAIN_ID))
-            for source_id, assignments in self.tree_assignments.items()
-        }
+    def _collect_garbage(self, prev_cat: Catalog | None):
+        """現在の世代と1つ前から参照されない版を削除する（§5.4）。
+
+        **失敗は無視する。** 削除できなかったものは参照されないファイルとして残るだけで
+        正しさには影響せず、次回に再試行される。`raw/`の孤児は削除せず、
+        `orphan_raw_source_ids`に記録して呼び出し側の報告に委ねる。
+
+        1つ前の目録が読めなかった場合（prev_catがNoneでmeta.parentが有る）は、
+        保持すべき版が分からないためゴミ回収そのものを見送る。誤って
+        「1つ前の世代で開く」復旧手段を消してしまわないため。
+        """
+        if self.folder is None:
+            return
+        if prev_cat is None and self.meta.parent is not None:
+            return
+        try:
+            self.orphan_raw_source_ids = ps.collect_garbage(self.folder, self.meta, prev_cat)
+        except Exception:
+            pass

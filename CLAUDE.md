@@ -13,12 +13,25 @@ segmenting individual trees out of LiDAR point clouds (LAS/LAZ files).
 python main.py [optional_project_folder_path]
 ```
 
-If a folder path is passed, it is opened as a project automatically on startup (calls
-`_open_project` after the window is shown). Otherwise use the "Open Project" button to
-pick or create a project folder, then "Import LAS" to add `.las`/`.laz` source files to it.
+If a folder path is passed, it must already be a project folder — it is opened automatically
+on startup (calls `_open_project` after the window is shown) the same way "Open Project" would;
+a folder that isn't a project shows a warning instead of being silently created. Otherwise use
+"New Project" to create a fresh project folder, "Open Project" to open an existing one (it
+refuses anything that doesn't already look like a project), and "Close Project" to close the
+current one and return to the startup state. Then use "Import LAS" to add `.las`/`.laz` source
+files to the open project. Importing does **not** display anything — right-click a row in the
+right panel and choose ロード to bring a source or individual into the 3D view (see "Lazy
+loading").
 
-Dependencies are pinned in `requirements.txt` (`PyQt5`, `vispy`, `numpy`, `laspy`) and
-installed in `.venv`. There is no test suite, lint config, or build step in this repo.
+Dependencies are pinned in `requirements.txt` (`PyQt5`, `vispy`, `numpy`, `laspy`, `scipy`) and
+installed in `.venv`. Tests are pytest-based and cover `core/` only (no GUI):
+
+```
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+.venv/Scripts/python.exe -m pytest tests/ -q
+```
+
+There is no lint config or build step in this repo.
 
 ## Architecture
 
@@ -26,162 +39,752 @@ installed in `.venv`. There is no test suite, lint config, or build step in this
 main.py     - MistApp (QMainWindow): wires UI signals to TreeStore operations, owns the
               point-in-polygon selection logic and orchestrates scene refreshes.
 core/
-  las_io.py     - load_las: reads a single .las/.laz into an xyz-only (N,3) ndarray (non-XYZ
-                  attributes are not read) in CHUNK_SIZE=500_000-point chunks, calling an optional
-                  on_progress(done, total) callback after each chunk (drives the import dialog)
-                  save_las: writes an xyz-only (N,3) array to a LAS file
-  project_io.py - load_project_meta / save_project_meta / load_source_xyz / save_source_xyz:
-                  reads and writes a project folder (project.json + sources/<id>.npz)
-  tree_store.py - TreeStore: holds point cloud data, per-point tree assignment, and
-                  visibility/clip state
+  las_io.py     - save_las: writes an xyz-only (N,3) array to a LAS file. This module no
+                  longer reads LAS — the import path is project_store.import_las_to_npy,
+                  which never materialises the whole cloud in RAM (v3 §10.1)
+  project_store.py - the only module that reads/writes the project folder (json_version:3,
+                  see "Project persistence"): `project.json` (the pointer), `raw/` (immutable
+                  source coordinates), `revs/<rev>.json` (per-generation catalogs), `data/`
+                  (per-object, per-generation arrays). Path resolution (`raw_xyz_path` /
+                  `assignment_path` / `tree_dir`), the rev-id allocator (`new_rev_id`) and its
+                  `utc_now_iso` timestamp helper, `empty_catalog` (the first generation of a
+                  fresh project), the generation commit (`commit_catalog` → `write_pointer`,
+                  the sole commit point), `find_latest_rev` (pointer-loss recovery, v3 §6.3),
+                  `check_refs` (existence-only validation), `collect_garbage`, and
+                  `import_las_to_npy` all live here. Holds no manifest/commit-staging code —
+                  writes never touch an existing file (v3 §5.3). `looks_like_project` is the
+                  predicate `New Project`/`Open Project` use to decide which one applies to a
+                  chosen folder — `project.json` exists or `find_latest_rev` finds a catalog;
+                  it deliberately never looks at `json_version` (docs/project_open_close_plan.md)
+  tree_store.py - TreeStore: the in-memory model — two disjoint point pools (unclassified
+                  per source / classified per individual), their visibility & clip state,
+                  and the pending edits to be written back on save (memory model unchanged
+                  by the v3 persistence rewrite, docs/data_structure.md §6)
+  format_utils.py - GUI-independent display helpers used by the right panel: format_point_count
+                  ("5.2M pt"-style formatting) and clamp_height_range (docs §11.4). No Qt import,
+                  so it's covered by the pytest suite alongside the rest of core/.
+  adjacency.py    - bbox_gap_xy / AdjacentItem / find_adjacent: GUI-independent adjacency search
+                  for "load adjacent sources/individuals" (docs/adjacent_load_plan.md). Reads only
+                  the catalog's cached bbox per object, never raw point data, so results never
+                  depend on load state (docs §8.5 addendum). Distance is XY-horizontal only (Z is
+                  never in the formula) — the Euclidean gap between two bboxes, not per-axis. No
+                  Qt import, covered by the pytest suite alongside the rest of core/.
+  object_table.py - SourceRow/TreeRow + build_source_rows/build_tree_rows/estimate_*_bytes/
+                  format_bytes: GUI-independent row data for the Advance table
+                  (ui/advance_table_dialog.py, docs/advance_table_plan.md). Reads only the
+                  catalog's cached fields (never opens a .npy), so unloaded objects render with
+                  the same fields as loaded ones; load state/dirty flags are deliberately not
+                  included here since they're TreeStore memory state, not catalog state. Also
+                  holds SOURCE_BYTES_PER_POINT/TREE_BYTES_PER_POINT (moved from
+                  ui/adjacent_load_dialog.py so both callers share one definition). No Qt import,
+                  covered by the pytest suite alongside the rest of core/. Also holds `LoadedRow` /
+                  `build_loaded_rows`, which measure the in-memory pools (点数 and bbox) instead
+                  of reading the catalog — same no-Qt, no-`.npy` property, different source of
+                  truth (ui/loaded_table_dialog.py, docs/loaded_advance_table_plan.md).
+  cloud_distance.py - build_index/min_distance/min_distance_to_many: C2C (cloud-to-cloud)
+                  shortest-distance calculation for the loaded Advance table's `距離(m)` column
+                  (docs/c2c_distance_plan.md). Reads only in-memory `xyz` arrays passed in by the
+                  caller — never opens a `.npy` or the catalog, and doesn't import `TreeStore` or
+                  Qt, so it's covered by the pytest suite. Distance is 3D (XYZ Euclidean) —
+                  deliberately different from adjacency.py's XY-horizontal-only gap, since C2C's
+                  purpose (how close is this individual to its neighbors) breaks if Z is dropped
+                  (two overlapping crowns would read as distance 0). The KD-tree is built once on
+                  the target side only; a coarse upper bound from a strided subsample of the other
+                  cloud lets the box-outside points be discarded before the exact query — this is
+                  an exact result, not an approximation (see the module docstring for the proof),
+                  as long as the optional `step` argument is left at its default `None`. `main.py`
+                  passes `step=DEFAULT_DOWNSAMPLE_STEP` (10, i.e. ~10% of points) in production —
+                  huge (multi-million-point) clouds made KD-tree construction and the box-mask
+                  pass take seconds, so both the target and each "other" cloud above
+                  `_DOWNSAMPLE_MIN_POINTS` (100k points; smaller clouds are already fast, so
+                  decimating them would only cost accuracy for no speedup) get reduced via a plain
+                  `xyz[::step]` stride before anything else runs. A strided subset is still a
+                  subset, so the reported distance can only be ≥ the true minimum — never smaller
+                  — the same one-directional safety property the exact/default path already
+                  relies on, just applied to the actual point arrays instead of only the coarse
+                  upper-bound sample. (A denser, adaptive voxel-grid version of this was tried
+                  first and rejected — see docs/c2c_distance_plan.md §11 vs §12 — because
+                  detecting whether decimation is worthwhile cost about as much as the KD-tree
+                  build it was meant to avoid.)
+  text_match.py   - normalize_for_search/matches_query: GUI-independent name search for the
+                  Advance table's search bar (docs/advance_search_plan.md). NFKC-normalizes and
+                  casefolds both sides before comparing (so full-width and half-width-kana input
+                  match), splits the query on whitespace and ANDs the tokens, and treats an
+                  empty/whitespace-only query as "match everything". No Qt import, covered by the
+                  pytest suite alongside the rest of core/.
 ui/
   left_panel.py - LeftPanel: left sidebar. Buttons outside the "Selection & Clip" group are
-             QPushButton with icon-left (Open Project / Save Project / Import LAS / Export LAS,
-             plus a "ビュー操作" group with the "Set Center" pivot button — it relabels to
-             "Set Pivot" once reset — and an "Identify Point" button below it, see
-             "所属確認 (Identify)"). "Export LAS" opens `ExportSelectionDialog` via
-             `sig_export_las` → `MistApp._on_export_points` (see "Export").
+             QPushButton with icon-left, ordered New Project / Open Project / Close Project /
+             Import LAS / Export LAS (docs/project_open_close_plan.md), plus a
+             "ビュー操作" group with the "Set Center" pivot button — it
+             relabels to "Set Pivot" once reset — and an "Identify Point" button below it, see
+             "所属確認 (Identify)"). `LeftPanel.set_project_open` (toggled by
+             `MistApp._open_project`/`_close_current_project`) drives all three project
+             buttons in opposite directions: "Close Project" is grayed out while **no**
+             project is open, and "New Project"/"Open Project" are grayed out **while one
+             is** (docs/project_open_close_plan.md §12) — switching projects therefore
+             always goes through Close first, so a load/save never happens implicitly
+             behind a project swap. "Import LAS"/"Export LAS" are deliberately left out of
+             that toggle (always clickable, warning dialog when no project is open).
+             There is no Save Project button — saving is automatic
+             (see "Project persistence"). "Export LAS" opens `ExportSelectionDialog` via
+             `sig_export_las` → `MistApp._on_export_points` (see "Export"). There is no
+             Verify/Repair button — v3 has no repair path (see "Validation").
              "Selection & Clip" group uses QToolButton (icon-above, label-below, 54 px tall, 2-column
              layout with QSizePolicy.Ignored for equal widths): Start / Deselect, Hide / Invert,
              Undo / Reset, Create Tree. "Hide" emits sig_hide_selected (hide the selected points)
              and "Invert" emits sig_invert_selection (invert the current selection); "keep only the
              selection" is done as Invert→Hide. Module-level _svg_icon() / _png_icon() helpers
              load Tabler SVG and custom PNG assets respectively. Communicates upward only via pyqtSignal.
-  right_panel.py - RightPanel: right sidebar; source-file and individual lists (each row has
-             a _LockToggle lock button, an _EyeToggle visibility button, a _ColorSwatch color
-             picker, and a name — source rows also show their unclassified-point percentage);
-             each list's header also has its own _EyeToggle to show/hide everything in that list
-             at once (see "Color customization"); a third "Remain" section (see "Remain
-             classification") sits at the same QSplitter level with a single show/hide _EyeToggle
-             and read-only per-source remain-count rows (no lock/swatch/rename); right-clicking a source
-             row opens a QMenu to transfer its unclassified points to remain; the three sections
-             sit in a QSplitter for resizable vertical allocation, communicates upward only via
-             pyqtSignal. The LAS export button lives in `LeftPanel`, not here (see "Export").
+  right_panel.py - RightPanel: right sidebar, 2 groups (docs §11.1). Both the プロジェクト and
+             ロード済み groups are a single QScrollArea (no inner QSplitter) under one shared
+             column header, each holding Source/Tree as collapsible folders
+             (docs/project_panel_folder_plan.md, docs/loaded_panel_folder_plan.md):
+             - "プロジェクト" group (`_make_project_group` → `_make_project_body`) — reads only
+               the `project.json` cache (`update_project_sources` / `update_project_trees`), so
+               unloaded rows still show a value (Source) and a `_load_status_dot`
+               (green=loaded, gray=not). Which value the row's right end shows is chosen per-panel
+               from the header's **`⇅`** button (`_make_metric_button`/`_show_metric_menu`, an
+               icon-only 22×18px `QPushButton` left of `Advance`, exclusive-checked `QMenu` via
+               `QActionGroup`) — `Prog.` (unclassified%, the default) / `点数` (n_points) /
+               `未分類点数` (n_points-n_assigned), defined in `core/panel_metrics.py`
+               (`PROJECT_METRICS`, `MetricSpec`, `format_metric`) and passed in as a `metrics:
+               dict[int, dict[str, float|int|None]]` argument (`update_project_sources`/
+               `update_project_trees`, replacing the old `unclassified_pct` argument — Tree rows
+               now take `metrics` too instead of always omitting the value column,
+               docs/panel_metric_column_plan.md §4.1/§4.5). Individual (Tree) point counts are
+               reachable this way but the detailed Advance table remains the place for bbox/rev/
+               memory (docs/advance_table_plan.md §4.1, docs/project_panel_folder_plan.md §7). No
+               eye/lock/color here (docs §11.2). `_make_project_body` lays out one shared column
+               header (`_make_project_column_header`, Name/value-column — label follows the
+               selected metric, `Prog.` by default) fixed above the scroll area, then a
+               `Source` `_FolderHeader` + its items container + a `Tree` `_FolderHeader` + its
+               items container, all inside one `QScrollArea` set to
+               `Qt.ScrollBarAlwaysOn` (a fixed-width scrollbar avoids the column misalignment a
+               show/hide bar would otherwise cause, docs/project_panel_folder_plan.md §3.2).
+               `_FolderHeader` (a `_ClickableRow`, distinct from `_GroupHeader` used by the two
+               top-level groups) shows a `▾`/`▸` arrow, an icon, and a row count
+               (`set_count`); clicking it calls `_toggle_source_folder`/`_toggle_tree_folder` →
+               `_set_folder_expanded`, which just toggles the items container's visibility — no
+               `maximumHeight` pinning needed here (unlike `_set_group_expanded`) since the
+               parent is a plain `QVBoxLayout`, not a `QSplitter`. `_project_source_layout` /
+               `_project_tree_layout` are the same attribute names as before the folder rewrite
+               (now living inside each folder's items container) so row-building code is
+               unchanged. `_make_project_row` indents rows by `_ITEM_INDENT` (14px) so they read
+               as nested under their folder. Row right-click is the ロード/アンロード menu
+               (`_show_load_menu` → `sig_source_load_requested` / `sig_tree_load_requested`).
+               The group header carries a fixed-height (18px, so it never changes the header's
+               collapsed height, §3.2) **`⇅`** metric-picker button and **"Advance"** button at
+               its right end, in that order (`_GroupHeader`'s `right_widgets: list[QWidget]`
+               parameter, replacing the old single-widget `right_widget` — the two calls in this
+               file are the only callers, docs/panel_metric_column_plan.md §4.2), with `Advance`
+               staying rightmost (`sig_advance_requested` / `set_advance_enabled` — the latter now
+               also enables/disables the `⇅` button, since it shares the same "project open" gate)
+               — see "advance_table_dialog.py" below. Clicking either button never collapses the
+               group, since both consume the mouse press before `_ClickableRow` sees it
+               (docs/advance_table_plan.md §3.1); the 4px gap between the two buttons does still
+               fall through to the header and toggle the group, an accepted quirk
+               (docs/panel_metric_column_plan.md §3.2/§6).
+               Sort state (`_sort_field`/`_sort_ascending`, no more `source`-prefixed names) is
+               shared by both folders via the one header: `Name` sorts both folders by name;
+               the value column sorts Source by the selected metric, but Tree only has values for
+               `点数`/`未分類点数`(N/A) — when the selected metric has no values in a folder at all
+               (`Prog.` for Tree) that folder stays name-sorted and only the arrow direction
+               follows `_sort_ascending` (`_sorted_ids`, a shared staticmethod used by all four
+               `update_project_*`/`update_loaded_*` methods, docs/project_panel_folder_plan.md §5,
+               docs/panel_metric_column_plan.md §4.4). `_on_name_header_clicked`/
+               `_on_metric_header_clicked` (header sort) and `_on_project_metric_picked` (⇅ menu
+               selection) all funnel into `_rebuild_project_rows` (renamed from
+               `_resort_project_rows` since it now also handles a metric switch, not just
+               re-sorting) which rebuilds both folders. Tree
+               rows use `_InlineEditLabel` for double-click rename (`sig_tree_renamed`), and the
+               row's context menu also offers **"名前を変更"** (individual rows only, appended
+               after a separator via `_show_load_menu`'s `on_rename`, docs/rename_tree_plan.md
+               §3.1) which starts the same inline edit — rename only touches the catalog, never
+               the npy files (v3 §5.6), so it works whether or not the individual is loaded.
+             - "ロード済み" group (`_make_loaded_group` → `_make_loaded_body`) — the same
+               folder-and-item structure as プロジェクト, sharing `_FolderHeader` and
+               `_set_folder_expanded` with it (docs/loaded_panel_folder_plan.md §4.3). Row
+               content (`update_loaded_sources` / `update_loaded_trees`) is otherwise unchanged
+               (_LockToggle, _EyeToggle, _ColorSwatch, name), except the value column now takes a
+               `metrics` argument (same shape as the プロジェクト panel's, replacing the old
+               `unclassified_pct` argument) built from `core.panel_metrics.pool_metrics` —
+               `Prog.` (unclassified%, still the target's catalog value, unchanged by loading) or
+               `点数` (`len(pool.xyz)`, a live measurement so it reflects unsaved edits
+               immediately) chosen via its own `⇅` button
+               (`LOADED_METRICS` has no `未分類点数` entry — for a loaded Source pool that would
+               always equal `点数`, docs/panel_metric_column_plan.md §1.2). After a C2C
+               calculation (see the ロード済み Advance description below) the `⇅` menu grows a
+               third candidate, `距離` — `core.panel_metrics.loaded_metrics(distance_available)`
+               appends it to `LOADED_METRICS` rather than the fixed tuple itself growing a third
+               entry (`RightPanel._loaded_metric_specs()` calls it fresh each time), and it
+               disappears again — falling back to `Prog.` if it was selected — the moment the
+               loaded pool configuration changes (load/unload/create tree/close project,
+               docs/c2c_panel_metric_plan.md). This is the first candidate whose value comes from
+               outside the catalog/pool (a stashed callback result). The panel
+               still only ever receives rows for pools that are actually loaded (the caller in
+               `main.py` filters by `is_source_loaded`/`is_tree_loaded`/`loaded_sources`/
+               `loaded_trees` before calling) — no more dimmed/unloaded rows here, but each row does
+               carry a right-click **unload** / "隣接ソース・個体もロード..." / (individual rows
+               only) "名前を変更" menu (the same `_show_load_menu` the プロジェクト panel uses,
+               via `_on_loaded_row_context_menu`, docs/unload_plan.md §4.3,
+               docs/rename_tree_plan.md §3.1) — right-clicking a loaded row never changes its highlight,
+               since that highlight drives the 3D-view recolor and Identify (§3.2 of that doc).
+               `_make_loaded_body` lays out one shared column header (`_make_loaded_column_header`,
+               lock-placeholder/eye/swatch-placeholder/Name/value-column — label follows the
+               selected metric, `Prog.` by default) fixed above a single
+               `QScrollArea` set to `Qt.ScrollBarAlwaysOn`, containing a `Source` `_FolderHeader` +
+               `_loaded_source_items` + a `Tree` `_FolderHeader` + `_loaded_tree_items`
+               (`_loaded_source_layout`/`_loaded_tree_layout` are the pre-existing attribute names,
+               now living inside each folder's items container). `_make_list_row` takes a new
+               `indent: int = 0` parameter (default keeps every other caller unchanged) so these
+               rows can be indented `_ITEM_INDENT` (14px) under their folder, matching プロジェクト's
+               rows. The header's single `_EyeToggle` (`_eye_all`) fires `sig_all_visible(bool)` —
+               replacing the former separate `sig_source_all_visible`/`sig_tree_all_visible` — so
+               `MistApp._on_all_visible` toggles both pools and redraws exactly once
+               (docs/loaded_panel_folder_plan.md §4.7). Sort state
+               (`_loaded_sort_field`/`_loaded_sort_ascending`, and its own independent
+               `_loaded_metric_key`) is independent of プロジェクト's
+               `_sort_field`/`_sort_ascending`/`_project_metric_key` — clicking `Name`/the value
+               column here never moves the other panel's rows and vice versa, and picking a
+               metric from this panel's `⇅` never touches プロジェクト's selection; the value
+               column sorts Source by the selected metric and Tree stays name-sorted when the
+               selection has no Tree values (`Prog.`, since individuals have none — only the
+               arrow direction follows), same rule as プロジェクト via the shared `_sorted_ids`
+               helper (§5.1 of that doc, docs/panel_metric_column_plan.md §4.4).
+               `_on_loaded_name_header_clicked`/`_on_loaded_metric_header_clicked` (header sort)
+               and `_on_loaded_metric_picked` (⇅ menu selection) all funnel into
+               `_rebuild_loaded_rows` (renamed from `_resort_loaded_rows`). This also fixes
+               `update_loaded_trees`, which used to iterate
+               `tree_names.items()` in dict-insertion order — it's name-sorted now.
+               Below the scroll area sits a **"すべてアンロード"** button
+               (`sig_unload_all_requested`, disabled when nothing is loaded — `RightPanel` judges
+               this from its own row-dict sizes, no new count-passing API from `main.py`) — see
+               "Lazy loading" below for what pressing it does. The ロード済み group's header also
+               carries its own fixed-height (18px) `⇅` metric-picker button and **"Advance"**
+               button, in that order, right of the eye/name/value column
+               (`sig_loaded_advance_requested`), sharing the same enabled/disabled condition as
+               "すべてアンロード" (`_update_loaded_buttons_enabled`, renamed from
+               `_update_unload_all_enabled` since it now judges all three) — see
+               "loaded_table_dialog.py" below. The LAS export button lives in
+               `LeftPanel`, not here (see "Export"). `RightPanel` keeps the `QScrollArea` itself as
+               `self._loaded_scroll` (one, not per-section, since Source/Tree share it) so
+               `set_highlight` can scroll the hit row to the scroll area's top via
+               `_scroll_row_to_top` — the row is now a grandchild of `scroll.widget()` (Source/Tree
+               folders share one scroll area), so `row.y()` no longer gives the right offset;
+               `_scroll_row_to_top` uses `row.mapTo(scroll.widget(), QPoint(0, 0)).y()` instead. A
+               hit row inside a collapsed folder is auto-expanded first, then `adjustSize()` is
+               called on the scroll area's inner widget before reading the scrollbar's `maximum()`
+               — without it, the just-expanded folder's new height hasn't reached the scrollbar
+               yet and `setValue()` clamps to the stale (too-small) maximum and never recovers
+               (docs/identify_scroll_plan.md, docs/loaded_panel_folder_plan.md §3.1-§3.2, §4.8).
+               `_section_label` (the plain banner used before this folder rewrite) has no callers
+               left inside `right_panel.py` itself, but stays defined here because
+               `ui/adjacent_load_dialog.py` and `ui/export_dialog.py` still import it — do not
+               delete it.
+             Highlight signals (`sig_source_highlighted` / `sig_tree_highlighted`) carry
+             `int | None` directly (`pyqtSignal(object)`) rather than the old `id>=1 / -1`
+             sentinel, so `MistApp` no longer needs its own `sid >= 1` decode (docs
+             implementation_plan.md carryover note).
+             Both groups' headers (`_GroupHeader`) are a clickable row with a `▾`/`▸` triangle on
+             the left; clicking anywhere on the header toggles that group's body (the single
+             QScrollArea, and for ロード済み the "すべてアンロード" button too) in and out. Collapsing
+             fixes the container's `maximumHeight` to the header's height so the outer QSplitter
+             actually shrinks (`_set_group_expanded`, docs/panel_collapse_plan.md); expanding clears
+             it back to `QWIDGETSIZE_MAX`. Collapse state is not persisted. A trailing
+             `layout.addStretch()` in `_setup_ui` (after `outer`) is required for the "both
+             collapsed" case: `QSplitter` propagates its children's `maximumHeight` into its own,
+             so `outer` itself shrinks once both groups are capped, and without a stretch=0 sink
+             after it, Qt's box layout centers the now-tiny splitter in the panel instead of
+             pinning it to the top (docs/panel_collapse_plan.md §10).
   widgets.py - shared UI helpers (_ColorSwatch, _show_palette_popup, _EyeToggle, _LockToggle,
-             _load_icon, _load_svg_icon, _make_list_row, _clear_layout, _make_separator,
-             _ClickableLabel, _ClickableRow, _InlineEditLabel) used by both side panels.
-             _load_svg_icon uses QSvgRenderer + CompositionMode_SourceIn to colorize Tabler SVG assets.
-             _ClickableRow is the QWidget each list row is built on (`_make_list_row`); clicking
-             empty space in the row (outside the lock/eye/swatch/label children, which consume
-             their own clicks) also fires the row's `clicked` signal, used for highlighting.
+             _load_status_dot, _stretch_name_label, _load_icon, _load_svg_icon, _make_list_row,
+             _clear_layout, _make_separator, _ClickableLabel, _ClickableRow, _InlineEditLabel,
+             _keep_cell_widgets_positioned)
+             used by both side panels. _load_svg_icon uses QSvgRenderer + CompositionMode_SourceIn
+             to colorize Tabler SVG assets. _ClickableRow is the QWidget each list row is built on
+             (`_make_list_row`, which takes an `indent: int = 0` parameter so the ロード済み panel's
+             rows can sit indented under a `_FolderHeader`, docs/loaded_panel_folder_plan.md §4.1);
+             clicking empty space in the row (outside the lock/eye/swatch/label
+             children, which consume their own clicks) also fires the row's `clicked` signal, used
+             for highlighting. _load_status_dot is the small green/gray dot the project panel uses
+             to show load state per row. _keep_cell_widgets_positioned(table, col) connects a
+             QTableWidget's header `sectionResized` signals to immediately reposition any
+             `setCellWidget`-placed widget in `col` to its current `visualRect` — without it, real
+             cell widgets (not `QTableWidgetItem`s) visibly lag behind an interactive column/row
+             drag-resize and only snap into place once the drag ends, because `QTableView`'s own
+             internal geometry update for cell/editor widgets is deferred via a 0ms `QTimer` that
+             a continuous drag never lets fire until the drag stops. Used by
+             `ui/advance_table_dialog.py`'s action-button column and `ui/loaded_table_dialog.py`'s
+             eye-toggle column.
+  new_project_dialog.py - NewProjectDialog: modal dialog (shown from LeftPanel's "New Project"
+             button, docs/project_open_close_plan.md §11) built the same way as
+             export_dialog.py (a static `get_new_project_folder(parent)` returns the chosen
+             `Path` or `None` if cancelled — the dialog never touches the filesystem itself).
+             A name `QLineEdit`, a read-only location `QLineEdit` (defaults to `Path.home()`)
+             with a "参照..." browse button, and a live "作成されるフォルダ: ..." preview label.
+             `accept()` is overridden to validate the trimmed name via
+             `core.project_store.is_valid_project_name` and re-prompt with a warning instead of
+             closing on an invalid name. Replaced an earlier design where "New Project" was a
+             single `QFileDialog.getExistingDirectory` call relying on the file dialog's own
+             (easy-to-miss) "create new folder" button.
   export_dialog.py - ExportSelectionDialog: modal dialog (shown from LeftPanel's "Export LAS"
              button) listing every source and individual with checkboxes + color swatches
              and "全選択"/"全解除" buttons; returns the selected source_ids/tree_ids
+  adjacent_load_dialog.py - AdjacentLoadDialog: modal dialog (shown from the project panel's
+             row context menu, "隣接ソース・個体もロード...") built the same way as
+             export_dialog.py (QDialog + QScrollArea + QCheckBox rows, a static get_selection).
+             A QDoubleSpinBox sets the detection distance (session-only default 5.0m, never
+             persisted); nothing is searched and Apply stays disabled until "サーチ" is pressed,
+             and changing the distance discards the current list and disables Apply again (so a
+             stale list can never be Applied against a new distance). Search calls
+             core.adjacency.find_adjacent synchronously (bbox-only, so no _show_busy). Already-
+             loaded rows show disabled/unchecked with "ロード済み" instead of a distance. The
+             bottom row shows a live memory estimate (28 B/pt unclassified, 30 B/pt individual,
+             matching TreeStore's pool dtypes, now imported from core.object_table) that turns
+             red above 2 GB without blocking.
+             Returns (source_ids, tree_ids, distance) or None if cancelled.
+  advance_table_dialog.py - AdvanceTableDialog: modal dialog (shown from the project panel
+             header's "Advance" button, docs/advance_table_plan.md) listing every source/
+             individual in two `QTabWidget` tabs (each a `QTableWidget`, tab title carries the
+             row count). Row data comes from `core.object_table.build_source_rows`/
+             `build_tree_rows` (catalog-only, no .npy reads, so unloaded rows render with the
+             same fields as loaded ones); load state and dirty flags are read live from
+             `TreeStore` since those aren't catalog state. Displayed columns are a curated
+             subset of `SourceRow`/`TreeRow` — `source_id`/`tree_id` and `ref` (identifiers,
+             not day-to-day info) and Source's `n_trees` (a re-statement of the Tree tab's row
+             count) are left out; bbox edge lengths are headed `ΔX(m)`/`ΔY(m)`/`ΔZ(m)` and bbox
+             center coordinates are headed plain `X`/`Y` so the two kinds of "position" numbers
+             aren't confused. `core.object_table` itself still returns every field (`ref`
+             included) — only the dialog's column list was trimmed. Numeric columns use
+             `_NumItem` (keeps the raw value alongside the formatted text) so sorting by
+             点数/メモリ/X etc. is numeric, not lexicographic (`format_point_count`'s "5.2M pt"
+             would sort wrong as a string). Both tables get a `_TABLE_STYLE` stylesheet (dark
+             background/alternate-row/header colors matching the app's `#2d2d2d`/`#333` tones)
+             since `QTableWidget`'s default alternating-row palette is light and unreadable
+             against the app's dark theme. Each row's rightmost cell holds two buttons (ロード/アンロード,
+             隣接…) whose closures are bound to `source_id`/`tree_id`, not the row index, since
+             sorting moves rows around. The dialog never loads/unloads anything itself — it
+             emits `sig_load_requested(kind, ident, load)` / `sig_adjacent_load_requested(kind,
+             ident)`, which `MistApp._on_advance_requested` wires to the existing
+             `_on_object_load_requested` → `_on_source_load_requested`/`_on_tree_load_requested`
+             and `_on_adjacent_load_requested` handlers. Those signals are direct connections
+             (synchronous), so by the time `emit()` returns the load and `_after_load_change`
+             have already happened; `_refresh_states` then only repaints the ●/未保存 columns
+             and the ロード/アンロード button text for every row — it never rebuilds rows, so
+             sort order and scroll position survive a load/unload done from inside the dialog.
+             A search bar (`docs/advance_search_plan.md`) sits **once, above the `QTabWidget`**
+             and applies to both tabs at once (typing filters Source and Tree simultaneously).
+             It delegates matching to `core.text_match.matches_query` (NFKC normalization +
+             casefold, whitespace-split AND across tokens) and only ever calls `setRowHidden` —
+             rows are never rebuilt, so sort order/scroll position/the action-cell closures
+             survive a search like a sort does. The `Name` cell carries the catalog's raw name
+             (extension included for Source) in `_RAW_NAME_ROLE = Qt.UserRole + 1` (not plain
+             `UserRole`, since `loaded_table_dialog.py` already uses that role on its own `Name`
+             cell for `ident`) so a Source row matches even when searched by its `.las`/`.laz`
+             extension despite the cell displaying only the `stem`. Because `setRowHidden`
+             targets row numbers, not cell identity, a header-click sort leaves the hidden flags
+             pinned to the old rows; both tables' `sortIndicatorChanged` is connected to
+             re-apply the filter after every sort so hidden rows always track the searched-for
+             names. Hit counts show in the tab labels (`Source (12/57)` while filtering,
+             `Source (57)` at an empty query); `_refresh_states` still never touches the filter,
+             since a load/unload doesn't change any name. The `閉じる` button has
+             `setAutoDefault(False)`/`setDefault(False)` so pressing Enter in the search field
+             doesn't close the dialog (Qt would otherwise route Enter to it as the implicit
+             default button).
+  loaded_table_dialog.py - LoadedTableDialog: modal dialog (shown from the ロード済み group
+             header's "Advance" button, docs/loaded_advance_table_plan.md), listing the
+             currently-loaded sources/individuals in two `QTabWidget` tabs. Row data comes from
+             `core.object_table.build_loaded_rows`, which measures `TreeStore.loaded_sources`/
+             `loaded_trees`' `xyz` directly (never the catalog's cached bbox, never a `.npy`
+             read), so an unsaved edit (e.g. a fresh `create_tree`) shows up immediately while
+             the same object's row in `advance_table_dialog.py` still shows the last-saved
+             catalog values — that divergence is deliberate, a visible cue that a save is
+             pending (§1.1). The constructor takes no `TreeStore`, only pre-computed
+             `LoadedRow` lists and a copy of the visibility dicts — `MistApp.
+             _on_loaded_advance_requested` builds them inside a `_show_busy("集計中...")` since
+             measuring several loaded pools' min/max can approach a second. Columns are
+             `["", "Name", "点数", "ΔX(m)", "ΔY(m)", "ΔZ(m)", "X", "Y"]` — narrower than
+             `advance_table_dialog.py`'s, since loading/unloading/locking/color are out of
+             scope here (§5 of the plan); `_NumItem`/`_TABLE_STYLE` are imported from
+             `ui.advance_table_dialog`, not redefined. The only row action is an
+             `ui.widgets._EyeToggle` cell (closures bound by `source_id`/`tree_id`, not row
+             index, since sorting moves rows). Toggling it never flips visibility itself — it
+             emits `sig_visibility_requested(kind, ident, visible)`, which `MistApp.
+             _on_object_visibility_requested` routes to the existing `_on_source_visibility`/
+             `_on_tree_visibility` (left unmodified) and then, unlike those handlers' own
+             callers, rebuilds the right panel so its eye toggles stay in sync with the table.
+             Columns actually carry a trailing `距離(m)` (`_COLUMNS`/`_DIST_COL`) for C2C
+             (cloud-to-cloud shortest distance, docs/c2c_distance_plan.md) — a bar between the
+             tabs and the summary label (built by `_make_c2c_bar`, shown only when the
+             constructor's optional `distance_fn` is passed) lets the user pick a loaded
+             source/individual as the target and press "計算"; `_on_c2c_clicked` calls
+             `distance_fn(kind, ident)` — a plain callback, not a signal, since a signal can't
+             return the resulting `dict` — and `_apply_c2c_results` writes it into `距離(m)`
+             for both tabs (target row shown as "対象" via `_NumItem("対象", -math.inf)`, an
+             empty-pool result as "—" via `_NumItem("—", math.inf)`) before re-sorting ascending.
+             Row identity for that write-back comes from `Qt.UserRole` on the `Name` cell, not
+             the row index, since a prior sort may have moved rows — the same reason the eye
+             cell's closures bind by id. `distance_fn` is still not `TreeStore` — the dialog
+             stays state-free, calling out to `MistApp._compute_c2c_distances`, which builds the
+             actual `others` dict from `TreeStore.loaded_sources`/`loaded_trees` and calls
+             `core.cloud_distance.min_distance_to_many` inside a `_show_busy` (opened before the
+             KD-tree is built, since building it over a multi-million-point source can itself
+             take seconds) that advances a `(done/total)` label via the `on_progress` callback.
+             `_compute_c2c_distances`'s return value is also stashed into `MistApp._c2c_results`/
+             `_c2c_target` (finally-block-safe: the `try`'s `return` was moved so the stash
+             happens after `busy.close()` but before returning) — this is how the same result
+             also reaches the ロード済みパネル's `⇅` `距離` candidate described above, with no
+             new signal (docs/c2c_panel_metric_plan.md §2.1). `_on_loaded_advance_requested`
+             refreshes both right-panel halves right after `dlg.exec_()` returns, only if a
+             result was stashed — never while the modal is still up.
   scene.py - PointCloudScene: Vispy SceneCanvas wrapper, polygon-selection & camera-center-pick
              mouse handling, world-to-screen projection, rotation-pivot gizmo, and the
              height-clip preview planes. set_layer caches each layer's (xyz, color, size) and
              skips re-uploading identical data.
+tests/    - pytest suite for core/ (no GUI). conftest.py builds a small synthetic v3 project
+            on disk; test_project_store.py covers core/project_store.py in isolation (catalog
+            round-trips, generation commit, garbage collection, check_refs) without touching
+            TreeStore; test_tree_store.py covers the two-pool model plus TreeStore's own
+            save/open/rename generational behavior; test_atomic_write.py covers the per-target
+            write discipline (§5.3: npy written straight to its final path, revs/project.json
+            replaced via tmp+fsync+os.replace); test_npy_io.py covers raw/data path resolution
+            and dtypes; test_las_import.py covers import_las_to_npy (including the raw/
+            orphan-reclaim rule, §10.1); test_format_utils.py covers the format_utils.py
+            helpers; test_adjacency.py covers core/adjacency.py's bbox-only adjacency search;
+            test_object_table.py covers core/object_table.py's row-building functions
+            (sort order, unclassified%/est_bytes formulas, main-source tie-breaking, empty
+            catalogs) with hand-built Catalog/SourceEntry/TreeEntry, no disk or TreeStore;
+            test_cloud_distance.py covers core/cloud_distance.py's exact-result subsampling
+            algorithm (brute-force cross-check, a case engineered so the true nearest point is
+            excluded from the subsample yet still recovered, empty-pool/empty-target handling,
+            arbitrary key types, on_progress call count) with small hand-built ndarrays, no disk.
 ```
+
+### Lazy loading (two pools)
+
+Point clouds are **not** all resident. Opening a project reads only `project.json` and the current
+generation's catalog (`revs/<rev>.json`); the 3D view starts empty and each source/individual is
+loaded on demand (docs/data_structure.md §6). A point lives in exactly one of two pools, and the
+pools never intersect (invariant 11):
+
+- **unclassified pool**, per source — `TreeStore.loaded_sources[sid] = SourcePool(xyz, local_id)`,
+  holding only the points whose `assignment == 0`
+- **individual pool**, per individual — `TreeStore.loaded_trees[tid] = TreePool(xyz, source_id,
+  local_id)`, i.e. `data/Trees/<tid>/<ref>/`'s three arrays as-is
+
+There is no in-memory `assignment` array: pool membership *is* the assignment. Each pool carries
+the `local_id` (and the individual pool also the `source_id`) needed to write the assignment back
+on save, which is why **an individual can be re-segmented without its source being loaded**.
+
+Everything that spans both pools is keyed by a **PoolKey** — `("src", source_id)` or
+`("tree", tree_id)` — including `self._selected` in `main.py`, `visible_indices`,
+`selectable_indices`, `clip_mask` and the clip history. `tree_store.layer_id(key)` maps a
+PoolKey to the scene layer name (`"src:1"` / `"tree:12"`), so the layer naming is unchanged.
+
+- **Load a source** (`TreeStore.load_source`) — reads the current generation's `assignment.npy`
+  (via `project_store.load_source_assignment`), applies any unsaved `pending` for that source
+  (otherwise points already moved to an individual would reappear as unclassified and break
+  invariant 11), takes `== 0` as `local_id`, and gathers those rows out of `raw/Sources/<sid>/
+  xyz.npy` via `mmap_mode="r"` in 1M-row chunks, so the whole file is read from disk but only the
+  unclassified points stay in RAM.
+- **Load an individual** (`load_tree`) — reads the current generation's `data/Trees/<tid>/<ref>/
+  {xyz,source_id,local_id}.npy` (via `project_store.load_tree_arrays`).
+- **Unload** — drops the pool, its `clip_mask` entry and the clip history. Under auto-save a
+  source is never unloaded with unsaved `pending` (the only operation that creates `pending`,
+  `create_tree`, saves immediately), so `_on_source_load_requested` no longer shows a confirmation
+  before unloading a source. `TreeStore.unload_tree` still raises `ValueError` on a **dirty**
+  individual (the individual pool is the only copy of that change, docs §11.5) and
+  `_on_tree_load_requested` still catches it and shows a "save first" dialog — kept as a defensive
+  guard even though auto-save means it shouldn't be reachable in normal use.
+- Load/unload requests come from the right panel's **プロジェクト** group row context menu
+  (`sig_source_load_requested` / `sig_tree_load_requested`, both `(id, load: bool)`) — see
+  "right_panel.py" above. The **ロード済み** group's rows now offer the same menu too (right-click
+  → "アンロード" / "隣接ソース・個体もロード..."), reusing `_show_load_menu` with `loaded=True` via
+  `_on_loaded_row_context_menu` — it emits the identical `sig_source_load_requested(id, False)` /
+  `sig_tree_load_requested(id, False)`, so `main.py` needs no separate slot for it
+  (docs/unload_plan.md §4.1/§4.3). Right-clicking a ロード済み row never changes its highlight
+  (that highlight is tied to the 3D-view recolor and Identify, unlike the プロジェクト panel's
+  purely-cosmetic right-click highlight).
+- The same row context menu also offers **"隣接ソース・個体もロード..."** (shown even on an
+  already-loaded row, since it's additive) — `sig_adjacent_load_requested(kind, ident)` →
+  `MistApp._on_adjacent_load_requested` → `AdjacentLoadDialog.get_selection` (see
+  "adjacent_load_dialog.py" above), which lets the user pick from `core.adjacency.find_adjacent`'s
+  bbox-only candidates and returns the chosen source/tree ids. The handler then calls
+  `TreeStore.load_source`/`load_tree` once per id — **plain repeats of the existing single-object
+  load path**, nothing new on the `TreeStore`/`project_store` side (docs/adjacent_load_plan.md).
+  Loading is additive (nothing already loaded is ever unloaded); one failure doesn't stop the
+  rest — failures are collected and shown in a single `QMessageBox.warning` at the end, then the
+  usual `_after_load_change` runs once for the whole batch.
+- The ロード済み group's **"すべてアンロード"** button (`sig_unload_all_requested`, disabled when
+  nothing is loaded) → `MistApp._on_unload_all_requested`: confirms once with a count-bearing
+  `QMessageBox.question` (default Cancel), then unloads every loaded source, then every loaded
+  individual (`unload_source` never fails; a dirty individual's `unload_tree` `ValueError` is
+  collected by name and the rest keep going), then calls `_after_load_change` exactly once and
+  shows one status message (naming how many were skipped as unsaved, if any). Both loaded-id
+  lists are copied with `list(...)` before iterating, since `unload_*` mutates
+  `loaded_sources`/`loaded_trees` in place (docs/unload_plan.md §4.4).
+- An individual row's context menu (in both the プロジェクト and ロード済み groups) additionally
+  carries **"未分類に戻す"** after a separator at the end — see "Individual (tree) creation flow"
+  below for the full un-assign flow (docs/unassign_tree_plan.md). It is never shown on a source
+  row.
+
+Loading or unloading changes pool row numbers, so `MistApp._after_load_change` clears the
+selection, refreshes both lists, and resets the camera only when the first pool is loaded into an
+otherwise empty scene — including after "すべてアンロード", which never resets the camera since it
+never goes from empty to non-empty.
 
 ### Project persistence
 
-A project folder holds `project.json` (`{"sources": {"1": "a.las", "2": "b.las"}, "tree_names":
-{"1": "tree_001"}}`, mapping `source_id -> original filename` and `tree_id -> 個体名`),
-`sources/<source_id>.npz` (each holding the source's `xyz` array under the key `xyz`), and
-`trees/<source_id>.npz` (each holding that source's `tree_assignments` array under the key
-`tree_assignments`, written only on explicit save). **Colors are not persisted** — every source/
-individual is colored from `PALETTE_COLORS` by id order each time the project is opened (older
-`project.json` files that still contain `source_colors`/`tree_colors` keys are simply ignored).
-`core/project_io.py` is the only module that reads/writes this layout.
+A project folder is a **generational, reference-based store** (json_version: 3,
+`docs/data_structure_v3.md` — the sole source of truth for everything under this heading;
+`docs/data_structure.md` v2 no longer describes the disk layout, see the note at its top):
 
-- "Open Project" → `MistApp._on_open_project` picks/creates a folder and calls
-  `_open_project(folder)`: rebuilds `TreeStore` from scratch, loading each source's `xyz` from
-  `sources/<id>.npz` in `source_id` order (so `TreeStore.add_source` reassigns the same ids,
-  including `source_colors` from `PALETTE_COLORS`), then
-  `TreeStore.load_segmentation(tree_names, tree_assignments)` restores `tree_names`,
-  `tree_assignments`, and assigns `tree_colors` from `PALETTE_COLORS` by `tree_id`.
-  `view_state` (visibility/clip state) is **not** persisted — every project open starts with
-  everything visible and an empty clip history.
-- "Import LAS" → `MistApp._on_import_las` requires `self.project_folder` to be set (warns
-  otherwise), reads selected `.las`/`.laz` via `load_las`, calls `TreeStore.add_source` to get a
-  new `source_id`, writes `sources/<id>.npz` via `project_io.save_source_xyz`, and rewrites
-  `project.json` via `project_io.save_project_meta`.
-- "Save Project" → `MistApp._on_save_project` writes `tree_names` to `project.json` via
-  `project_io.save_project_meta` and each source's `tree_assignments` to `trees/<id>.npz` via
-  `project_io.save_tree_assignments`. This is the only way segmentation results are persisted
-  (colors are never saved). Tree name renames are additionally auto-saved immediately via
-  `MistApp._on_tree_renamed`.
+```
+<project_folder>/
+├── project.json                 {json_version:3, rev, prev_rev}  ← the ONLY mutable file
+├── raw/
+│   └── Sources/0001/xyz.npy     (N,3) float64  immutable, fixed at import, never versioned
+├── revs/
+│   ├── 000012-a3f1.json         catalog for generation 000012-a3f1 — immutable once written
+│   └── 000011-7b09.json         the previous generation's catalog (kept alongside the current one)
+└── data/
+    ├── Sources/0001/000012-a3f1/assignment.npy     (N,) int32
+    └── Trees/0007/000005-2b7c/{xyz,source_id,local_id}.npy
+```
+
+- `project.json` holds nothing but a pointer (`rev` = current generation, `prev_rev` = the one
+  before it) and is the **only file ever replaced in place**; every other path is written once
+  under a brand-new name and never touched again.
+- `raw/Sources/<sid>/xyz.npy` is the immutable source coordinates from import — it has no
+  version directory, because it never changes.
+- `revs/<rev>.json` is a **catalog**: the complete state of one generation (every source and
+  every individual, including the ones untouched that generation — not a diff). It carries
+  `next_source_id`/`next_tree_id` and, per source/individual, a `ref` field pointing at which
+  generation's version of that object's data to use.
+- `data/Sources/<sid>/<ref>/assignment.npy` and `data/Trees/<tid>/<ref>/{xyz,source_id,
+  local_id}.npy` are per-object, per-generation versions — `<ref>` is the rev id of the
+  generation that *wrote* that version, not necessarily the current one. An object that hasn't
+  changed in a while keeps pointing at an old `<ref>`; the current catalog just carries its
+  `ref` forward unchanged (v3 §4.4).
+- **Only two generations are kept on disk at a time** (the current `rev` and `prev_rev`);
+  garbage collection deletes everything else (see "Generational commit"). `raw/` is the one
+  exception — orphaned `raw/Sources/<sid>/` directories (no catalog references them) are never
+  auto-deleted, only reported, since re-creating them means re-importing the original LAS.
+- **Colors and view_state (visibility/lock/clip) are still not persisted** — they are reassigned
+  from `PALETTE_COLORS` and default flags on every open (v3 §4.2).
+
+**Old-format projects are not supported.** `project_store.load_pointer` raises
+`UnsupportedProjectVersionError` when `json_version` is missing or is `2` (or any value other
+than `3`), and `_open_project` shows an error dialog and aborts (v3 §8). There is no migration
+path from v2 or v1.
+
+- "Open Project" → `MistApp._on_open_project` picks a folder, refuses it (with a warning dialog,
+  no writes) unless `project_store.looks_like_project` says it already is one, then closes
+  whatever's currently open (`_close_current_project`) and calls `_open_project(folder)` →
+  `TreeStore.open(folder)`, which reads `project.json` (the pointer) then `revs/<rev>.json` (the
+  catalog) — **no point data is read and nothing is loaded**, the lists fill from the catalog and
+  the 3D view stays empty until something is loaded (v3 §6.1). `TreeStore.open` then runs
+  `project_store.check_refs` (see "Validation") and, on success, a garbage-collection pass before
+  returning. Two error cases route to their own recovery dialogs in `main.py` (see "Validation").
+- "New Project" → `MistApp._on_new_project` opens `NewProjectDialog.get_new_project_folder`
+  (name field + browsable location field, see "ui/" below) to get a target `Path`, refuses it if
+  `looks_like_project` is already true (open it with "Open Project" instead — there is no
+  overwrite path), and — only when the target already exists — confirms first if it isn't empty
+  (nothing existing is deleted, only `project.json`/`revs/` get added); when the target doesn't
+  exist yet (the common case) `_on_new_project` creates it itself (`folder.mkdir(parents=True)`,
+  wrapped in `try/except OSError`) rather than requiring the user to pre-create an empty folder.
+  It then closes whatever's currently open and calls `_open_project(folder, created=True)`. The
+  empty-first-generation commit itself happens inside `TreeStore.open`'s "no catalog at all"
+  branch, same as before — `_on_new_project` only gates which folders reach it and creates the
+  folder (docs/project_open_close_plan.md §11).
+- "Close Project" → `MistApp._on_close_project` → `_close_current_project()`: confirms only if
+  something is loaded, saves first if there are unsaved changes (aborts without closing if the
+  save fails), then resets `MistApp` to exactly its `__init__` state — a fresh `TreeStore()`,
+  `project_folder = None`, selection/highlight/pick-mode state cleared — and calls
+  `PointCloudScene.discard_all_layers()` (not `clear_all_layers()`) so the point arrays are
+  actually released, not just hidden (see "Layers" below). `New Project` and `Open Project` both
+  route through this same method before opening anything new, so re-opening never leaves stale
+  pool references behind (docs/project_open_close_plan.md).
+- "Import LAS" → `MistApp._on_import_las` requires `self.project_folder`, then delegates the
+  whole batch to `TreeStore.import_las_files(paths, on_file, on_progress)` (v3 §10.1), which:
+  allocates **one** rev id for the whole batch; for each file, writes
+  `raw/Sources/<sid>/xyz.npy` via `open_memmap` streamed straight from laspy's `chunk_iterator`
+  (peak RAM = one chunk) plus a zeroed `data/Sources/<sid>/<rev>/assignment.npy`, and registers
+  it via `TreeStore.add_source`; then writes the new catalog and replaces `project.json` in one
+  commit. **The import always finishes unloaded** — the new rows appear in the list, nothing
+  appears in the 3D view. If any file fails, nothing was ever committed (writes never touch an
+  existing path, so there's nothing to roll back) and `TreeStore` restores its own in-memory
+  `meta` to the pre-import state before re-raising. Before any of that, `import_las_files`
+  rejects the whole batch if any input would collide on name with an existing source or with
+  another file in the same batch — the comparison key drops the extension and ignores case
+  (`core.tree_store.source_name_key`; `a.las`/`a.laz`/`A.LAS` all collide), raising
+  `DuplicateSourceNameError` before the rev is even allocated
+  (docs/duplicate_source_plan.md). `MistApp._on_import_las` runs the same check
+  (`find_duplicate_sources`) before showing the progress dialog, so a rejected import never
+  flashes one.
+- Saving is automatic, not a button — `MistApp._on_create_tree` calls `TreeStore.save() ->
+  bool` (v3 §5.2) right after `TreeStore.create_tree`, reusing the same busy dialog (relabeled
+  to "保存中...") rather than opening a second modal. A save failure shows `QMessageBox.critical`
+  and returns; `pending`/`dirty_trees` stay in memory and are retried on the next edit that
+  triggers a save — there is no separate retry mechanism. `save()` returns `False` and writes
+  nothing at all if there are no unsaved changes (`pending`/`dirty_trees` both empty) — no new
+  generation is created for a no-op save, though in practice `_on_create_tree` always has
+  something to save. Otherwise, in order:
+  1. every `tid` in `dirty_trees` → `project_store.write_tree_arrays` writes all three files
+     fresh under `data/Trees/<tid>/<new_rev>/` (an individual is only ever edited while loaded,
+     so memory holds all of its points, v2 §7.1)
+  2. every source in `pending` → read the *current* version's `assignment.npy`, scatter the
+     recorded `(local_id array, tree_id)` edits into a copy, write it fresh under
+     `data/Sources/<sid>/<new_rev>/assignment.npy` via `write_source_assignment`; `n_assigned`
+     is recomputed from the written array. **This works for sources that are not loaded**
+     (v2 §7.2) since the edits are keyed by `source_id`/`local_id`, not by pool membership
+  3. build the new catalog (untouched objects' `ref` carried forward unchanged) and commit it —
+     `commit_catalog` writes `revs/<new_rev>.json` then replaces `project.json`, the single
+     commit point — then clear `pending`/`dirty_trees` and run garbage collection
+
+  **Nothing existing is ever overwritten**, so a crash before the `project.json` replace leaves
+  the disk completely unchanged; whatever was written under the new rev id is just an
+  unreferenced orphan that the next garbage-collection pass clears.
+
+  Renaming an individual (`TreeStore.rename_tree`) commits a new generation on the spot **only
+  when there are no unsaved changes** (writing just the catalog — zero data written, since every
+  `ref` carries forward unchanged); otherwise the rename rides along with the next save, so the
+  catalog can never get ahead of the npy files (v3 §5.6). Under auto-save,
+  `has_unsaved_changes()` is always false between edits, so a rename always commits immediately.
+
+### Generational commit (v3 §3, §5)
+
+v2 used a manifest-staged multi-file commit to work around `os.replace` only being atomic per
+file. v3 doesn't need that anymore, because **a save or import never replaces an existing file at
+all** — everything new is written under a name nobody has ever pointed at yet, so there is nothing
+to stage or roll forward/back:
+
+- Every write gets a fresh **rev id** — `<parent's 6-digit sequence + 1>-<random 4 hex digits>`
+  (`project_store.new_rev_id`). The sequence makes ordering obvious; the random suffix exists
+  specifically so that a crashed generation's leftover files (which reuse the same sequence
+  number on retry, since the pointer never advanced) can never collide with the retry's files —
+  the two are always different names.
+- Object data (`raw/`, `data/Sources/*/*/assignment.npy`, `data/Trees/*/*/*.npy`) is written
+  straight to its final path and fsynced — no temp-file dance, because the path is brand new and
+  nothing references it yet.
+- `revs/<rev>.json` and `project.json` *do* go through "temp file → fsync → `os.replace`", since
+  they're read back later (`project.json` always; `revs/<rev>.json` when reconstructing a lost
+  pointer, v3 §6.3) and must never be observed half-written.
+- **The commit point is exactly one `os.replace` — the `project.json` pointer swap**
+  (`project_store.commit_catalog` → `write_pointer`). Everything before that point is invisible
+  (nothing references it yet); everything after is the new current generation. There is no
+  intermediate state to recover from, so v3 has no rollback/roll-forward machinery at all.
+- **Garbage collection** (`project_store.collect_garbage`, called after every save/import/rename
+  and on every open) deletes whatever the current and previous catalogs' `sources[*].ref` /
+  `trees[*].ref` don't reference: stale `revs/*.json`, stale `data/Sources/*/*/` and
+  `data/Trees/*/*/` version directories, and entire `data/` object directories for
+  source/tree ids that have dropped out of both catalogs. It never touches `raw/` — an orphaned
+  `raw/Sources/<sid>/` is only ever reported (`TreeStore.orphan_raw_source_ids`, surfaced as a
+  one-line status-bar note by `_orphan_raw_note` in `main.py`), never deleted, since it's the
+  only truly unrecoverable data in the project. **Garbage-collection failures are silently
+  ignored** — anything left behind is just an unreferenced file, harmless to correctness, and
+  gets picked up on the next pass.
+
+### Validation (v3 §6.2, §6.3)
+
+There is no repair, no invariant-cross-checking command, and no "which side is truth" question
+in v3 — since a commit can never leave a half-written file behind, the only failure mode worth
+checking for at open time is a catalog pointing at a version file that was never written (an
+implementation bug, not a torn write).
+
+- **`project_store.check_refs(folder, cat)`** is the entire validation: for every source and
+  individual the catalog lists, confirm `raw_xyz_path`/`assignment_path`/`tree_dir`'s files
+  `exists()` — no array contents are read, so it costs a few dozen `exists()` calls regardless
+  of project size. Returns the list of missing paths (empty = fine).
+- If `check_refs` finds anything missing, `TreeStore.open` raises `ProjectRefsMissingError`
+  (carrying `rev`, `missing`, and `prev_rev`) instead of returning a store. `MistApp.
+  _open_with_prev_generation` catches it and asks the user "open the previous generation
+  instead? / cancel" — choosing to proceed re-points `project.json` at `prev_rev` (verified
+  first via a fresh `check_refs`) and reopens. There is no automatic repair of either
+  generation's data.
+- If `project.json` itself is missing (but `revs/` still has catalogs), `TreeStore.open` raises
+  `ProjectPointerMissingError(latest_rev)` (`latest_rev` from `project_store.find_latest_rev`,
+  the highest-sequence catalog present). `MistApp._regenerate_pointer` asks the user to confirm
+  before writing a fresh `project.json` pointing at that catalog (with its `parent` as
+  `prev_rev`) — never done silently.
+- Checking invariants 1–11 (array-length/content cross-checks) and any repair/regeneration
+  command are explicitly out of scope for this version (v3 §11) — if disk data is ever suspected
+  to be internally inconsistent, the only recourse today is re-pointing at `prev_rev` by hand.
 
 ### Data model
 
-All of `sources`, `source_names`, `tree_assignments`, `source_colors`, and the `view_state`
-dicts below are keyed by the **integer `source_id`** that `TreeStore.add_source` assigns
-(1, 2, 3, ... in the order sources were added/loaded) — not by filename. The string-keyed
-`{"1": "a.las", ...}` shown in the Project persistence section is just `project.json`'s JSON
-serialization (JSON object keys must be strings); in memory these are `int` keys.
+`TreeStore` keeps two things: `meta` (the current generation's catalog, covering loaded *and*
+unloaded items) and the loaded pools. All dicts are keyed by the integer `source_id` / `tree_id`
+issued by `meta.next_source_id` / `next_tree_id` (monotonic, never reused); the string keys in
+`revs/<rev>.json` are just JSON serialization.
 
-- `TreeStore.sources: dict[int, np.ndarray]` — `source_id -> (N,3)` xyz array, the immutable
-  "raw material" for that source.
-- `TreeStore.source_names: dict[int, str]` — `source_id -> original filename` (e.g. `"a.las"`),
-  used for display and as the export filename stem for unclassified points.
-- `TreeStore.tree_assignments: dict[int, np.ndarray]` — `source_id -> int32` array, same length
-  as `sources[source_id]`. `0` = unclassified, `REMAIN_ID` (`-1`) = remain (intentionally
-  discarded noise/floating points — see "Remain classification" below), `n` (>0) = belongs to
-  individual `n`. This is the single source of truth
-  for individual assignment; there is no nested `trees[source][indices]` structure.
-- `TreeStore.tree_names: dict[int, str]` — `tree_id -> 個体名` (user-supplied at creation time).
-- `TreeStore.source_colors: dict[int, list[float]]` / `TreeStore.tree_colors: dict[int,
-  list[float]]` — RGB color (0-1 floats) per source/individual, assigned from `PALETTE_COLORS`
-  by id order on `add_source`/`create_tree` and overridable via `set_source_color`/`set_tree_color`
-  (see "Color customization" below). **Not persisted** — reassigned from `PALETTE_COLORS` on every
-  project open.
-- `TreeStore.view_state["visible_indices"]: dict[int, np.ndarray]` — **primary output** (what
-  the view reads). `_update_visible_indices()` recomputes and caches this from `clip_indices`
-  filtered by `source_visible` (for unclassified points, `tree_assignments == 0`), `tree_visible`
-  (for points belonging to a visible individual, `tree_assignments == tree_id`),
-  and `remain_visible` (for `tree_assignments == REMAIN_ID`), further AND-ed with `height_range` if
-  set. Since `tree_assignments[i]` is exactly one of `0`/`REMAIN_ID`/a single
-  `tree_id`, a point can never appear in more than one bucket — no dedup needed. This recompute
-  runs at the end of every mutator (`add_source`, `set_source_visible`, `set_tree_visible`,
-  `set_remain_visible`,
-  `set_source_locked`, `set_tree_locked`, `set_height_range`, `clip_by_indices_exclude`,
-  `undo_clip`, `reset_clip`, `create_tree`,
-  `transfer_unclassified_to_remain`, `revert_remain_to_unclassified`) — the
-  view layer just reads `visible_indices` directly, no read-time computation.
-- `TreeStore.view_state["clip_indices"]: dict[int, np.ndarray]` — feeds `visible_indices`.
-  Indices into `sources[source_id]` that have **not been manually hidden**, regardless of
-  classification (unclassified or belonging to an individual). `clip_by_indices_exclude` (the
-  "Hide" operation) removes the selected indices from this dict without touching
-  `tree_assignments` — hiding works the same whether the selection is unclassified or already
-  part of an individual. (There is no "include"/keep-outside primitive — "keep only the
-  selection" is achieved as Invert→Hide in the UI.)
+- `TreeStore.meta: Catalog` (`core/project_store.py`) — `sources[sid] = SourceEntry(name, ref,
+  n_points, n_assigned, bbox)` and `trees[tid] = TreeEntry(name, ref, n_points, sources{sid:
+  count}, bbox)`. `source_names` / `tree_names` are read-only properties over it. The `ref` field
+  is the rev id of the generation whose on-disk version of that object is current — most objects
+  just carry the same `ref` forward generation after generation until they're actually edited
+  (v3 §4.2/§4.4). The summaries are updated in memory as soon as an edit happens, so the panel's
+  unclassified-% follows along before a save.
+- `TreeStore.loaded_sources: dict[int, SourcePool]` — `xyz (M,3) float64` + `local_id (M,) int32`,
+  only the points with `assignment == 0`.
+- `TreeStore.loaded_trees: dict[int, TreePool]` — `xyz (K,3) float64` + `source_id (K,) uint16` +
+  `local_id (K,) int32`.
+- `TreeStore.pending: dict[int, list[tuple[np.ndarray, int]]]` — `source_id -> [(local_id array,
+  new tree_id), ...]`, the assignment write-backs owed to disk. Appended by `create_tree` for both
+  kinds of source (points taken from the unclassified pool and points stolen from another
+  individual produce the same record shape).
+- `TreeStore.dirty_trees: set[int]` — individuals whose `data/Trees/<tid>/` files must be written
+  fresh under the next generation's rev id on save.
+  A `create_tree` that steals points puts **both** the new and the robbed individual in here.
+  `has_unsaved_changes()` is `bool(pending or dirty_trees)`.
+- `TreeStore.source_colors` / `tree_colors: dict[int, list[float]]` — RGB (0–1) per source/
+  individual, assigned from `PALETTE_COLORS` by id and overridable via `set_source_color` /
+  `set_tree_color`. **Not persisted.**
+- `TreeStore.view_state["visible_indices"]: dict[PoolKey, np.ndarray]` — **primary output** (what
+  the view reads). Row numbers *within that pool*, i.e. `clip_mask` filtered by
+  `source_visible`/`tree_visible` and AND-ed with `height_range`. Because the pools are already
+  the buckets, `_update_visible_indices()` is a plain loop over the two pool dicts — the old
+  lookup-table over `assignment` values is gone (docs §6.3). It re-runs at the end of every
+  mutator (`load_*`, `unload_*`, `set_source_visible`, `set_tree_visible`, `set_source_locked`,
+  `set_tree_locked`, `set_height_range`, `clip_by_indices_exclude`, `undo_clip`, `reset_clip`,
+  `create_tree`).
+- `TreeStore.view_state["clip_mask"]: dict[PoolKey, np.ndarray[bool]]` — feeds `visible_indices`.
+  A **bool mask** the length of that pool (`True` = not manually hidden, 1 byte/point instead of
+  the old int32 index array, docs §12.2). `clip_by_indices_exclude` ("Hide") just writes `False`
+  at the selected rows (`mask[removed] = False`); `flatnonzero` only happens once, in
+  `_update_visible_indices()`, to build `visible_indices`. Hiding never changes which pool a point
+  is in. (There is no keep-outside primitive — "keep only the selection" is Invert→Hide.)
 - `TreeStore.view_state["clip_history"]: deque(maxlen=20)` — feeds `visible_indices` (Undo).
-  **Deltas, not snapshots**: each entry is `{source_id: removed_indices}` (only the indices that
-  Hide actually removed from `clip_indices`), pushed by `clip_by_indices_exclude` — so history
-  memory scales with selection size, not source size. `undo_clip` re-adds the popped delta.
-  `create_tree()` clears this deque (you cannot Undo past an individual-creation point — kept
-  simple deliberately).
-- `TreeStore.view_state["source_visible"]: dict[int, bool]` — feeds `visible_indices`.
-  Per-source show/hide, toggled from the "ソースファイル" rows in the right panel. Only affects
-  unclassified points from that source (does not hide that source's already-segmented individual
-  points).
-- `TreeStore.view_state["tree_visible"]: dict[int, bool]` — feeds `visible_indices`.
-  Per-individual show/hide, toggled from the "個体一覧" rows in the right panel.
-- `TreeStore.view_state["remain_visible"]: bool` — feeds `visible_indices`. A single flag (not
-  per-id, unlike `source_visible`/`tree_visible`) toggled from the "Remain" `_EyeToggle` in the
-  "Remain" section — shows/hides every `REMAIN_ID` (remain) point across all sources at
-  once. There is no `remain_locked` counterpart: remain points stay in `selectable_indices`
-  whenever visible, so re-selecting and using "Create Tree" is the way to "undo" a transfer.
-- `TreeStore.view_state["height_range"]: tuple[float, float] | None` — feeds `visible_indices`.
-  Visible Z range `[z_min, z_max]` (inclusive), or `None` for no height filtering. Independent of
-  `clip_indices`/`tree_visible`/`source_visible`; applied as an additional AND condition in
-  `_update_visible_indices`. Not part of `clip_history` (not undoable).
-- `TreeStore.view_state["selectable_indices"]: dict[int, np.ndarray]` — **secondary output**
-  (what polygon selection reads). `visible_indices` further filtered to drop points from a locked
-  source (`source_locked`, unclassified points only) or a locked individual (`tree_locked`).
-  Recomputed alongside `visible_indices` in the same `_update_visible_indices()` pass.
-- `TreeStore.view_state["source_locked"]: dict[int, bool]` — feeds `selectable_indices`.
-  Per-source lock flag, toggled via the `_LockToggle` button. Only affects unclassified points,
-  mirroring `source_visible`. Initialized to `False` — never persisted. Because a locked source's
-  unclassified points are dropped from `selectable_indices` they can never enter the selection,
-  so the "Hide" operation (`clip_by_indices_exclude`, which only subtracts selected indices) can
-  never hide them — locking thus protects them from being hidden, with no special-case code.
-- `TreeStore.view_state["tree_locked"]: dict[int, bool]` — feeds `selectable_indices`.
-  Per-individual lock flag. Locking does not affect `visible_indices` (the point stays rendered);
-  it only removes the point from `selectable_indices`. Initialized to `False` — never persisted.
-  Same automatic protection as `source_locked`: unselectable ⇒ never subtracted by "Hide".
-- `TreeStore.unclassified_percent() -> dict[int, float]` — `source_id -> %` of that source's
-  points with `tree_assignments == 0`, shown next to each source row in `RightPanel`.
+  **Deltas, not snapshots**: `{PoolKey: removed_rows}`. Cleared by `create_tree` and by every
+  load/unload, because those change pool row numbering.
+- `TreeStore.view_state["source_visible"] / ["tree_visible"]: dict[int, bool]` — feed
+  `visible_indices`, per pool. A source's flag only affects its unclassified pool; individuals
+  from that source are separate pools with their own flags.
+- `TreeStore.view_state["height_range"]: tuple[float, float] | None` — feeds `visible_indices`,
+  applied to both pools as an extra AND on Z. Not undoable.
+- `TreeStore.view_state["selectable_indices"]: dict[PoolKey, np.ndarray]` — **secondary output**
+  (what polygon selection reads): `visible_indices` minus locked pools. Recomputed in the same
+  pass.
+- `TreeStore.view_state["source_locked"] / ["tree_locked"]: dict[int, bool]` — feed
+  `selectable_indices`. Locking leaves the points rendered but unselectable, and since "Hide" only
+  ever subtracts selected rows, locking protects them from being hidden with no special-case code.
+- `TreeStore.unclassified_percent() -> dict[int, float]` — computed from
+  `meta.sources[sid].n_points/n_assigned`, so it answers for **unloaded** sources too.
+- `TreeStore.project_bbox()` / `loaded_bbox()` — unions of the json-cached bboxes (no npy reads),
+  used for the camera reset and the height-slider range.
+- `TreeStore.open(folder, rev=None) -> TreeStore` — `rev=None` follows `project.json` as usual;
+  passing an explicit rev id opens that generation directly without consulting the pointer, which
+  is how `MistApp._open_with_prev_generation` and `_regenerate_pointer` re-open after recovery
+  (see "Validation") without a second round-trip through the pointer file.
+- `TreeStore.save() -> bool` — `False` and no disk writes at all when there is nothing to save
+  (see "Project persistence"); `True` once a new generation has been committed.
+- `TreeStore.rename_tree(tree_id, new_name) -> bool` — `True` if it committed a new generation on
+  the spot (no unsaved changes were pending), `False` if the rename was folded into `meta` only
+  and will ride along with the next `save()`.
+- `TreeStore.orphan_raw_source_ids: list[int]` — `raw/Sources/<sid>/` directories the last garbage
+  collection found unreferenced by either kept catalog; never auto-deleted, surfaced as a status
+  note only (see "Generational commit").
 
 ### Selection flow (polygon clip)
 
@@ -190,134 +793,122 @@ touching selection logic:
 
 1. `LeftPanel` emits `sig_polygon_select` → `MistApp._on_start_polygon` →
    `PointCloudScene.start_polygon_selection()` (disables camera interaction, enters polygon mode).
+   The guard is "at least one pool is loaded" (`TreeStore.has_loaded_pools()`).
 2. `PointCloudScene` collects screen-space vertices on left-click, draws a yellow guide line,
    and on right-click (≥3 points) calls `on_polygon_selected(screen_pts)`.
 3. `MistApp._on_polygon_selected`:
-   - Reads `TreeStore.view_state["selectable_indices"]` to get the current candidate point set
-     (unclassified points from visible, unlocked sources + points belonging to visible, unlocked
-     individuals).
+   - Reads `TreeStore.view_state["selectable_indices"]` to get the current candidate rows, keyed
+     by PoolKey (visible+unlocked unclassified pools and individual pools alike — both are
+     selectable, and the code treats them identically).
    - Fetches the composed scene→canvas homogeneous matrix once via
      `PointCloudScene.screen_projection_matrix()` and validates it against Vispy's actual chain
-     transform on a ≤1024-point sample (`verify_projection_matrix`); on mismatch it falls back to
-     the per-source `world_to_screen` path. (Never hand-roll MVP math here — a hand-rolled matrix
-     once caused selection drift; the sample check exists to keep the single-matmul fast path
-     honest against Vispy.)
+     transform on a ≤1024-point sample (`verify_projection_matrix`). This is the **only** projection
+     path — the old per-pool `world_to_screen` chain-transform fallback was removed in phase 4
+     (docs §12.3): on mismatch `_on_polygon_selected` shows an error dialog and aborts the
+     selection instead of silently switching implementations (an untested fallback path is a
+     liability, not a safety net). (Never hand-roll MVP math here — a hand-rolled matrix once
+     caused selection drift; the sample check exists to keep the single-matmul fast path honest
+     against Vispy.)
    - Runs `_select_in_polygon` (module-level helper in `main.py`): chunked (2M-point) gather +
      single matmul projection, drops behind-camera points (`w <= 0`), prefilters by the polygon's
      screen bbox, then ray-casts (`_points_in_polygon`) only the bbox survivors.
-   - Accumulates hits into `self._selected` — a **per-source bool mask** of full source length
+   - Accumulates hits into `self._selected` — a **per-pool bool mask** of full pool length
      (`mask[indices[inside]] = True`), so multiple polygons add to the selection with no sorting.
      Invariant: only masks with ≥1 True are stored, so `if not self._selected:` means "no
-     selection". `_selected_as_indices()` converts masks to index arrays at the TreeStore API
+     selection". `_selected_as_indices()` converts masks to row-index arrays at the TreeStore API
      boundary (Hide, Create Tree); `_selection_count()` sums mask bits for status text.
    - Calls `MistApp._redraw()` to re-render.
 4. "Hide" → `MistApp._on_hide_selected` → `TreeStore.clip_by_indices_exclude`
-   removes the selected indices from `clip_indices` via a scatter mask (no sorting; pushes only
-   the **removed-index delta** onto `clip_history` for Undo, then recomputes `visible_indices`)
+   clears the selected rows in `clip_mask` (`mask[removed] = False`; pushes only
+   the **removed-row delta** onto `clip_history` for Undo, then recomputes `visible_indices`)
    → `_redraw()`.
-   `tree_assignments` is never touched by this, so hiding part of an already-segmented
-   individual just hides those points without losing their assignment. Because locked
-   sources/individuals are excluded from `selectable_indices`, their points can never be in the
-   selection and so are never subtracted here — locking protects them from Hide automatically,
-   with no special-case code. This is the **only** clip primitive (there is no keep-outside
-   operation).
+   Hiding never moves points between pools, so hiding part of an individual just hides those
+   points without touching its membership. Because locked sources/individuals are excluded from
+   `selectable_indices`, their points can never be in the selection and so are never subtracted
+   here — locking protects them from Hide automatically, with no special-case code. This is the
+   **only** clip primitive (there is no keep-outside operation).
 5. "Invert" → `MistApp._on_invert_selection` rebuilds `self._selected` as
-   `selectable_indices` minus the current selection (per source, as mask ops:
+   `selectable_indices` minus the current selection (per pool, as mask ops:
    scatter `selectable` into a fresh mask then `&= ~old`), so locked/hidden/
-   already-selected points are excluded from the result. It does not touch `clip_indices` (it
+   already-selected points are excluded from the result. It does not touch `clip_mask` (it
    only changes which points are selected) → `_redraw()`. "Keep only the selection" (the old
    "Keep In") is therefore done as **Invert then Hide**.
 6. Undo/Reset map to `TreeStore.undo_clip()` / `TreeStore.reset_clip()` — `clip_by_indices_exclude`
-   pushes the removed-index delta onto the `clip_history` deque; `undo_clip` re-adds that delta
-   to `clip_indices` (keep-mask + `flatnonzero`), so Undo unwinds the last Hide.
+   pushes the removed-row delta onto the `clip_history` deque; `undo_clip` re-adds that delta
+   to `clip_mask` (`mask[removed] = True`), so Undo unwinds the last Hide.
 
 ### Individual (tree) creation flow
 
 - "Create Tree" button → `MistApp._on_create_tree`: prompts for a name via `QInputDialog`
-  (defaulting to `tree_{NNN}`), then calls `TreeStore.create_tree(name, self._selected)`.
-- `TreeStore.create_tree`: assigns `tree_id = len(tree_names) + 1`, sets
-  `tree_assignments[src][idx] = tree_id` for every selected point, registers `tree_names[tree_id]` and
-  `view_state["tree_visible"][tree_id] = True`, clears `clip_history`, and calls
-  `_update_visible_indices()`.
-  `clip_indices` is untouched — the recompute reclassifies these points from "unclassified" to
-  "belongs to individual `tree_id`" in `visible_indices`.
-- Re-selecting points that already belong to an individual and creating another individual
-  overwrites their `tree_assignments` entry (last write wins) — this is the intended behavior for
-  re-segmenting.
-- `RightPanel.update_tree_list(tree_names, tree_colors, tree_locked)` rebuilds the "個体一覧" row
-  list (`sig_tree_visibility(tree_id, visible)` from each row's `_EyeToggle`);
-  `MistApp._on_tree_visibility` calls `TreeStore.set_tree_visible(tree_id, visible)` (updates
-  `view_state["tree_visible"]` and recomputes `visible_indices`/`selectable_indices`), resets
-  `self._selected`, and refreshes the scene.
-- Double-clicking a name label in the "個体一覧" list starts inline editing (`_InlineEditLabel`
+  (defaulting to `tree_{meta.next_tree_id:03d}`), then calls
+  `TreeStore.create_tree(name, self._selected_as_indices()) -> tree_id`.
+- `TreeStore.create_tree` issues `tree_id` from `meta.next_tree_id` and **moves the selected rows
+  between pools** (docs §6.4):
+  - rows taken from an unclassified pool contribute `source_id = that source` and the pool's
+    `local_id`; the source pool shrinks and `meta.sources[sid].n_assigned` grows
+  - rows taken from another individual's pool carry their `source_id`/`local_id` over unchanged;
+    that individual shrinks and lands in `dirty_trees` too
+  - either way a `pending` record `(local_id array, new tree_id)` is appended per originating
+    source, which is what lets an individual be re-segmented **while its source is unloaded**
+- Shrinking a pool renumbers its rows, so `clip_mask` is shrunk to match (`mask = mask[keep]` —
+  simple boolean indexing now that it's a bool mask rather than an index array, docs §12.2;
+  manual Hides survive a Create Tree) and `clip_history` is cleared (you cannot Undo past an
+  individual-creation point — kept simple deliberately).
+- The new individual is registered in `meta.trees` (name, n_points, per-source counts, bbox), gets
+  a `PALETTE_COLORS` color and `tree_visible`/`tree_locked` defaults, and is **loaded** — it
+  appears immediately as the `tree:<tid>` layer. `_on_create_tree` then calls `TreeStore.save()`
+  itself (see "Project persistence") — nothing is written to disk until that call, but that
+  happens automatically right after `create_tree`, not on a separate user action.
+- Creating an individual from an empty selection is allowed and leaves a 0-point entry; empty
+  individuals are never auto-deleted (docs §13).
+- `MistApp._refresh_tree_panel` is the single caller that rebuilds both Tree sections:
+  `RightPanel.update_project_trees(tree_names, tree_loaded)` (all individuals, from the
+  `project.json` cache — no `n_points` argument; point counts live only in the Advance table,
+  docs/project_panel_folder_plan.md §4.6) and `RightPanel.update_loaded_trees(tree_names, tree_colors, tree_locked,
+  tree_visible)` (loaded individuals only — `main.py` pre-filters the dict to `loaded_trees`
+  before calling). `sig_tree_visibility(tree_id, visible)` → `MistApp._on_tree_visibility` →
+  `TreeStore.set_tree_visible`, resets `self._selected`, and refreshes the scene.
+- Double-clicking a name label in **either** Tree list starts inline editing (`_InlineEditLabel`
   in `ui/widgets.py`): the label is replaced by a `QLineEdit` pre-filled with the current name.
   Enter or focus-out confirms the new name (emits `RightPanel.sig_tree_renamed(tree_id, new_name)`
-  → `MistApp._on_tree_renamed` → `TreeStore.rename_tree` + `project_io.save_project_meta`);
-  ESC cancels with no change. Empty or whitespace-only input is ignored.
-
-### Remain classification (REMAIN_ID = -1)
-
-A special `tree_assignments` value, distinct from individuals, that lets a source be
-marked "done": `0` (unclassified) means "not yet processed", while `REMAIN_ID` (remain) means
-"seen and intentionally discarded as noise/floating points". Unlike individuals, remain is a
-single global bucket for show/hide purposes (one fixed gray color, one show/hide toggle, no
-per-id lock/color/rename). Unlike a normal global bucket, each source's remain points can still be
-selected, reverted, and highlighted individually via the Remain section's per-source count rows.
-
-- Right-clicking a row in the "Source" list opens a `QMenu` (`RightPanel._show_source_context_menu`,
-  wired via `row.customContextMenuRequested` in `update_sources`) with a "未分類点をRemainへ移動"
-  action, disabled when that source's unclassified % is already 0. Selecting it emits
-  `sig_source_transfer_remain(source_id)` → `MistApp._on_source_transfer_remain` →
-  `TreeStore.transfer_unclassified_to_remain(source_id)`, which sets every currently-`0` point in
-  that source's `tree_assignments` to `REMAIN_ID` (points already belonging to an individual are
-  untouched) and recomputes `visible_indices`. This is independent of the current 3D selection
-  (`self._selected` is not read or cleared) — it operates on the source's entire unclassified
-  pool. Since `unclassified_percent()` only counts `== 0`, doing this for every source until each
-  shows 0% is how "completion" is represented (no separate badge/UI for it).
-- The right panel has a third section, "Remain", at the same level as "Source"/"Tree"
-  (`RightPanel._make_remain_section`, added to the same `QSplitter`). Mirroring the Source/Tree
-  layout, its bold `_section_label` is followed directly by a header row (no sub-group captions):
-  a single all-visibility `_EyeToggle` next to a gray `REMAIN_COLOR` legend square (`_remain_eye`,
-  emits `sig_remain_visibility(bool)` → `MistApp._on_remain_visibility` →
-  `TreeStore.set_remain_visible`) on the left, and a right-aligned total-count label (gray, via
-  `_format_point_count` — formats counts as `"<n> pt"`/`"<n/1000:.1f>k pt"`/`"<n/1e6:.1f>M pt"`),
-  then a separator and the list. The body lists one `_ClickableRow` per source with `count > 0`
-  (name left, remain count in gray right) —
-  `RightPanel.update_remain(remain_counts, source_names, visible)`
-  rebuilds these into `self._remain_rows: dict[int, QWidget]`, sourced from
-  `TreeStore.remain_counts()` (`== -1`). `MistApp._refresh_remain_panel()` is the single helper
-  that calls `update_remain`.
-- Remain rows follow the same left-click/right-click split as Source rows: left-click
-  (`_on_remain_row_clicked`) toggles that row's highlight only (no menu); right-click
-  (`_show_remain_context_menu`, same "force-highlight-if-not-already" pattern as
-  `_show_source_context_menu`) opens a `QMenu` with a single "未分類に戻す" action that emits
-  `sig_remain_revert(source_id)` → `MistApp._on_remain_revert` →
-  `TreeStore.revert_remain_to_unclassified(source_id)` (sets that source's `REMAIN_ID` points
-  back to `0`).
-- **Three-way exclusive highlight**: Source, Tree, and Remain each have their own
-  `_highlighted_*_id` field in `RightPanel`, but only one is ever non-`None` at a time.
-  Highlighting a Remain row (`_on_remain_row_clicked`/`_show_remain_context_menu`) clears Source/
-  Tree highlight (`_apply_row_highlight(..., None)` + `sig_source_highlighted.emit(-1)` +
-  `sig_tree_highlighted.emit(-1)`) and emits the parallel `sig_remain_highlighted(source_id)`
-  channel; conversely, `_on_source_name_clicked`/`_on_tree_name_clicked`/`_show_source_context_menu`/
-  `set_highlight` all call `RightPanel._clear_remain_highlight()` to clear Remain's highlight (list
-  + `sig_remain_highlighted(-1)`) whenever Source/Tree gets highlighted. `MistApp._highlighted_remain_source_id`
-  mirrors `_highlighted_source_id`/`_highlighted_tree_id` and is set via `_on_remain_highlighted`.
-- Rendering: in `_redraw()`, remain points are drawn **per source** as a `"remain_far:<source_id>"`
-  layer, colored `HIGHLIGHT_COLOR` (white) when `source_id == self._highlighted_remain_source_id`
-  else gray `REMAIN_COLOR = [0.5, 0.5, 0.5]` (also defined in `ui/right_panel.py` for the legend
-  square). These layers participate in the same decimation budget as `src:`/`tree:` layers (counted
-  in `total`/`step`). Show/hide is enforced upstream in `_update_visible_indices` (hidden remain
-  points are absent from `visible_indices`), so `_redraw` needs no per-toggle special-casing.
-- `MistApp._on_identify_pick` reports remain points distinctly: when the picked point's assignment
-  is `REMAIN_ID` the label reads `"remain / <source name>"` and clears any existing source/tree
-  highlight (Identify does not set the Remain highlight channel).
-- LAS export: `_on_export_points` writes each selected source's `REMAIN_ID` points to
-  `remain/<stem>.las`. Unclassified export still filters `== 0`, so remain points never leak into
-  `sources/`. The export dialog is fed `remain_counts()`. Persistence needs no special handling —
-  `trees/<id>.npz` stores the raw `tree_assignments` array (including `-1` values) and round-trips
-  through save/load unchanged; `TreeStore.load_segmentation` also folds any legacy `-2`
-  (remain-near, from the removed "抽出" feature) back to `REMAIN_ID` on load.
+  → `MistApp._on_tree_renamed` → `TreeStore.rename_tree`, which commits a new generation on the
+  spot **only if there are no unsaved changes** — otherwise the new name just sits in `meta` and
+  rides along with the next `save()`, v3 §5.6); ESC cancels with no change. Empty or
+  whitespace-only input is ignored. Rename only touches the catalog, never the npy files, so it
+  works whether or not the individual is loaded — this is why both the プロジェクト and
+  ロード済み Tree sections offer it (the design doc's §11.2 wording lists rename under both
+  panels; rather than pick one, both stay wired to the same `sig_tree_renamed` → `TreeStore.
+  rename_tree` path, so there is only one place the actual rename logic lives). The same row's
+  right-click context menu offers **"名前を変更"** (individual rows only), which starts the
+  identical `_InlineEditLabel` edit via `start_edit()` — a second entry point onto the same one
+  rename path, no new signal (docs/rename_tree_plan.md §3.1). A duplicate name is rejected:
+  `MistApp._tree_name_taken` (case-sensitive, excluding the individual being renamed) checks
+  before calling `TreeStore.rename_tree`; on a collision `_on_tree_renamed` shows a
+  `QMessageBox.warning` and calls `_refresh_tree_panel()` to restore the original name in place of
+  the rename, with `core/` left untouched (docs/rename_tree_plan.md §3.2).
+- An individual row's context menu also offers **"未分類に戻す"** (un-assign, individual rows
+  only, appended after a separator at the end of the menu) → `RightPanel.sig_tree_unassign_requested
+  (tree_id)` → `MistApp._on_tree_unassign_requested` → `TreeStore.unassign_tree` (v3 §5.7,
+  docs/unassign_tree_plan.md). This deletes the individual and returns all of its points to their
+  originating sources' unclassified points (not to whichever individual they may have been stolen
+  from — un-assign means unclassified, not undo). The confirmation dialog can be shown for an
+  **unloaded** individual too, since name/point-count come from `meta` before the call;
+  `unassign_tree` loads the individual itself if needed (`load_tree` is idempotent). A source that
+  is loaded gets the returned points appended to its unclassified pool immediately (required to
+  keep invariant 11 — the two pools must stay disjoint); an unloaded source gets nothing done in
+  memory, just a `pending` record, and the points reappear naturally next time that source is
+  loaded. `unassign_tree` must remove the individual from `dirty_trees` — otherwise the next
+  `save()` raises `RuntimeError` (§5.2 step 2 expects every dirty tree to still be loaded).
+  `next_tree_id` is never rolled back, so the deleted id is never reused. Deleting the catalog
+  entry needs a new generation exactly like a rename (§5.6): a 0-point individual (no `pending`
+  recorded) commits one on the spot, otherwise the deletion rides along with the next `save()`.
+  Because the deletion mutates `TreeStore.meta.trees` directly (so the removal is visible
+  immediately, before any save), `TreeStore._commit_generation`'s `prev_cat` return value would
+  otherwise also already be missing the entry — corrupting `_collect_garbage`'s reference set and
+  deleting the individual's on-disk data a generation too early. `TreeStore` stashes the removed
+  `TreeEntry` in `_unassigned_tree_snapshot` and `_commit_generation` restores it into `prev_cat`
+  only (never into the new catalog) right before returning, so the data survives for exactly one
+  more generation as documented (v3 §5.7) before the next save's garbage collection reclaims it.
 
 ### 所属確認 (Identify)
 
@@ -325,17 +916,20 @@ A click-to-inspect pick mode that reports which source/individual a point belong
 from polygon selection:
 
 - "Identify Point" button (`LeftPanel._btn_identify`) → `sig_identify_pick` →
-  `MistApp._on_start_identify`: warns if no sources are loaded yet, otherwise calls
+  `MistApp._on_start_identify`: warns if nothing is loaded yet, otherwise calls
   `PointCloudScene.start_identify_mode()` and the button relabels to "Pick point... (Esc to
   cancel)" until a pick completes or is cancelled (`LeftPanel.reset_identify_button()`).
 - The next left-click in the scene calls back `MistApp._on_identify_pick(screen_pt)`, which scans
   `TreeStore.view_state["visible_indices"]` (same candidate set the camera-pivot pick uses),
-  projects each source's candidate points via `PointCloudScene.world_to_screen` and finds the
+  projects each pool's candidate points via `PointCloudScene.world_to_screen` and finds the
   nearest one within `CENTER_PICK_RADIUS_PX` screen pixels.
-  - If `tree_assignments` is `0` at that point, it highlights the owning source
-    (`self._highlighted_source_id`); otherwise it highlights the owning individual
-    (`self._highlighted_tree_id`) — mirroring the same highlight state the right-panel name-click
-    highlighting uses (`RightPanel.set_highlight`).
+  - **The winning PoolKey is the answer** — `("src", sid)` highlights the owning source,
+    `("tree", tid)` the owning individual. There is no assignment array to consult (docs §6.1),
+    which is the same highlight state the right-panel name-click highlighting uses
+    (`RightPanel.set_highlight`). The highlighted row is also scrolled to the top of the
+    ロード済み panel's single scroll area (whichever folder — Source or Tree — the pick landed
+    in; a collapsed folder is auto-expanded first, docs/identify_scroll_plan.md,
+    docs/loaded_panel_folder_plan.md §4.8).
   - `PointCloudScene.show_pick_label(text)` draws a small Qt overlay label ("source / <name>" or
     "tree / <name>") near the cursor; `hide_pick_label()` removes it.
   - Sets `self._identify_active = True` and calls `_redraw()` to apply the highlight color.
@@ -348,26 +942,34 @@ from polygon selection:
 
 ### Color customization
 
-- Each row in `RightPanel`'s source/individual lists (built by `update_sources`/
-  `update_tree_list`) shows a `_LockToggle` lock button, an `_EyeToggle` visibility button, and a
-  `_ColorSwatch` for `source_colors[source_id]` / `tree_colors[tree_id]`. Individual rows use
-  `_InlineEditLabel` for the name (double-click to rename — see "Individual (tree) creation flow"
-  above); source rows use `_ClickableLabel` (no rename).
-- Single-clicking a source or individual name **highlights** it: the row gets a green background
-  and that source's/individual's points are recolored white (`HIGHLIGHT_COLOR`) in the 3D view.
-  `RightPanel` tracks `_highlighted_source_id`/`_highlighted_tree_id` (only one highlight at a
-  time, across both lists), emits `sig_source_highlighted(id)` / `sig_tree_highlighted(id)` (`id`
-  ≥1 to highlight, `-1` to clear) → `MistApp._on_source_highlighted` / `_on_tree_highlighted`
-  set the mirror `MistApp._highlighted_source_id`/`_highlighted_tree_id` and `_redraw()`. Clicking
-  the same name again toggles the highlight off. Highlight is view-only — never persisted.
+- Each row in `RightPanel`'s **ロード済み** Source/Tree sections (built by `update_loaded_sources`/
+  `update_loaded_trees`, populated with loaded pools only — see "right_panel.py" above) shows a
+  `_LockToggle` lock button, an `_EyeToggle` visibility button, and a `_ColorSwatch` for
+  `source_colors[source_id]` / `tree_colors[tree_id]`. Individual rows use `_InlineEditLabel` for
+  the name (double-click to rename — see "Individual (tree) creation flow" above); source rows use
+  `_ClickableLabel` (no rename). Neither section has a load/unload context menu — that lives on
+  the **プロジェクト** group's rows instead (see "Lazy loading").
+- Single-clicking a source or individual name in the ロード済み lists **highlights** it: the row
+  gets a green background and that source's/individual's points are recolored white
+  (`HIGHLIGHT_COLOR`) in the 3D view. `RightPanel` tracks `_highlighted_source_id`/
+  `_highlighted_tree_id` (only one highlight at a time, across both lists), emits
+  `sig_source_highlighted(source_id | None)` / `sig_tree_highlighted(tree_id | None)` — these
+  signals are declared `pyqtSignal(object)` and carry the value directly (`None` = clear) rather
+  than the old `id ≥ 1 / -1` sentinel, so there is no decode step duplicated between `RightPanel`
+  and `MistApp` (docs implementation_plan.md carryover note) — `MistApp._on_source_highlighted` /
+  `_on_tree_highlighted` just assign the incoming value to `self._highlighted_source_id`/
+  `_tree_id` and `_redraw()`. Clicking the same name again toggles the highlight off. Highlight is
+  view-only — never persisted, and the プロジェクト panel's rows don't support it (nothing to
+  recolor for an unloaded pool). Row styling is composed in one place (`_apply_row_highlight`,
+  driven by `_refresh_row_styles`): green background when highlighted.
 - Clicking a swatch opens `_show_palette_popup` (a popup grid of the `PALETTE_COLORS`). The cell
   matching the row's current color (passed as `current=`) is marked with an × overlay (`_cross_icon`,
   drawn black or white depending on that cell's luminance) so the active color is identifiable.
   Picking a color emits `sig_source_color_changed(source_id, color)` /
   `sig_tree_color_changed(tree_id, color)` → `MistApp._on_source_color_changed` /
   `_on_tree_color_changed` → `TreeStore.set_source_color` / `set_tree_color`, then
-  `RightPanel.update_sources` / `update_tree_list` (to refresh the swatch) and `_redraw()`
-  (to recolor the points in the scene).
+  `RightPanel.update_loaded_sources` / `update_loaded_trees` (to refresh the swatch) and
+  `_redraw()` (to recolor the points in the scene).
 - Toggling a `_LockToggle` emits `sig_source_lock_changed(source_id, locked)` /
   `sig_tree_lock_changed(tree_id, locked)` → `MistApp._on_source_lock_changed` /
   `_on_tree_lock_changed` → `TreeStore.set_source_locked` / `set_tree_locked` (updates
@@ -376,12 +978,16 @@ from polygon selection:
 - Color changes are **runtime-only and never persisted** — `project.json` does not store colors,
   so reopening the project reassigns every source/individual its `PALETTE_COLORS`-by-id default
   (any manual swatch picks are lost). See "Project persistence" above.
-- Each list's header has its own `_EyeToggle` (`RightPanel._source_eye_all` / `_tree_eye_all`,
-  initialized checked) that shows/hides every row in that list at once, independent of each row's
-  individual `_EyeToggle`. Toggling it emits `sig_source_all_visible(visible)` /
-  `sig_tree_all_visible(visible)` → `MistApp._on_source_all_visible` / `_on_tree_all_visible`,
-  which call `TreeStore.set_source_visible`/`set_tree_visible` for every source/tree id and then
-  refresh `RightPanel`'s row toggles to match before redrawing.
+- The ロード済み group's shared column header has a single `_EyeToggle` (`RightPanel._eye_all`,
+  initialized checked) that shows/hides every Source **and** Tree row at once, independent of
+  each row's individual `_EyeToggle` (docs/loaded_panel_folder_plan.md §4.7 — this replaced two
+  separate per-section eyes so a click can't trigger two redraws). Toggling it emits
+  `sig_all_visible(visible)` → `MistApp._on_all_visible`, which calls
+  `TreeStore.set_source_visible`/`set_tree_visible` for every id in `meta.sources`/`meta.trees`
+  (loaded or not — harmless for unloaded ids since their `view_state` entry isn't read until
+  they're loaded) and then refreshes both panels before redrawing exactly once. It does not call
+  `_refresh_view_bounds` — the height-clip Z range is deliberately **not** recomputed on an eye
+  toggle (docs §11.4).
 
 ### Height clip
 
@@ -391,22 +997,33 @@ showing the current value, internally scaled to integers via `HEIGHT_SLIDER_SCAL
 slider above the max slider's value (or vice versa) drags the other slider along to keep
 min <= max.
 
-- After project open/import, `MistApp` calls `LeftPanel.set_height_bounds(z_min, z_max)` with
-  the combined Z range of all loaded sources, which stores `self._z_bounds = (z_min, z_max)`,
-  sets each slider's range to the full data range, sets both sliders to that full range, and
-  updates the value labels (does not emit `sig_height_range_changed`).
+- The slider **range** tracks `TreeStore.loaded_bbox()` — the Z extent of the currently loaded
+  sources/individuals only, not the whole project (docs §11.4) — recomputed by `MistApp.
+  _refresh_view_bounds` after project open/import/load/unload (never on an eye toggle, see
+  "Color customization" above). `loaded_bbox()` merges the json-cached per-source/per-tree bboxes
+  of just the loaded ids, so no npy is read.
+  - If nothing is loaded (`loaded_bbox() is None`), `TreeStore.set_height_range(None)` is forced
+    and `LeftPanel.set_height_clip_enabled(False)` disables the whole group (also done once at
+    startup in `MistApp._setup_ui`, before any project is open).
+  - Otherwise `core.format_utils.clamp_height_range(current, (z_lo, z_hi))` decides the sliders'
+    **current value**: `None` (no filter applied) stays `None` — only the range end stops move;
+    an applied range is clamped into the new bounds and collapses to `None` (filter lifted) if
+    clamping would leave `z_min >= z_max`. `LeftPanel.set_height_bounds(z_min, z_max, current)`
+    takes this clamped value as its optional third argument so the slider *handles* reflect the
+    still-applied (clamped) filter instead of always snapping back to the full range.
 - "Apply" → `sig_height_range_changed(z_min, z_max)` → `MistApp._on_height_range_changed` →
   `TreeStore.set_height_range((z_min, z_max))`, then clears `self._selected` and redraws.
 - "Reset" → `LeftPanel._on_height_reset_clicked` emits `sig_height_range_reset` →
   `MistApp._on_height_range_reset` → `TreeStore.set_height_range(None)`, then clears
   `self._selected` and redraws; it also calls `set_height_bounds(*self._z_bounds)` to reset
-  both sliders back to the full data range.
+  both sliders back to the full loaded-data range.
 - While either slider is being dragged, `LeftPanel` emits `sig_height_range_preview(z_min, z_max)`
   → `MistApp._on_height_range_preview` → `PointCloudScene.set_height_clip_preview`, which draws two
   translucent `Plane`s (blue at z_min, orange at z_max) spanning the data's XY extent
-  (`MistApp._xy_bounds`, captured on open/import) so the user sees the cut planes before applying.
-  `_on_height_range_changed`/`_on_height_range_reset` call `scene.hide_height_clip_preview()` to
-  remove them. The preview is purely visual — it does not change `visible_indices`.
+  (`MistApp._xy_bounds`, still the whole **project**'s XY bbox, captured on open/import —
+  §11.4 only narrows the Z slider range, not this preview plane extent). `_on_height_range_changed`/
+  `_on_height_range_reset` call `scene.hide_height_clip_preview()` to remove them. The preview is
+  purely visual — it does not change `visible_indices`.
 - Since `_update_visible_indices` applies `height_range` to `visible_indices`, polygon
   selection, individual creation, and other `visible_indices`-driven features automatically
   respect the height clip with no extra wiring.
@@ -416,37 +1033,47 @@ min <= max.
 "Export LAS" button (in `LeftPanel`, below "Import LAS", icon `ti-file-export.svg`) →
 `sig_export_las` → `MistApp._on_export_points`:
 
-- If both `TreeStore.source_names` and `TreeStore.tree_names` are empty, warns and returns.
+Export is a **pure file operation, independent of the memory model**: it reads the project
+folder's npy files directly (through the catalog's path resolution, v3 §10.2), so an individual
+can be exported while its source has never been loaded. It exports what is *on disk* for the
+current generation, which under auto-save is always the latest edit — there is no unsaved-changes
+confirmation before exporting.
+
+- If `meta.sources` and `meta.trees` are both empty (or no project is open), warns and returns.
 - Otherwise opens `ExportSelectionDialog.get_selected_ids` (`ui/export_dialog.py`), which lists
-  every source, every individual, and every source that has remain points (each source/individual
-  with its color swatch, all checked by default) plus "全選択"/"全解除" buttons, and returns
-  `(selected_source_ids, selected_tree_ids, selected_remain_source_ids)` or `None` if cancelled.
-  The remain listing is gated on `TreeStore.remain_counts()` (see "Remain classification").
+  every source and every individual (each with its color swatch, all checked by default) plus
+  "全選択"/"全解除" buttons, and returns `(selected_source_ids, selected_tree_ids)` or `None` if
+  cancelled.
 - If both selected-id lists are empty, warns and returns.
 - Otherwise prompts for an output folder via `QFileDialog.getExistingDirectory`.
-- For each selected `source_id`, gathers that source's **unclassified** points
-  (`tree_assignments[source_id] == 0`) — independent of current
-  `clip_indices`/`tree_visible`/`source_visible`/`height_range` — and writes them via
-  `core.las_io.save_las(folder / "sources" / f"{Path(source_names[source_id]).stem}.las", xyz)`.
+- For each selected `source_id`, reads the current generation's `assignment.npy` via
+  `project_store.load_source_assignment(folder, meta, source_id)`, takes `== 0`, gathers those
+  rows from `raw/Sources/<sid>/xyz.npy` via `load_source_xyz(..., mmap=True)` (1M-row chunks) —
+  independent of load state and of `clip_mask`/`tree_visible`/`source_visible`/`height_range` —
+  and writes them via
+  `core.las_io.save_las(folder / "sources" / f"{Path(meta.sources[sid].name).stem}.las", xyz)`.
   Sources with zero unclassified points are skipped.
-- For each selected `(tree_id, name)`, gathers that individual's points across all sources
-  (`tree_assignments[source_id] == tree_id`) and writes them via
-  `core.las_io.save_las(folder / "trees" / f"{name}.las", xyz)`. Individuals with no points
-  are skipped.
-- Output LAS files contain only xyz (no intensity/other attributes, matching what `TreeStore`
-  retains); tree filenames are the individual name as-is (no sanitization).
-- For each selected remain source, `REMAIN_ID` points are written to `remain/<stem>.las` (see
-  "Remain classification"). The unclassified export above filters `== 0`, so remain points never
-  appear under `sources/`.
+- For each selected `tree_id`, reads the current generation's `data/Trees/<tid>/<ref>/` arrays
+  via `project_store.load_tree_arrays(folder, meta, tree_id)` as-is (no source file is opened)
+  and writes them via
+  `core.las_io.save_las(folder / "trees" / f"{meta.trees[tid].name}.las", xyz)`.
+  Individuals with no points are skipped.
+- Output LAS files contain only xyz (no intensity/other attributes, matching what is stored);
+  tree filenames are the individual name as-is (no sanitization).
 
 ### Progress / busy dialogs
 
 Long-running operations show a modal `QProgressDialog` (no cancel button) so the UI does not look
 frozen:
-- `_open_project` and `_on_import_las` use a **determinate** dialog that advances per file, with
-  `_on_import_las` further driving it per chunk via `load_las`'s `on_progress` callback.
+- `_on_import_las` uses a **determinate** dialog that advances per file (via
+  `TreeStore.import_las_files`'s `on_file` callback) and per chunk within a file (via its
+  `on_progress` callback, forwarded from `project_store.import_las_to_npy`). `_open_project` no
+  longer needs one — it only reads `project.json` and one catalog.
 - `MistApp._show_busy(message)` creates an **indeterminate** (range 0–0) "処理中" dialog and is
-  used by polygon-selection projection, Hide clipping, and Undo/Reset.
+  used by polygon-selection projection, Hide clipping, Undo/Reset, Create Tree, load/unload, and
+  Export. `_on_create_tree` reuses its own busy dialog for the auto-save that follows
+  `create_tree` (via `dlg.setLabelText("保存中...")`) rather than closing it and opening a second
+  one — closing and reopening would flash visibly on every individual creation.
 
 All of these call `QApplication.processEvents()` to repaint, and the caller is responsible for
 `dlg.close()` when done.
@@ -455,20 +1082,17 @@ All of these call `QApplication.processEvents()` to repaint, and the caller is r
 
 `MistApp._redraw()` is the single place that turns `view_state["visible_indices"]` +
 `self._selected` into Vispy `Markers` layers, tracked in `PointCloudScene._markers` by string id:
-- `src:<source_id>` — unclassified, non-selected points for a source (color from
+- `src:<source_id>` — non-selected points of that source's unclassified pool (color from
   `TreeStore.source_colors[source_id]`, or `HIGHLIGHT_COLOR` white when that source is highlighted)
-- `tree:<tree_id>` — non-selected points belonging to individual `tree_id`, combined across
-  all sources (color from `TreeStore.tree_colors[tree_id]`, or `HIGHLIGHT_COLOR` white when that
-  individual is highlighted)
-- `remain_far:<source_id>` — non-selected remain points (`tree_assignments == REMAIN_ID`) for that
-  source, gray `REMAIN_COLOR`, or `HIGHLIGHT_COLOR` white when that source's remain is highlighted
-  via the Remain section (see "Remain classification").
-- `sel` — all currently-selected points, combined into a single layer regardless of source or
-  classification (`SELECTED_COLOR`)
+- `tree:<tree_id>` — non-selected points of that individual's pool (color from
+  `TreeStore.tree_colors[tree_id]`, or `HIGHLIGHT_COLOR` white when that individual is highlighted)
+- `sel` — all currently-selected points, combined into a single layer regardless of pool
+  (`SELECTED_COLOR`)
 
-Per source, `_redraw` buckets `visible_indices` by assignment id in
-one pass (stable `argsort` + `np.unique(return_index=True)` — no per-tree full scans) and
-subtracts the selection with mask indexing, not `setdiff1d`.
+`_redraw` is a plain loop over `visible_indices`: one `set_layer(layer_id(key), ...)` per pool,
+with the selection subtracted by mask indexing. **The pools are already the buckets**, so the old
+per-source `argsort` + `np.unique` bucketing and the cross-source `vstack` are gone (docs §12.1);
+only the `sel` layer still concatenates (it is one layer by convention).
 
 **Interaction LOD (dual pre-uploaded buffers, CloudCompare-style)** — display-only; selection/
 clip/export read TreeStore, never the display layers. `set_layer()` only *registers* a layer's
@@ -490,8 +1114,13 @@ crossing a budget threshold correctly re-uploads everything). This differs from 
 `MAX_DISPLAY_POINTS` decimation deliberately: decimation only during interaction, full quality
 (up to `STATIC_BUDGET`) when idle, and buffers are pre-uploaded rather than re-sliced per redraw.
 
-`clear_all_layers()` / `set_layer()` + `commit_layers()` are the only ways layers should be
-manipulated; don't reach into `_markers`/`_lod_markers` directly from `main.py`. The rotation-pivot gizmo (`_center_marker` + axis lines +
+`clear_all_layers()` / `set_layer()` + `commit_layers()` / `discard_all_layers()` are the only
+ways layers should be manipulated; don't reach into `_markers`/`_lod_markers` directly from
+`main.py`. `discard_all_layers()` is for closing a project only — unlike `clear_all_layers()`
+(which just hides layers so a same-project redraw can reuse the `Markers` instances and
+`_layer_cache`), it also clears `_layer_cache` and detaches every `Markers` (`parent = None`),
+since otherwise the point arrays stay referenced from the scene side even after `TreeStore` is
+dropped (docs/project_open_close_plan.md §2.4). The rotation-pivot gizmo (`_center_marker` + axis lines +
 circles) and the height-clip preview planes (`_height_planes`) are separate Vispy visuals, not
 part of `_markers`.
 
@@ -502,8 +1131,52 @@ to panning (computed manually from azimuth/elevation) while left-drag remains th
 turntable rotation. Left-click/right-click are also overloaded for polygon-selection vertex
 add/confirm when in polygon mode — `view.camera.interactive` is toggled to avoid conflicts.
 
+**View presets & Zoom to Fit** (`docs/view_preset_plan.md`) — the left panel's View group has 7
+preset buttons (Top/Bottom/Front/Back/Left/Right/Iso) plus Fit, above "Set Center". The pure math
+(no vispy/PyQt import, so it's covered by the pytest suite) lives in `ui/camera_fit.py`:
+`VIEW_PRESETS` (name → `(azimuth, elevation)`), `camera_basis` (screen-space right/up/forward for a
+given azimuth/elevation), and `fit_camera` (bbox + orientation + fov + aspect → `(center,
+distance)`). The key fact this all rests on: for `Base3DRotationCamera`, the vertical field of view
+is **always fixed at `fov`** (45°) — `camera.distance` is the *only* thing that decides how much of
+the scene is visible, since near/far/the projection are derived from it. So "fit" is purely a
+distance calculation, not a projection change — orthographic-on-Top is deliberately out of scope
+(§6, dividing by `tan(fov/2)` when `fov=0` would blow up, and it would also break `world_to_screen`'s
+`W > 0` back-face test).
+- `PointCloudScene.set_view_preset(name, bbox=None)` sets `azimuth`/`elevation` to the preset (roll
+  stays 0). With no `bbox` it **only reorients** — `camera.distance` is untouched, so clicking
+  Top/Front/etc. never changes zoom level. Passing a `bbox` additionally fits (not used by the
+  preset buttons today, since the manual-test spec requires distance to stay put on a bare preset
+  click, but the parameter exists for a future "preset + fit" affordance).
+- `PointCloudScene.zoom_to_fit(bbox)` keeps the current orientation and calls the shared internal
+  `_apply_camera(center, distance)`, which sets `camera.center`/`camera.distance` and — this is easy
+  to forget — `camera.scale_factor = 2 * distance * tan(fov/2)`, matching vispy's own relationship
+  between the two; `_PanRightCamera._update_pan`'s Shift-drag translate speed reads `scale_factor`,
+  so skipping this sync leaves pan speed stale after a fit. `_apply_camera` also calls
+  `hide_pick_label()` (canvas-fixed, so it drifts once the camera moves) and refreshes the rotation
+  gizmo if it's visible (its radius is `camera.distance`-relative).
+- `fit_camera`'s degenerate cases: `bbox=None` → `None` (no-op, nothing loaded); a single point
+  (all-zero extent) → returns the center but `distance=None`, and the caller (`_fit` in
+  `ui/scene.py`) keeps `camera.distance` as-is rather than inventing one; `aspect <= 0` (asked before
+  the viewbox has ever been laid out) is treated as `1.0`.
+- `MistApp._fit_bbox()` is what both the preset buttons and Fit actually get their bbox from when a
+  `bbox` is wanted — `TreeStore.visible_bbox()` (loaded **and** eye-on pools only) falling back to
+  `loaded_bbox()` then `project_bbox()`, so Fit still does something sane if every pool's eye is
+  toggled off. `visible_bbox()` (`core/tree_store.py`, next to `loaded_bbox()`) unions the catalog's
+  cached per-object bboxes for `source_visible`/`tree_visible` pools — like `loaded_bbox()`, it never
+  reads a single `.npy`, which means it's the *pool's* full extent, not what `clip_mask`/
+  `height_range` currently leave visible; the frame can be a little larger than the actual drawn
+  points, an accepted tradeoff for staying O(loaded objects) instead of O(points).
+- `MistApp._on_view_preset`/`_on_zoom_fit` both bail out when `PointCloudScene.is_pick_mode_active`
+  (a read-only property over the private `_polygon_mode`/`_center_pick_mode`/`_identify_mode` flags,
+  so `main.py` never pokes scene internals directly) — moving the camera mid-polygon-selection would
+  desync the drawn vertices' screen coordinates from the point cloud; Esc out of the pick mode first.
+- `PointCloudScene.reset_camera` no longer exists — `_refresh_view_bounds` calls
+  `scene.zoom_to_fit(loaded_bounds or bounds)` instead, which is a strict upgrade over the old
+  mean-position/longest-edge heuristic (that ignored aspect ratio and orientation entirely).
+
 "Set Center"/"Set Pivot" button → `start_center_pick_mode()`: the next left-click finds the
-nearest selectable point (`TreeStore.view_state["visible_indices"]`, within `CENTER_PICK_RADIUS_PX`)
+nearest visible point (`TreeStore.view_state["visible_indices"]`, keyed by PoolKey, within
+`CENTER_PICK_RADIUS_PX`)
 and calls `set_camera_center()`, which animates `view.camera.center` to the picked point over
 ~0.3 s (smoothstep eased, via a 60 fps `Timer`). While the camera is being rotated, a yellow
 rotation-pivot gizmo (center dot + colored XYZ axis segments + three axis-aligned circles, sized
@@ -522,8 +1195,12 @@ outside the camera's forward view can no longer be selected, picked, or identifi
 
 Internally `world_to_screen` projects with the composed 4×4 matrix from
 `screen_projection_matrix()` (one matmul, no per-link ChainTransform intermediates), verified per
-call against the chain transform on a ≤1024-point sample (`verify_projection_matrix`); on
-mismatch it transparently falls back to the chain path (`_map_via_chain`). The API is unchanged.
+call against the chain transform on a ≤1024-point sample (`verify_projection_matrix`). This is the
+only projection path (docs §12.3, phase 4) — `_map_via_chain` is kept only as the verification
+reference, never as a fallback; on mismatch `world_to_screen` raises `ProjectionMismatchError`
+(from `ui/scene.py`) instead of silently switching implementations, and callers (`_on_center_pick`,
+`_on_identify_pick`) catch it to show an error dialog and abort the pick. The API is otherwise
+unchanged — `(canvas_xy, valid)` — and `valid`'s `W > 0` semantics are unchanged too.
 
 ### Keyboard
 
@@ -538,7 +1215,7 @@ the "Selection" group actions (everything except Create Tree) to shortcut keys:
 
 | Key | Action | Routed to |
 |---|---|---|
-| `Space` | Start (polygon select) | `self.panel._btn_polygon.click()` — uses the button so the red active-state highlight and the "load LAS first" guard both apply |
+| `Space` | Start (polygon select) | `self.panel._btn_polygon.click()` — uses the button so the red active-state highlight and the "load a source or individual first" guard both apply |
 | `H` | Hide (hide selected points) | `_on_hide_selected` |
 | `I` | Invert (invert selection) | `_on_invert_selection` |
 | `D` | Deselect | `_on_clear_selection` |

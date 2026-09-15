@@ -21,6 +21,8 @@ PointCloudScene.commit_layers   ：　登録済みレイヤーを静止用/LOD�
                                     （全set_layerの後に1回呼ぶ。同一内容ならアップロードをスキップ）
 PointCloudScene.remove_layer    ：　指定レイヤーを削除
 PointCloudScene.clear_all_layers：　全レイヤーを非表示にする（再利用のためインスタンスは保持）
+PointCloudScene.discard_all_layers：　全レイヤーを破棄する（Markersと_layer_cacheごと。
+                          プロジェクトを閉じるとき、docs/project_open_close_plan.md）
 
 [操作中LOD（クラス内部で完結）]
 カメラ操作（回転/パン/ズーム/中心移動アニメ）中はINTERACTIVE_BUDGETに間引いたLODバッファを、
@@ -33,11 +35,16 @@ PointCloudScene.set_height_clip_preview ：　Z min/max平面を表示・更新
 PointCloudScene.hide_height_clip_preview：　プレビュー平面を非表示
 
 [公開API：カメラ操作（main.pyから呼ばれる）]
-PointCloudScene.reset_camera     ：　点群全体に合わせてカメラ位置・距離をリセット
+PointCloudScene.set_view_preset  ：　azimuth/elevationをプリセット値にする（bbox指定時は続けてfit）
+PointCloudScene.zoom_to_fit      ：　現在の向きのままbboxに合わせてcenter/distanceを調整
 PointCloudScene.set_camera_center：　回転中心（カメラcenter）を設定
-PointCloudScene.world_to_screen  ：　ワールド座標→スクリーン座標への変換
+PointCloudScene.is_pick_mode_active：　ポリゴン選択/中心ピック/所属ピックのいずれかが
+                                    モード中か（property。main.pyにprivate属性を触らせないため）
+PointCloudScene.world_to_screen  ：　ワールド座標→スクリーン座標への変換（合成行列の単一matmul一本道。
+                                    検証不一致時はProjectionMismatchErrorを送出、フォールバックはしない）
 PointCloudScene.screen_projection_matrix：　ワールド→スクリーンの合成同次変換行列(4,4)を取得
 PointCloudScene.verify_projection_matrix ：　合成行列とvispyチェーン変換の一致をサンプル検証
+                                    （_map_via_chainは検証専用。もう投影のフォールバック経路には使わない）
 
 [公開API：モード切替（main.pyから呼ばれる）]
 PointCloudScene.start_center_pick_mode  ：　回転中心ピックモード開始
@@ -88,6 +95,8 @@ from vispy.scene import SceneCanvas
 from vispy.scene.visuals import Markers, Line, Plane
 from vispy.visuals.transforms import STTransform
 
+from ui.camera_fit import VIEW_PRESETS, fit_camera
+
 
 SOURCE_COLOR   = [1.0, 1.0, 1.0]
 SELECTED_COLOR = [1.0, 0.2, 0.2]
@@ -115,6 +124,15 @@ CENTER_GIZMO_RADIUS_RATIO = 0.15  # camera.distance に対する軸長・円半�
 INTERACTIVE_BUDGET = 1_000_000   # カメラ操作中に描画する点数の上限（フレームレート優先）
 STATIC_BUDGET = 8_000_000        # 静止時に描画する点数の上限（VRAM保護・アップロード時間の上限）
 LOD_WHEEL_LINGER_SEC = 0.3       # ホイールズーム後、LOD表示を維持する時間（秒）
+
+
+class ProjectionMismatchError(RuntimeError):
+    """合成投影行列がvispyのチェーン変換とサンプル点で一致しなかった場合に送出する（§12.3）。
+
+    黙ってチェーン経路にフォールバックすることはしない。一度も実行されない経路は
+    一度もテストされない経路であり、投影ズレという事故の再発を防ぐ意味が薄れるため。
+    呼び出し側でエラー表示のうえ処理を中止すること。
+    """
 
 
 class PointCloudScene:
@@ -297,6 +315,28 @@ class PointCloudScene:
             for m in markers.values():
                 m.visible = False
 
+    def discard_all_layers(self):
+        """全レイヤーを完全に破棄する
+        （プロジェクトを閉じるとき、docs/project_open_close_plan.md §4.4）。
+
+        `clear_all_layers()` は「同じプロジェクトの中で描き直す」ための非表示化で、
+        Markersインスタンスと `_layer_cache`（＝アップロード済みxyzへの参照）を
+        再利用のために持ち続ける。プロジェクトを閉じるときにこれが残ると、
+        `TreeStore` を捨てても点群の配列がシーン側から参照されたままになり、
+        メモリが返らない（同 §2.4）。閉じる経路だけがこちらを呼ぶ。
+
+        `remove_layer` と違い、シーングラフからも外す（`parent = None`）。
+        """
+        self._active_layers.clear()
+        self._pending.clear()
+        self._layer_cache.clear()
+        for markers in (self._markers, self._lod_markers):
+            for m in markers.values():
+                m.visible = False
+                m.parent = None
+            markers.clear()
+        self._lod_needed = False
+
     # ──────────────────────────────────────
     # 高さクリップ プレビュー平面
     # ──────────────────────────────────────
@@ -328,14 +368,44 @@ class PointCloudScene:
     # カメラ
     # ──────────────────────────────────────
 
-    def reset_camera(self, xyz_all: Optional[np.ndarray] = None):
-        if xyz_all is not None and len(xyz_all) > 0:
-            center = xyz_all.mean(axis=0)
-            extent = (xyz_all.max(axis=0) - xyz_all.min(axis=0)).max()
-            self.view.camera.center = center
-            self.view.camera.distance = float(extent) * 1.5
+    def set_view_preset(self, name: str, bbox: Optional[tuple[np.ndarray, np.ndarray]] = None):
+        """azimuth/elevationをプリセット値にする（§3）。bboxを渡すと続けてfitする。"""
+        azimuth, elevation = VIEW_PRESETS[name]
+        self.view.camera.azimuth = azimuth
+        self.view.camera.elevation = elevation
+        if bbox is not None:
+            self._fit(bbox)
         else:
-            self.view.camera.reset()
+            self._touch_camera_accessories()
+
+    def zoom_to_fit(self, bbox: Optional[tuple[np.ndarray, np.ndarray]]):
+        """現在の向き（azimuth/elevation）のまま bbox に合わせて center/distance を調整する（§4）。"""
+        self._fit(bbox)
+
+    def _fit(self, bbox: Optional[tuple[np.ndarray, np.ndarray]]):
+        cam = self.view.camera
+        w, h = cam._viewbox.size if cam._viewbox is not None else (0, 0)
+        aspect = (w / h) if (w > 0 and h > 0) else 1.0
+        result = fit_camera(bbox, cam.azimuth, cam.elevation, cam.fov, aspect)
+        if result is None:
+            return
+        center, distance = result
+        self._apply_camera(center, distance if distance is not None else cam.distance)
+
+    def _apply_camera(self, center: np.ndarray, distance: float):
+        """set_view_preset / zoom_to_fit 共通の後処理（§5.2）。"""
+        self.view.camera.center = tuple(float(v) for v in center)
+        self.view.camera.distance = float(distance)
+        t = np.tan(np.radians(self.view.camera.fov) / 2.0)
+        self.view.camera.scale_factor = 2.0 * float(distance) * t
+        self._touch_camera_accessories()
+
+    def _touch_camera_accessories(self):
+        """カメラが動いた後に追従させるもの: ピックラベル（canvas固定で位置がズレる）と
+        回転中心ギズモ（半径がdistance比例）。"""
+        self.hide_pick_label()
+        if self._center_marker.visible:
+            self._update_center_marker()
 
     def set_camera_center(self, xyz: np.ndarray):
         target = np.array([float(xyz[0]), float(xyz[1]), float(xyz[2])])
@@ -366,6 +436,14 @@ class PointCloudScene:
         ease = t * t * (3.0 - 2.0 * t)
         pos = self._center_anim_start + (self._center_anim_target - self._center_anim_start) * ease
         self.view.camera.center = tuple(pos)
+
+    @property
+    def is_pick_mode_active(self) -> bool:
+        """ポリゴン選択/回転中心ピック/所属ピックのいずれかがモード中か。
+
+        main.pyから_polygon_modeなどのprivate属性を直接触らせないための公開プロパティ。
+        """
+        return self._polygon_mode or self._center_pick_mode or self._identify_mode
 
     # ──────────────────────────────────────
     # 回転中心ピック
@@ -666,17 +744,24 @@ class PointCloudScene:
         スクリーン座標が符号反転し、画面内の別の位置に投影されてしまう。
         有効フラグはカメラ前方にある点（W > 0）のみTrueになる。
 
-        投影は合成行列の単一matmul（サンプル検証つき）。検証に失敗した場合のみ
-        vispyのチェーン変換で全点を投影する。
+        投影は合成行列の単一matmulの一本道（§12.3）。検証（サンプル比較）に失敗した場合は
+        チェーン経路へ黙ってフォールバックせず ProjectionMismatchError を送出する。
+        呼び出し側でエラー表示のうえ処理を中止すること。
+
+        Raises
+        ------
+        ProjectionMismatchError
+            合成行列とvispyチェーン変換がサンプル点で一致しなかった場合。
         """
         M = self.screen_projection_matrix()
 
-        if self.verify_projection_matrix(M, world_pts):
-            # 同次w=1の展開: pts_h @ M == xyz @ M[:3] + M[3]（(N,1)のones結合が不要）
-            mapped = world_pts @ M[:3, :] + M[3, :]  # (N,4) homogeneous canvas座標
-        else:
-            print("[SCENE] projection matrix mismatch -> chain transform fallback")
-            mapped = self._map_via_chain(world_pts)
+        if not self.verify_projection_matrix(M, world_pts):
+            raise ProjectionMismatchError(
+                "投影行列がvispyのチェーン変換と一致しません（カメラ構成に非線形変換が"
+                "混入した可能性があります）。"
+            )
+        # 同次w=1の展開: pts_h @ M == xyz @ M[:3] + M[3]（(N,1)のones結合が不要）
+        mapped = world_pts @ M[:3, :] + M[3, :]  # (N,4) homogeneous canvas座標
 
         w = mapped[:, 3]
         valid = w > 0

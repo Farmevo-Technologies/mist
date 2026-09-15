@@ -2,7 +2,7 @@
 left_panel.py
 =============
 左サイドパネル（最小構成）。
-- Open Project / Save Project / Import LAS
+- New Project / Open Project / Close Project / Import LAS / Export LAS
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
 - Height Clip: Z min/max sliders with Apply/Reset
@@ -14,19 +14,26 @@ left_panel.py
 [内部処理：UI構築（LeftPanel内部）]
 LeftPanel._setup_ui         ：　パネル全体のレイアウト構築
 LeftPanel._make_clip_group  ：　ポリゴン選択・クリップ操作のグループ作成
-LeftPanel._make_view_group  ：　ビュー操作（回転中心設定・所属表示）のグループ作成
+LeftPanel._make_view_group  ：　ビュー操作（プリセット・Fit・回転中心設定・所属表示）のグループ作成
+LeftPanel._make_view_preset_grid：　ビュープリセット7個+Fitボタンを2行×4列で並べる（§5.4）
+_view_icon（モジュール関数）：　assets/view-<name>.svg をUI色で塗ったQIconを返す（ビュープリセット用の自作アイコン）
 LeftPanel._make_height_clip_group：　高さクリップ（Z範囲指定）のグループ作成
 
 [シグナル]
-sig_save_project        ：　プロジェクトを保存
+sig_new_project         ：　プロジェクトを新規作成
+sig_close_project       ：　プロジェクトを閉じる
 sig_export_las          ：　点群をLAS出力（ExportSelectionDialogを開く）
 sig_identify_pick       ：　点をクリックして所属（source/tree）を表示
+sig_view_preset         ：　ビュープリセット切替 ("top"/"bottom"/"front"/"back"/"left"/"right"/"iso")
+sig_zoom_fit            ：　Zoom to Fit（表示中の点群に合わせてカメラを調整）
 sig_height_range_changed：　高さクリップを適用 (z_min, z_max)
 sig_height_range_reset  ：　高さクリップを解除
 sig_height_range_preview：　高さクリップスライダー操作中のプレビュー (z_min, z_max)
 
 [公開API（MistAppから呼ばれる、状態更新用）]
-LeftPanel.set_height_bounds        ：　高さクリップのスライダーの範囲・初期値をデータのZ範囲に合わせる
+LeftPanel.set_project_open         ：　プロジェクトを開いているかを反映（Close Projectを有効化し、New/Open Projectを無効化）
+LeftPanel.set_height_bounds        ：　高さクリップのスライダーの範囲をデータのZ範囲に合わせる（currentで現在値を指定可）
+LeftPanel.set_height_clip_enabled ：　Height Clipグループの有効/無効を切替（ロード済みプールが無ければFalse、§11.4）
 LeftPanel.set_status              ：　ステータスラベルを更新
 LeftPanel.set_hide_button_enabled ：　非表示/選択範囲外を非表示/個体作成/選択解除ボタンの有効・無効を切替
 LeftPanel.reset_polygon_button    ：　ポリゴン選択ボタンを通常表示に戻す
@@ -44,7 +51,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PyQt5.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel,
+    QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
     QPushButton, QToolButton, QSlider, QSizePolicy,
 )
 from PyQt5.QtCore import Qt, QSize, pyqtSignal
@@ -76,11 +83,22 @@ def _png_icon(name: str) -> QIcon:
     return QIcon(str(_ASSETS_DIR / f"{name}.png"))
 
 
+def _view_icon(name: str) -> QIcon:
+    """assets/view-<name>.svg を _ICON_COLOR で塗ったQIconを返す。
+
+    ビュープリセット用の自作アイコン（Tablerではない）。等角の立方体の
+    「その向きから見える面」を塗ったもので、手前の面は不透明、奥の面は
+    半透明にしてある（docs/view_preset_plan.md §3 の面と対応する）。
+    """
+    return _load_svg_icon(f"view-{name}.svg", _ICON_COLOR, size=20)
+
+
 class LeftPanel(QWidget):
 
     # シグナル
+    sig_new_project       = pyqtSignal()            # プロジェクトを新規作成
     sig_open_project      = pyqtSignal()            # プロジェクトを開く
-    sig_save_project      = pyqtSignal()            # プロジェクトを保存
+    sig_close_project     = pyqtSignal()            # プロジェクトを閉じる
     sig_import_las        = pyqtSignal()            # LASをインポート
     sig_export_las        = pyqtSignal()            # 点群をLAS出力
     sig_polygon_select    = pyqtSignal()            # ポリゴン選択開始
@@ -92,6 +110,8 @@ class LeftPanel(QWidget):
     sig_clear_selection   = pyqtSignal()            # 選択を解除
     sig_center_pick       = pyqtSignal()            # 回転中心をクリックで設定
     sig_identify_pick     = pyqtSignal()            # 点をクリックして所属(source/tree)を表示
+    sig_view_preset       = pyqtSignal(str)         # ビュープリセット切替
+    sig_zoom_fit          = pyqtSignal()            # Zoom to Fit
     sig_height_range_changed = pyqtSignal(float, float)  # 高さクリップを適用 (z_min, z_max)
     sig_height_range_reset   = pyqtSignal()              # 高さクリップを解除
     sig_height_range_preview = pyqtSignal(float, float)  # スライダー操作中のプレビュー (z_min, z_max)
@@ -118,35 +138,41 @@ class LeftPanel(QWidget):
         layout.addWidget(_make_separator())
 
         # ── プロジェクト ──
-        btn_open = QPushButton("Open Project")
-        btn_open.setFocusPolicy(Qt.NoFocus)
-        btn_open.setIcon(_svg_icon("folder-open"))
-        btn_open.setIconSize(QSize(20, 20))
-        btn_open.setStyleSheet("text-align: left; padding-left: 8px; spacing: 6px;")
-        btn_open.clicked.connect(self.sig_open_project.emit)
-        layout.addWidget(btn_open)
+        def _project_btn(text: str, icon_name: str) -> QPushButton:
+            btn = QPushButton(text)
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setIcon(_svg_icon(icon_name))
+            btn.setIconSize(QSize(20, 20))
+            # QPushButton{} で包むのは、宣言列のままでは :disabled を連結できないため（§3.9）
+            btn.setStyleSheet(
+                "QPushButton { text-align: left; padding-left: 8px; spacing: 6px; }"
+                + _DISABLED_QSS)
+            return btn
 
-        btn_save = QPushButton("Save Project")
-        btn_save.setFocusPolicy(Qt.NoFocus)
-        btn_save.setIcon(_svg_icon("device-floppy"))
-        btn_save.setIconSize(QSize(20, 20))
-        btn_save.setStyleSheet("text-align: left; padding-left: 8px; spacing: 6px;")
-        btn_save.clicked.connect(self.sig_save_project.emit)
-        layout.addWidget(btn_save)
+        # New / Open はプロジェクトを開いている間は無効になる（set_project_open）。
+        # 乗り換えは必ず Close Project を経由させるため、理由をツールチップに書く。
+        self._btn_new_project = _project_btn("New Project", "folder-plus")
+        self._btn_new_project.setToolTip("プロジェクトを閉じてから使えます")
+        self._btn_new_project.clicked.connect(self.sig_new_project.emit)
+        layout.addWidget(self._btn_new_project)
 
-        btn_import = QPushButton("Import LAS")
-        btn_import.setFocusPolicy(Qt.NoFocus)
-        btn_import.setIcon(_svg_icon("file-import"))
-        btn_import.setIconSize(QSize(20, 20))
-        btn_import.setStyleSheet("text-align: left; padding-left: 8px; spacing: 6px;")
+        self._btn_open_project = _project_btn("Open Project", "folder-open")
+        self._btn_open_project.setToolTip("プロジェクトを閉じてから使えます")
+        self._btn_open_project.clicked.connect(self.sig_open_project.emit)
+        layout.addWidget(self._btn_open_project)
+
+        self._btn_close_project = _project_btn("Close Project", "folder-x")
+        self._btn_close_project.clicked.connect(self.sig_close_project.emit)
+        layout.addWidget(self._btn_close_project)
+
+        layout.addWidget(_make_separator())
+
+        # ── LASの入出力 ──
+        btn_import = _project_btn("Import LAS", "file-import")
         btn_import.clicked.connect(self.sig_import_las.emit)
         layout.addWidget(btn_import)
 
-        btn_export = QPushButton("Export LAS")
-        btn_export.setFocusPolicy(Qt.NoFocus)
-        btn_export.setIcon(_svg_icon("file-export"))
-        btn_export.setIconSize(QSize(20, 20))
-        btn_export.setStyleSheet("text-align: left; padding-left: 8px; spacing: 6px;")
+        btn_export = _project_btn("Export LAS", "file-export")
         btn_export.clicked.connect(self.sig_export_las.emit)
         layout.addWidget(btn_export)
 
@@ -277,6 +303,48 @@ class LeftPanel(QWidget):
 
         return group
 
+    # 表示名 / ツールチップ(軸併記) / グリッド上の位置(row, col)。LiDAR座標系に絶対的な
+    # 「正面」は無いため、ツールチップに視線の軸を併記する（docs/view_preset_plan.md §3）。
+    _VIEW_PRESET_BUTTONS = [
+        ("top",    "Top",    "Top (−Z → 中心)",    0, 0),
+        ("bottom", "Bottom", "Bottom (+Z → 中心)", 0, 1),
+        ("front",  "Front",  "Front (−Y → +Y)",    0, 2),
+        ("back",   "Back",   "Back (+Y → −Y)",     0, 3),
+        ("left",   "Left",   "Left (+X → −X)",      1, 0),
+        ("right",  "Right",  "Right (−X → +X)",     1, 1),
+        ("iso",    "Iso",    "Iso（等角）",          1, 2),
+    ]
+
+    def _make_view_preset_grid(self) -> QGridLayout:
+        """ビュープリセット7個 + Fitを2行×4列で並べる（§5.4）。"""
+        grid = QGridLayout()
+        grid.setSpacing(4)
+
+        def _preset_btn(icon_name: str, text: str, tooltip: str) -> QPushButton:
+            # ラベルはツールチップに逃がし、ボタンはアイコンのみにする（220pxの
+            # パネル幅に4列を収めるため）。名前も視線の軸もツールチップで読める。
+            btn = QPushButton()
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setIcon(_view_icon(icon_name))
+            btn.setIconSize(QSize(20, 20))
+            btn.setToolTip(f"{text} — {tooltip}")
+            btn.setStyleSheet("QPushButton { padding: 3px; }")
+            return btn
+
+        for name, text, tooltip, row, col in self._VIEW_PRESET_BUTTONS:
+            btn = _preset_btn(name, text, tooltip)
+            btn.clicked.connect(lambda _checked=False, n=name: self.sig_view_preset.emit(n))
+            grid.addWidget(btn, row, col)
+
+        btn_fit = _preset_btn("fit", "Fit", "Zoom to Fit（表示中の点群に合わせる）")
+        btn_fit.clicked.connect(self.sig_zoom_fit.emit)
+        grid.addWidget(btn_fit, 1, 3)
+
+        for col in range(4):
+            grid.setColumnStretch(col, 1)
+
+        return grid
+
     def _make_view_group(self) -> QWidget:
         group = QWidget()
         layout = QVBoxLayout(group)
@@ -285,6 +353,8 @@ class LeftPanel(QWidget):
         lbl = QLabel("View")
         lbl.setStyleSheet("font-weight: bold; color: #aaa; font-size: 8pt;")
         layout.addWidget(lbl)
+
+        layout.addLayout(self._make_view_preset_grid())
 
         self._btn_center_pick = QPushButton("Set Center")
         self._btn_center_pick.setFocusPolicy(Qt.NoFocus)
@@ -310,6 +380,7 @@ class LeftPanel(QWidget):
 
     def _make_height_clip_group(self) -> QWidget:
         group = QWidget()
+        self._height_clip_group = group
         layout = QVBoxLayout(group)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
@@ -378,20 +449,49 @@ class LeftPanel(QWidget):
         self.sig_height_range_reset.emit()
         self.set_height_bounds(*self._z_bounds)
 
-    def set_height_bounds(self, z_min: float, z_max: float):
-        """高さクリップのスライダーの範囲・初期値をデータのZ範囲に合わせる。"""
+    def set_height_bounds(self, z_min: float, z_max: float,
+                           current: tuple[float, float] | None = None):
+        """高さクリップのスライダーの範囲をデータのZ範囲(z_min, z_max)に合わせる（§11.4）。
+
+        current を渡すと、スライダーの現在値をその範囲に設定する（クランプ後のheight_range適用中の
+        値を渡す想定）。Noneなら現在値も全範囲(z_min, z_max)にする（フィルタ未適用のとき）。
+        """
         self._z_bounds = (z_min, z_max)
         lo = round(z_min * HEIGHT_SLIDER_SCALE)
         hi = round(z_max * HEIGHT_SLIDER_SCALE)
+        val_min, val_max = current if current is not None else (z_min, z_max)
+        val_lo = round(val_min * HEIGHT_SLIDER_SCALE)
+        val_hi = round(val_max * HEIGHT_SLIDER_SCALE)
         for slider in (self._slider_z_min, self._slider_z_max):
             slider.blockSignals(True)
             slider.setRange(lo, hi)
-        self._slider_z_min.setValue(lo)
-        self._slider_z_max.setValue(hi)
+        self._slider_z_min.setValue(val_lo)
+        self._slider_z_max.setValue(val_hi)
         for slider in (self._slider_z_min, self._slider_z_max):
             slider.blockSignals(False)
-        self._lbl_z_min.setText(f"Z min: {z_min:.2f}")
-        self._lbl_z_max.setText(f"Z max: {z_max:.2f}")
+        self._lbl_z_min.setText(f"Z min: {val_lo / HEIGHT_SLIDER_SCALE:.2f}")
+        self._lbl_z_max.setText(f"Z max: {val_hi / HEIGHT_SLIDER_SCALE:.2f}")
+
+    def set_height_clip_enabled(self, enabled: bool):
+        """Height Clipグループ全体の有効/無効を切り替える（§11.4: 何もロードされていない場合）。"""
+        self._height_clip_group.setEnabled(enabled)
+
+    def set_project_open(self, is_open: bool):
+        """プロジェクトが開いているかをプロジェクト3ボタンに反映する
+        （docs/project_open_close_plan.md §4.3・§12）。
+
+        `Close Project` は開いているときだけ押せる。`New Project` / `Open Project`
+        はその逆で、**開いている間は押せない** —— 乗り換えを必ず `Close Project`
+        経由にして、ロード済みプールの破棄と未保存分の保存が、ユーザーの意図しない
+        タイミングで暗黙に走らないようにするため（§12）。
+        起動直後と Close 直後は False で、`MistApp._open_project` が成功したときに
+        True になる。
+        `Import LAS` / `Export LAS` は従来どおり押せて、押したときに
+        警告ダイアログで断る（§1）。
+        """
+        self._btn_close_project.setEnabled(is_open)
+        self._btn_new_project.setEnabled(not is_open)
+        self._btn_open_project.setEnabled(not is_open)
 
     def set_status(self, text: str):
         self._lbl_status.setText(text)

@@ -12,8 +12,14 @@ _load_icon       ：　assets/配下のPNGアイコンを読み込み、UIに合
 _load_svg_icon   ：　assets/配下のSVGアイコンを読み込み、指定色で塗ったQIconを返す
 _EyeToggle       ：　目アイコンで表示/非表示を切り替えるトグルボタン(QPushButton)
 _LockToggle      ：　鍵アイコンでロック状態を切り替えるトグルボタン(QPushButton)
+_load_status_dot ：　ロード状態を示す丸インジケータ(QLabel)。プロジェクトパネルの行頭に使う
+_stretch_name_label：　名前ラベルを行幅に合わせて伸縮させ、フル名をツールチップに出す
 _make_list_row   ：　ロックトグル＋表示トグル＋ラベル＋色見本を横並びにした行(QWidget)を生成
+                  （indent引数で左マージンを字下げできる。既定0、
+                  docs/loaded_panel_folder_plan.md §4.1）
 _clear_layout    ：　レイアウト内の全ウィジェットを削除
+_keep_cell_widgets_positioned：　setCellWidgetで置いた実ウィジェットを、ヘッダーの
+                  ドラッグリサイズ中も現在位置に追従させる
 """
 
 from __future__ import annotations
@@ -25,7 +31,7 @@ from PyQt5.QtWidgets import (
     QWidget, QHBoxLayout, QLabel,
     QPushButton, QFrame,
     QMenu, QWidgetAction, QGridLayout,
-    QLineEdit, QSizePolicy,
+    QLineEdit, QSizePolicy, QTableWidget,
 )
 from PyQt5.QtCore import Qt, QSize, QEvent, QRectF, pyqtSignal
 from PyQt5.QtGui import QIcon, QPixmap, QPainter, QColor, QPen
@@ -227,7 +233,9 @@ class _ClickableLabel(QLabel):
 
 class _InlineEditLabel(QWidget):
     """シングルクリックで `clicked`、ダブルクリックでインライン編集を開始するラベル。
-    Enter またはフォーカス外れで確定（`name_changed` を発火）、ESC でキャンセル。"""
+    Enter またはフォーカス外れで確定（`name_changed` を発火）、ESC でキャンセル。
+    行の右クリックメニューの「名前を変更」からも `start_edit()` で編集を開始できる
+    （docs/rename_tree_plan.md §4.1a）。"""
 
     clicked = pyqtSignal()
     name_changed = pyqtSignal(str)
@@ -248,7 +256,7 @@ class _InlineEditLabel(QWidget):
         layout.addWidget(self._edit, 1)
 
         self._label.clicked.connect(self.clicked.emit)
-        self._label.double_clicked.connect(self._start_edit)
+        self._label.double_clicked.connect(self.start_edit)
         self._edit.returnPressed.connect(self._confirm_edit)
         self._edit.installEventFilter(self)
 
@@ -261,7 +269,9 @@ class _InlineEditLabel(QWidget):
                 self._confirm_edit()
         return super().eventFilter(obj, event)
 
-    def _start_edit(self):
+    def start_edit(self):
+        """インライン編集を開始する。ダブルクリックと、行の右クリックメニューの
+        「名前を変更」（docs/rename_tree_plan.md §4.3）から呼ばれる。"""
         self._cancelled = False
         self._edit.setText(self._text)
         self._edit.selectAll()
@@ -304,6 +314,17 @@ class _ClickableRow(QWidget):
         super().mousePressEvent(event)
 
 
+def _load_status_dot(loaded: bool) -> QLabel:
+    """ロード状態を示す小さな丸インジケータ（プロジェクトパネルの行頭、§11.2）。
+    ロード済み=緑の塗りつぶし、未ロード=グレー。"""
+    dot = QLabel()
+    dot.setFixedSize(10, 10)
+    color = "#4caf50" if loaded else "#555"
+    dot.setStyleSheet(f"background-color: {color}; border-radius: 5px;")
+    dot.setToolTip("ロード済み" if loaded else "未ロード")
+    return dot
+
+
 def _stretch_name_label(label: QWidget, full_text: str):
     """名前ラベルを行幅に合わせて伸縮させ、フル名をツールチップに出す。
 
@@ -317,10 +338,11 @@ def _stretch_name_label(label: QWidget, full_text: str):
 def _make_list_row(lock_toggle: QWidget, toggle: QWidget, label_text: str, swatch: QWidget,
                    extra_text: str | None = None,
                    on_name_click: "Callable | None" = None,
-                   on_name_change: "Callable | None" = None) -> QWidget:
+                   on_name_change: "Callable | None" = None,
+                   indent: int = 0) -> QWidget:
     row = _ClickableRow()
     layout = QHBoxLayout(row)
-    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setContentsMargins(indent, 0, 0, 0)   # フォルダの中に見えるよう字下げする（既定0）
     layout.setSpacing(4)
     layout.addWidget(lock_toggle)
     layout.addWidget(toggle)
@@ -343,6 +365,7 @@ def _make_list_row(lock_toggle: QWidget, toggle: QWidget, label_text: str, swatc
         layout.addWidget(extra_label)
     if on_name_click is not None:
         row.clicked.connect(on_name_click)
+    row.name_label = name_label   # 右クリックメニューからの改名で使う（§4.3）
     return row
 
 
@@ -351,3 +374,27 @@ def _clear_layout(layout):
         item = layout.takeAt(0)
         if item.widget():
             item.widget().deleteLater()
+
+
+def _keep_cell_widgets_positioned(table: QTableWidget, col: int) -> None:
+    """table の col 列に setCellWidget した実ウィジェットを、ヘッダーのドラッグ
+    リサイズ中も現在位置に追従させる。
+
+    QTableView内部のcolumnResized()/rowResized()は、リサイズ直後にセル/エディタの
+    位置を再計算するupdateEditorGeometries()を即実行せず、対象列/行を貯めて
+    startTimer(0)で次のイベントループへ遅延させる。ドラッグ中はマウス移動イベントが
+    連続して同期処理され続けるため、この0msタイマーは実質ドラッグが止まるまで
+    サービスされず、setCellWidgetで置いた実ウィジェット（本物の子QWidget）だけが
+    ドラッグ終了の瞬間にスナップして見える（グリッド線やQTableWidgetItemの描画は
+    デリゲート経由の同期パスなので影響しない）。ここでヘッダーのsectionResizedに
+    直結し、対象列の実ウィジェットだけを即座にvisualRectへ再配置することで回避する。
+    """
+    def _reposition(*_args) -> None:
+        model = table.model()
+        for row in range(table.rowCount()):
+            widget = table.cellWidget(row, col)
+            if widget is not None:
+                widget.setGeometry(table.visualRect(model.index(row, col)))
+
+    table.horizontalHeader().sectionResized.connect(_reposition)
+    table.verticalHeader().sectionResized.connect(_reposition)
