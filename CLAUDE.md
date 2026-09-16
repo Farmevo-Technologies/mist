@@ -136,150 +136,136 @@ ui/
              and "Invert" emits sig_invert_selection (invert the current selection); "keep only the
              selection" is done as Invert→Hide. Module-level _svg_icon() / _png_icon() helpers
              load Tabler SVG and custom PNG assets respectively. Communicates upward only via pyqtSignal.
-  right_panel.py - RightPanel: right sidebar, 2 groups (docs §11.1). Both the プロジェクト and
-             ロード済み groups are a single QScrollArea (no inner QSplitter) under one shared
-             column header, each holding Source/Tree as collapsible folders
-             (docs/project_panel_folder_plan.md, docs/loaded_panel_folder_plan.md):
-             - "プロジェクト" group (`_make_project_group` → `_make_project_body`) — reads only
-               the `project.json` cache (`update_project_sources` / `update_project_trees`), so
-               unloaded rows still show a value (Source) and a `_load_status_dot`
-               (green=loaded, gray=not). Which value the row's right end shows is chosen per-panel
-               from the header's **`⇅`** button (`_make_metric_button`/`_show_metric_menu`, an
-               icon-only 22×18px `QPushButton` left of `Advance`, exclusive-checked `QMenu` via
-               `QActionGroup`) — `Prog.` (unclassified%, the default) / `点数` (n_points) /
-               `未分類点数` (n_points-n_assigned), defined in `core/panel_metrics.py`
-               (`PROJECT_METRICS`, `MetricSpec`, `format_metric`) and passed in as a `metrics:
-               dict[int, dict[str, float|int|None]]` argument (`update_project_sources`/
-               `update_project_trees`, replacing the old `unclassified_pct` argument — Tree rows
-               now take `metrics` too instead of always omitting the value column,
-               docs/panel_metric_column_plan.md §4.1/§4.5). Individual (Tree) point counts are
-               reachable this way but the detailed Advance table remains the place for bbox/rev/
-               memory (docs/advance_table_plan.md §4.1, docs/project_panel_folder_plan.md §7). No
-               eye/lock/color here (docs §11.2). `_make_project_body` lays out one shared column
-               header (`_make_project_column_header`, Name/value-column — label follows the
-               selected metric, `Prog.` by default) fixed above the scroll area, then a
-               `Source` `_FolderHeader` + its items container + a `Tree` `_FolderHeader` + its
-               items container, all inside one `QScrollArea` set to
-               `Qt.ScrollBarAlwaysOn` (a fixed-width scrollbar avoids the column misalignment a
-               show/hide bar would otherwise cause, docs/project_panel_folder_plan.md §3.2).
-               `_FolderHeader` (a `_ClickableRow`, distinct from `_GroupHeader` used by the two
-               top-level groups) shows a `▾`/`▸` arrow, an icon, and a row count
-               (`set_count`); clicking it calls `_toggle_source_folder`/`_toggle_tree_folder` →
-               `_set_folder_expanded`, which just toggles the items container's visibility — no
-               `maximumHeight` pinning needed here (unlike `_set_group_expanded`) since the
-               parent is a plain `QVBoxLayout`, not a `QSplitter`. `_project_source_layout` /
-               `_project_tree_layout` are the same attribute names as before the folder rewrite
-               (now living inside each folder's items container) so row-building code is
-               unchanged. `_make_project_row` indents rows by `_ITEM_INDENT` (14px) so they read
-               as nested under their folder. Row right-click is the ロード/アンロード menu
-               (`_show_load_menu` → `sig_source_load_requested` / `sig_tree_load_requested`).
-               The group header carries a fixed-height (18px, so it never changes the header's
-               collapsed height, §3.2) **`⇅`** metric-picker button and **"Advance"** button at
-               its right end, in that order (`_GroupHeader`'s `right_widgets: list[QWidget]`
-               parameter, replacing the old single-widget `right_widget` — the two calls in this
-               file are the only callers, docs/panel_metric_column_plan.md §4.2), with `Advance`
-               staying rightmost (`sig_advance_requested` / `set_advance_enabled` — the latter now
-               also enables/disables the `⇅` button, since it shares the same "project open" gate)
-               — see "advance_table_dialog.py" below. Clicking either button never collapses the
-               group, since both consume the mouse press before `_ClickableRow` sees it
-               (docs/advance_table_plan.md §3.1); the 4px gap between the two buttons does still
-               fall through to the header and toggle the group, an accepted quirk
-               (docs/panel_metric_column_plan.md §3.2/§6).
-               Sort state (`_sort_field`/`_sort_ascending`, no more `source`-prefixed names) is
-               shared by both folders via the one header: `Name` sorts both folders by name;
-               the value column sorts Source by the selected metric, but Tree only has values for
-               `点数`/`未分類点数`(N/A) — when the selected metric has no values in a folder at all
-               (`Prog.` for Tree) that folder stays name-sorted and only the arrow direction
-               follows `_sort_ascending` (`_sorted_ids`, a shared staticmethod used by all four
-               `update_project_*`/`update_loaded_*` methods, docs/project_panel_folder_plan.md §5,
-               docs/panel_metric_column_plan.md §4.4). `_on_name_header_clicked`/
-               `_on_metric_header_clicked` (header sort) and `_on_project_metric_picked` (⇅ menu
-               selection) all funnel into `_rebuild_project_rows` (renamed from
-               `_resort_project_rows` since it now also handles a metric switch, not just
-               re-sorting) which rebuilds both folders. Tree
-               rows use `_InlineEditLabel` for double-click rename (`sig_tree_renamed`), and the
-               row's context menu also offers **"名前を変更"** (individual rows only, appended
-               after a separator via `_show_load_menu`'s `on_rename`, docs/rename_tree_plan.md
-               §3.1) which starts the same inline edit — rename only touches the catalog, never
-               the npy files (v3 §5.6), so it works whether or not the individual is loaded.
-             - "ロード済み" group (`_make_loaded_group` → `_make_loaded_body`) — the same
-               folder-and-item structure as プロジェクト, sharing `_FolderHeader` and
-               `_set_folder_expanded` with it (docs/loaded_panel_folder_plan.md §4.3). Row
-               content (`update_loaded_sources` / `update_loaded_trees`) is otherwise unchanged
-               (_LockToggle, _EyeToggle, _ColorSwatch, name), except the value column now takes a
-               `metrics` argument (same shape as the プロジェクト panel's, replacing the old
-               `unclassified_pct` argument) built from `core.panel_metrics.pool_metrics` —
-               `Prog.` (unclassified%, still the target's catalog value, unchanged by loading) or
-               `点数` (`len(pool.xyz)`, a live measurement so it reflects unsaved edits
-               immediately) chosen via its own `⇅` button
-               (`LOADED_METRICS` has no `未分類点数` entry — for a loaded Source pool that would
-               always equal `点数`, docs/panel_metric_column_plan.md §1.2). After a C2C
-               calculation (see the ロード済み Advance description below) the `⇅` menu grows a
-               third candidate, `距離` — `core.panel_metrics.loaded_metrics(distance_available)`
-               appends it to `LOADED_METRICS` rather than the fixed tuple itself growing a third
-               entry (`RightPanel._loaded_metric_specs()` calls it fresh each time), and it
-               disappears again — falling back to `Prog.` if it was selected — the moment the
-               loaded pool configuration changes (load/unload/create tree/close project,
-               docs/c2c_panel_metric_plan.md). This is the first candidate whose value comes from
-               outside the catalog/pool (a stashed callback result). The panel
-               still only ever receives rows for pools that are actually loaded (the caller in
-               `main.py` filters by `is_source_loaded`/`is_tree_loaded`/`loaded_sources`/
-               `loaded_trees` before calling) — no more dimmed/unloaded rows here, but each row does
-               carry a right-click **unload** / "隣接ソース・個体もロード..." / (individual rows
-               only) "名前を変更" menu (the same `_show_load_menu` the プロジェクト panel uses,
-               via `_on_loaded_row_context_menu`, docs/unload_plan.md §4.3,
-               docs/rename_tree_plan.md §3.1) — right-clicking a loaded row never changes its highlight,
-               since that highlight drives the 3D-view recolor and Identify (§3.2 of that doc).
-               `_make_loaded_body` lays out one shared column header (`_make_loaded_column_header`,
-               lock-placeholder/eye/swatch-placeholder/Name/value-column — label follows the
-               selected metric, `Prog.` by default) fixed above a single
-               `QScrollArea` set to `Qt.ScrollBarAlwaysOn`, containing a `Source` `_FolderHeader` +
-               `_loaded_source_items` + a `Tree` `_FolderHeader` + `_loaded_tree_items`
-               (`_loaded_source_layout`/`_loaded_tree_layout` are the pre-existing attribute names,
-               now living inside each folder's items container). `_make_list_row` takes a new
-               `indent: int = 0` parameter (default keeps every other caller unchanged) so these
-               rows can be indented `_ITEM_INDENT` (14px) under their folder, matching プロジェクト's
-               rows. The header's single `_EyeToggle` (`_eye_all`) fires `sig_all_visible(bool)` —
-               replacing the former separate `sig_source_all_visible`/`sig_tree_all_visible` — so
-               `MistApp._on_all_visible` toggles both pools and redraws exactly once
-               (docs/loaded_panel_folder_plan.md §4.7). Sort state
-               (`_loaded_sort_field`/`_loaded_sort_ascending`, and its own independent
-               `_loaded_metric_key`) is independent of プロジェクト's
-               `_sort_field`/`_sort_ascending`/`_project_metric_key` — clicking `Name`/the value
-               column here never moves the other panel's rows and vice versa, and picking a
-               metric from this panel's `⇅` never touches プロジェクト's selection; the value
-               column sorts Source by the selected metric and Tree stays name-sorted when the
-               selection has no Tree values (`Prog.`, since individuals have none — only the
-               arrow direction follows), same rule as プロジェクト via the shared `_sorted_ids`
-               helper (§5.1 of that doc, docs/panel_metric_column_plan.md §4.4).
-               `_on_loaded_name_header_clicked`/`_on_loaded_metric_header_clicked` (header sort)
-               and `_on_loaded_metric_picked` (⇅ menu selection) all funnel into
-               `_rebuild_loaded_rows` (renamed from `_resort_loaded_rows`). This also fixes
-               `update_loaded_trees`, which used to iterate
-               `tree_names.items()` in dict-insertion order — it's name-sorted now.
-               Below the scroll area sits a **"すべてアンロード"** button
-               (`sig_unload_all_requested`, disabled when nothing is loaded — `RightPanel` judges
-               this from its own row-dict sizes, no new count-passing API from `main.py`) — see
-               "Lazy loading" below for what pressing it does. The ロード済み group's header also
-               carries its own fixed-height (18px) `⇅` metric-picker button and **"Advance"**
-               button, in that order, right of the eye/name/value column
-               (`sig_loaded_advance_requested`), sharing the same enabled/disabled condition as
-               "すべてアンロード" (`_update_loaded_buttons_enabled`, renamed from
-               `_update_unload_all_enabled` since it now judges all three) — see
-               "loaded_table_dialog.py" below. The LAS export button lives in
-               `LeftPanel`, not here (see "Export"). `RightPanel` keeps the `QScrollArea` itself as
-               `self._loaded_scroll` (one, not per-section, since Source/Tree share it) so
-               `set_highlight` can scroll the hit row to the scroll area's top via
-               `_scroll_row_to_top` — the row is now a grandchild of `scroll.widget()` (Source/Tree
-               folders share one scroll area), so `row.y()` no longer gives the right offset;
-               `_scroll_row_to_top` uses `row.mapTo(scroll.widget(), QPoint(0, 0)).y()` instead. A
-               hit row inside a collapsed folder is auto-expanded first, then `adjustSize()` is
-               called on the scroll area's inner widget before reading the scrollbar's `maximum()`
-               — without it, the just-expanded folder's new height hasn't reached the scrollbar
-               yet and `setValue()` clamps to the stale (too-small) maximum and never recovers
-               (docs/identify_scroll_plan.md, docs/loaded_panel_folder_plan.md §3.1-§3.2, §4.8).
-               `_section_label` (the plain banner used before this folder rewrite) has no callers
-               left inside `right_panel.py` itself, but stays defined here because
+  right_panel.py - RightPanel: right sidebar, 2 groups (docs §11.1).
+             - "プロジェクト" group (`_make_project_group` → `_make_project_body`) — the body is
+               a single `ui/project_tree.py: ProjectTreeView` (`QTreeView` + `QStandardItemModel`,
+               2 columns: Name / value), not a `QScrollArea` of row widgets
+               (docs/project_panel_treeview_plan.md). Rewriting all rows on every
+               load/unload/create-tree/rename used to cost 6.4s for a 2202-source project
+               (row-widget `QScrollArea` geometry propagation, §3.2 of that doc); the tree
+               view rebuilds the same 2202 rows in a few dozen ms (~7ms measured on Linux
+               offscreen per the plan doc, ~30ms on a Windows dev machine — see the plan's §10
+               follow-up for the measured numbers) — either way about two orders of magnitude
+               faster. `_make_project_body` just constructs
+               `ProjectTreeView` and wires its 5 outgoing signals
+               (`sig_source_load_requested`/`sig_tree_load_requested`/
+               `sig_adjacent_load_requested`/`sig_tree_renamed`/`sig_tree_unassign_requested`)
+               straight through to `RightPanel`'s own same-named signals, plus
+               `sig_context_menu_requested` → `RightPanel._on_project_context_menu` (menu
+               assembly stays in `_show_load_menu`, unchanged in content/order/conditions —
+               `ProjectTreeView` only selects the row and reports what was clicked). `RightPanel`'s
+               public API is unchanged: `update_project_sources`/`update_project_trees` just
+               forward to `ProjectTreeView.set_sources`/`set_trees`, and `main.py` needed zero
+               changes for this rewrite. `ProjectTreeView` owns everything about how the panel
+               looks and behaves: reads only the `project.json` cache (so unloaded rows still
+               show a value), the `⇅`-selected metric (`set_metric_key`,
+               `core.panel_metrics.PROJECT_METRICS`/`format_metric`), Source/Tree as two
+               top-level "folder" items (`▾`/`▸` drawn as the first two characters of the
+               folder item's own text, since `setRootIsDecorated(False)` — the standard branch
+               indicator would leave the folder row's `#333` background missing its left 14px,
+               docs/project_panel_treeview_plan.md §1.5), row sort order (`core.panel_metrics.
+               sorted_ids`, called from Python — deliberately not a `QSortFilterProxyModel` or
+               `view.setSortingEnabled`, since the "missing values sink to the bottom" /
+               "an all-missing folder stays name-sorted" rules don't fit a plain
+               `lessThan`, §1.2 of that doc), the loaded-status dot (two pre-built `QIcon`s set
+               via `DecorationRole`, never a per-row `setStyleSheet`), individual rename
+               (double-click or the context menu's "名前を変更" → `edit_tree_name` → the tree
+               view's own inline cell editor; confirmation is `model.itemChanged`, guarded by a
+               `_building` flag so a model rebuild is never misread as 2202 renames, and the
+               resulting `sig_tree_renamed` is emitted via `QTimer.singleShot(0, ...)` so the
+               caller's own rebuild never runs from inside the `itemChanged` handler), and
+               left-click selection (the view's standard `SingleSelection`/`SelectRows` — unlike
+               the old row-widget panel, a left click now selects too, not just right-click;
+               still cosmetic only, not linked to the 3D view). Rebuilding the model
+               (`refresh()`) preserves folder expand/collapse state, the selected row, and the
+               scroll position across the rebuild (the old panel always jumped back to the top).
+               No eye/lock/color here (docs §11.2) — Advance remains the place for bbox/rev/
+               memory (docs/advance_table_plan.md §4.1). The group header itself is unchanged:
+               `_GroupHeader` still carries two 22×18px icon buttons, both built by
+               `_make_icon_button(icon_filename, tooltip)`: the **`⇅`** metric-picker
+               (`ti-arrows-sort.svg`, menu in `_show_metric_menu`) and **Advance**
+               (`ti-table.svg` — it opens a table; the word "Advance" survives only as the
+               tooltip prefix, `sig_advance_requested`/`set_advance_enabled`,
+               docs/panel_metric_column_plan.md §4.2-§4.6) — only the body beneath it changed.
+             - "ロード済み" group (`_make_loaded_group` → `_make_loaded_body`) — the body is
+               a single `ui/loaded_tree.py: LoadedTreeView` (`QTreeView` + `QStandardItemModel`,
+               5 columns: lock / eye / color-swatch / Name / value), not a row-widget +
+               `QScrollArea` design (docs/loaded_panel_treeview_plan.md). Unlike プロジェクト's
+               2-column tree, this one needs eye/lock/color-swatch per row — rather than a
+               `QStyledItemDelegate` drawing all three in one cell, each gets its **own fixed-width
+               column** with a `DecorationRole` `QIcon` (lock/eye icons built once in `__init__`,
+               swatch icons cached per RGB tuple) — no per-row `setStyleSheet`, no per-row
+               `QPixmap`, and the columns line up with the header for free (§1.1 of that doc).
+               `_make_loaded_body` just constructs `LoadedTreeView` and wires its 10 outgoing
+               signals (`sig_source_visibility`/`sig_tree_visibility`/`sig_source_lock_changed`/
+               `sig_tree_lock_changed`/`sig_source_color_changed`/`sig_tree_color_changed`/
+               `sig_source_highlighted`/`sig_tree_highlighted`/`sig_all_visible`/`sig_tree_renamed`)
+               straight through to `RightPanel`'s own same-named signals, plus
+               `sig_context_menu_requested` → `RightPanel._on_loaded_context_menu` (menu assembly
+               stays in `_show_load_menu`, unchanged in content/order/conditions).
+               `RightPanel`'s public API is unchanged: `update_loaded_sources`/`update_loaded_trees`/
+               `set_highlight`/`set_loaded_distance_available` just forward to
+               `LoadedTreeView.set_sources`/`set_trees`/`set_highlight`/`set_distance_available`,
+               and `main.py` needed zero changes for this rewrite.
+               Unlike プロジェクト, selection here **is** meaningful — a row's highlight drives the
+               3D-view recolor and Identify (docs/unload_plan.md §3.2), so `LoadedTreeView` puts
+               the highlight on the view's own standard selection (`SingleSelection`/`SelectRows`)
+               instead of a separate hand-painted background: selecting a row emits
+               `sig_source_highlighted`/`sig_tree_highlighted`, Source/Tree exclusivity is free
+               (one selection model, not two ids manually kept in sync), and re-clicking the
+               selected row clears the selection and emits `None` (`mousePressEvent` handles this
+               directly rather than relying on Qt, which doesn't toggle-deselect on its own,
+               docs/loaded_panel_treeview_plan.md §3.4). Three paths must *not* move that selection
+               (§1.2 of that doc): clicking the lock/eye/swatch columns (`mousePressEvent` returns
+               without calling `super()`), right-click (`_on_context_menu` only reads
+               `indexAt(pos)`, never calls `setCurrentIndex` — the opposite of `ProjectTreeView`,
+               which *does* select on right-click, a deliberate difference to watch for when
+               porting logic between the two files), and `set_highlight`/`refresh()`'s own
+               selection restore (both wrapped in a `_syncing` flag so they never emit
+               `sig_*_highlighted` — emitting there would clear `MistApp._identify_active` and
+               break Escape right after an Identify pick). Selecting the same row's lock/eye/swatch
+               toggles it immediately (icon swapped in place, no full rebuild) and emits the
+               visibility/lock signal — `main.py`'s handlers for those two don't rebuild the panel
+               (a deliberate perf choice, docs/loaded_panel_folder_plan.md §4.3), so the toggled
+               icon *is* the only visible feedback until some other change triggers a real
+               `refresh()`. Color-swatch clicks reuse `ui.widgets._show_palette_popup`, now taking
+               an optional `anchor_rect` (defaults to `anchor.rect()`) so the popup can anchor to
+               the swatch cell's `visualRect(index)` instead of a whole owning widget
+               (docs/loaded_panel_treeview_plan.md §4.5) — color changes *do* trigger
+               `MistApp._refresh_source_panel`/`_refresh_tree_panel`, so the swatch icon is
+               refreshed the ordinary way. Folder rows (`Source`/`Tree`, same `▾`/`▸`-prefixed-text
+               trick as プロジェクト) use `setFirstColumnSpanned` to draw across the full row width
+               (column 0 alone is only the 22px lock column and would clip the folder label), which
+               means `indexAt` on a folder row always reports column 0 — `mousePressEvent` checks
+               "is this a folder row" *before* "is this a toggle column" for exactly that reason
+               (checking column first would misfire the lock toggle on every folder click). The
+               folder's row count (spanned rows can't show a second column) is drawn by a 20-line
+               `_FolderCountDelegate` that paints past `super().paint()` at the row's right edge.
+               The header's eye icon (column 1) toggles `sig_all_visible(bool)` on
+               `sectionClicked`; columns 3/4 (Name/value) still sort via the standard
+               `setSortIndicator`, using the same `core.panel_metrics.sorted_ids` helper
+               プロジェクト uses. The `⇅`-selected metric and its candidate list
+               (`core.panel_metrics.loaded_metrics`, growing a `距離` candidate after a C2C
+               calculation, docs/c2c_panel_metric_plan.md) now live on `LoadedTreeView` itself
+               (`metric_key`/`metric_specs` properties) rather than on `RightPanel` — `RightPanel`
+               only reads them when building the `⇅` menu or its tooltip
+               (`_update_loaded_metric_tooltip`), so the state has exactly one owner
+               (docs/loaded_panel_treeview_plan.md §4.4). Individual rename is the Name cell's
+               inline edit (`model.itemChanged`, gated by a `_building` flag, `sig_tree_renamed`
+               emitted via `QTimer.singleShot(0, ...)` — same pattern as `ProjectTreeView`).
+               Identify's scroll-to-row is one `scrollTo(index, QTreeView.PositionAtTop)` call
+               inside `set_highlight` (expanding a collapsed folder first if needed) — the old
+               30-line `_scroll_row_to_top` (`mapTo` + `adjustSize` + scrollbar-clamp workaround)
+               is gone along with the row-widget/`QScrollArea` design it existed for. `RightPanel`
+               keeps only `row_count()` (from the view, for `_update_loaded_buttons_enabled`) and
+               `_on_loaded_context_menu` (reads `(viewport, pos, is_source, ident)` off the
+               signal and calls the shared `_show_load_menu`, `loaded` always `True`) — every other
+               piece of loaded-panel state (`_loaded_source_rows`/`_loaded_tree_rows`/
+               `_loaded_sort_field`/`_loaded_metric_key`/`_highlighted_source_id`/
+               `_highlighted_tree_id`/etc.) that `RightPanel` used to own is gone, since the view
+               is now the single source of truth.
+               `_section_label` (the plain banner used before プロジェクト's folder rewrite) has no
+               callers left inside `right_panel.py` itself, but stays defined here because
                `ui/adjacent_load_dialog.py` and `ui/export_dialog.py` still import it — do not
                delete it.
              Highlight signals (`sig_source_highlighted` / `sig_tree_highlighted`) carry
@@ -288,7 +274,7 @@ ui/
              implementation_plan.md carryover note).
              Both groups' headers (`_GroupHeader`) are a clickable row with a `▾`/`▸` triangle on
              the left; clicking anywhere on the header toggles that group's body (the single
-             QScrollArea, and for ロード済み the "すべてアンロード" button too) in and out. Collapsing
+             QScrollArea, and for ロード済み the "Unload All" button too) in and out. Collapsing
              fixes the container's `maximumHeight` to the header's height so the outer QSplitter
              actually shrinks (`_set_group_expanded`, docs/panel_collapse_plan.md); expanding clears
              it back to `QWIDGETSIZE_MAX`. Collapse state is not persisted. A trailing
@@ -297,18 +283,71 @@ ui/
              so `outer` itself shrinks once both groups are capped, and without a stretch=0 sink
              after it, Qt's box layout centers the now-tiny splitter in the panel instead of
              pinning it to the top (docs/panel_collapse_plan.md §10).
-  widgets.py - shared UI helpers (_ColorSwatch, _show_palette_popup, _EyeToggle, _LockToggle,
-             _load_status_dot, _stretch_name_label, _load_icon, _load_svg_icon, _make_list_row,
-             _clear_layout, _make_separator, _ClickableLabel, _ClickableRow, _InlineEditLabel,
-             _keep_cell_widgets_positioned)
-             used by both side panels. _load_svg_icon uses QSvgRenderer + CompositionMode_SourceIn
-             to colorize Tabler SVG assets. _ClickableRow is the QWidget each list row is built on
-             (`_make_list_row`, which takes an `indent: int = 0` parameter so the ロード済み panel's
-             rows can sit indented under a `_FolderHeader`, docs/loaded_panel_folder_plan.md §4.1);
-             clicking empty space in the row (outside the lock/eye/swatch/label
-             children, which consume their own clicks) also fires the row's `clicked` signal, used
-             for highlighting. _load_status_dot is the small green/gray dot the project panel uses
-             to show load state per row. _keep_cell_widgets_positioned(table, col) connects a
+  project_tree.py - ProjectTreeView(QTreeView): the プロジェクト group's body (`QStandardItemModel`,
+             2 columns). See the "プロジェクト" bullet under right_panel.py above for the full
+             behavior; this entry is just the file pointer
+             (docs/project_panel_treeview_plan.md). Public API: `set_sources`/`set_trees`
+             (replace the panel's data and rebuild), `set_metric_key`/`metric_key` (the ⇅
+             selection), `selected()` (`(kind, ident) | None`, used internally to restore
+             selection across a rebuild), `edit_tree_name(tree_id)` (right-click "名前を変更"),
+             `refresh()` (rebuild now — also called once from `__init__`, so the column header
+             (`Name`/the ⇅ metric) and the count-0 `▾ Source`/`▾ Tree` folder rows are on screen
+             from app startup, before any project is open, instead of only appearing with the
+             first `set_sources`/`set_trees`; `_source_args`/`_tree_args` fall back to empty
+             dicts, making startup look exactly like the state right after `Close Project`).
+             Everything else is private: `_build_folder` constructs one
+             folder's `QStandardItem` subtree — every child added via `appendRow` — before the
+             folder item itself is attached to the model; attaching it first and adding children
+             one at a time afterward is what makes the row-widget version slow, not
+             `QStandardItemModel` itself. `_on_item_changed` is the
+             rename-commit handler, gated by `_building` so a `refresh()` is never misread as
+             the user renaming every row. `_on_context_menu` selects the clicked row (`QTreeView`'s
+             own selection, so a right-click always shows the standard blue-ish highlight
+             regardless of what was selected before) then emits `sig_context_menu_requested` —
+             menu assembly itself stays in `RightPanel._show_load_menu`.
+  loaded_tree.py - LoadedTreeView(QTreeView): the ロード済み group's body (`QStandardItemModel`,
+             5 columns: lock/eye/color-swatch/Name/value). See the "ロード済み" bullet under
+             right_panel.py above for the full behavior; this entry is just the file pointer
+             (docs/loaded_panel_treeview_plan.md). Public API: `set_sources`/`set_trees` (replace
+             the panel's data and rebuild), `set_metric_key`/`metric_key` (the ⇅ selection),
+             `set_distance_available`/`metric_specs` (the ⇅ candidate list, falls back to `Prog.`
+             if `距離` was selected and disappears), `set_highlight(source_id, tree_id)` (external
+             selection from Identify — never emits `sig_*_highlighted`), `edit_tree_name(tree_id)`
+             (right-click "名前を変更"), `row_count()`, `refresh()` (rebuild now, preserving
+             expand/selection/scroll state; also called once from `__init__` for the same
+             startup-header reason as `ProjectTreeView` — safe there because the whole method is
+             wrapped in `_syncing`, so wiring `selectionChanged` before it can't emit a stray
+             `sig_*_highlighted`). Unlike `ProjectTreeView`, selection here drives the
+             3D view, so `mousePressEvent` is overridden to run a 5-step check in a specific
+             order — invalid index → folder row (toggle expand) → lock/eye/swatch column (handle
+             the toggle, never call `super()`) → already-selected row (clear selection, no
+             `super()`) → everything else (`super()`, i.e. normal Qt selection) — getting the
+             folder check ahead of the column check matters because a spanned folder row's
+             `indexAt` always reports column 0, which would otherwise be misread as the lock
+             column. `_FolderCountDelegate` is the only delegate (paints the folder's row count
+             past `super().paint()`, since a spanned row can't show a second column). No
+             `ProjectTreeView`/`LoadedTreeView` shared base class exists — the two views differ in
+             column count/roles, what selection means, whether right-click selects, and whether a
+             delegate/span is needed, so the ~40 shared lines (build-a-folder-then-insert-it,
+             preserve state across a rebuild) weren't judged worth factoring out
+             (docs/loaded_panel_treeview_plan.md §1.5).
+  widgets.py - shared UI helpers (_ColorSwatch, _show_palette_popup, _load_icon, _load_svg_icon,
+             _EyeToggle, _ClickableRow, _make_separator, _keep_cell_widgets_positioned)
+             used by both side panels and both tree views. _show_palette_popup takes an optional
+             `anchor_rect` (default `None` → `anchor.rect()`) so `ui/loaded_tree.py` can anchor the
+             popup to a color-swatch cell's `visualRect(index)` instead of a whole owning widget
+             (docs/loaded_panel_treeview_plan.md §4.5); its two pre-existing callers
+             (`ui/adjacent_load_dialog.py`, `ui/export_dialog.py`) are unchanged. _load_svg_icon
+             uses QSvgRenderer + CompositionMode_SourceIn to colorize Tabler SVG assets.
+             _ClickableRow is the QWidget `right_panel._GroupHeader` is built on — clicking empty
+             space in it (outside its child widgets, which consume their own clicks) fires the
+             row's `clicked` signal. `_EyeToggle` is still used by `ui/loaded_table_dialog.py`'s
+             per-row visibility cell (`ui/loaded_tree.py` draws its own lock/eye icons directly via
+             `_load_icon`, not this widget). The former row-widget helpers for the old ロード済み
+             panel design (`_make_list_row`, `_InlineEditLabel`, `_ClickableLabel`,
+             `_stretch_name_label`, `_LockToggle`, `_clear_layout`) were deleted once
+             `ui/loaded_tree.py` replaced that design and `grep` found zero remaining references
+             (docs/loaded_panel_treeview_plan.md §4.5). _keep_cell_widgets_positioned(table, col) connects a
              QTableWidget's header `sectionResized` signals to immediately reposition any
              `setCellWidget`-placed widget in `col` to its current `visualRect` — without it, real
              cell widgets (not `QTableWidgetItem`s) visibly lag behind an interactive column/row
@@ -345,7 +384,7 @@ ui/
              red above 2 GB without blocking.
              Returns (source_ids, tree_ids, distance) or None if cancelled.
   advance_table_dialog.py - AdvanceTableDialog: modal dialog (shown from the project panel
-             header's "Advance" button, docs/advance_table_plan.md) listing every source/
+             header's Advance button (the `ti-table.svg` icon), docs/advance_table_plan.md) listing every source/
              individual in two `QTabWidget` tabs (each a `QTableWidget`, tab title carries the
              row count). Row data comes from `core.object_table.build_source_rows`/
              `build_tree_rows` (catalog-only, no .npy reads, so unloaded rows render with the
@@ -393,7 +432,7 @@ ui/
              doesn't close the dialog (Qt would otherwise route Enter to it as the implicit
              default button).
   loaded_table_dialog.py - LoadedTableDialog: modal dialog (shown from the ロード済み group
-             header's "Advance" button, docs/loaded_advance_table_plan.md), listing the
+             header's Advance button (the `ti-table.svg` icon), docs/loaded_advance_table_plan.md), listing the
              currently-loaded sources/individuals in two `QTabWidget` tabs. Row data comes from
              `core.object_table.build_loaded_rows`, which measures `TreeStore.loaded_sources`/
              `loaded_trees`' `xyz` directly (never the catalog's cached bbox, never a `.npy`
@@ -516,7 +555,9 @@ PoolKey to the scene layer name (`"src:1"` / `"tree:12"`), so the layer naming i
   Loading is additive (nothing already loaded is ever unloaded); one failure doesn't stop the
   rest — failures are collected and shown in a single `QMessageBox.warning` at the end, then the
   usual `_after_load_change` runs once for the whole batch.
-- The ロード済み group's **"すべてアンロード"** button (`sig_unload_all_requested`, disabled when
+- The ロード済み group's **"Unload All"** button (icon-left, 16px `assets/download-x.svg` — a
+  hand-drawn icon, not Tabler: their `download` tray with the arrow swapped for an ×;
+  `sig_unload_all_requested`, disabled when
   nothing is loaded) → `MistApp._on_unload_all_requested`: confirms once with a count-bearing
   `QMessageBox.question` (default Cancel), then unloads every loaded source, then every loaded
   individual (`unload_source` never fails; a dirty individual's `unload_tree` `ValueError` is
@@ -531,7 +572,7 @@ PoolKey to the scene layer name (`"src:1"` / `"tree:12"`), so the layer naming i
 
 Loading or unloading changes pool row numbers, so `MistApp._after_load_change` clears the
 selection, refreshes both lists, and resets the camera only when the first pool is loaded into an
-otherwise empty scene — including after "すべてアンロード", which never resets the camera since it
+otherwise empty scene — including after "Unload All", which never resets the camera since it
 never goes from empty to non-empty.
 
 ### Project persistence
@@ -868,20 +909,23 @@ touching selection logic:
   tree_visible)` (loaded individuals only — `main.py` pre-filters the dict to `loaded_trees`
   before calling). `sig_tree_visibility(tree_id, visible)` → `MistApp._on_tree_visibility` →
   `TreeStore.set_tree_visible`, resets `self._selected`, and refreshes the scene.
-- Double-clicking a name label in **either** Tree list starts inline editing (`_InlineEditLabel`
-  in `ui/widgets.py`): the label is replaced by a `QLineEdit` pre-filled with the current name.
-  Enter or focus-out confirms the new name (emits `RightPanel.sig_tree_renamed(tree_id, new_name)`
+- Double-clicking a name in **either** Tree list starts inline editing (`ProjectTreeView`/
+  `LoadedTreeView`'s own standard `QTreeView` cell editor — the Name column is the only
+  `ItemIsEditable` cell on a Tree row, `edit_tree_name(tree_id)` starts the same edit
+  programmatically for the context-menu path below). Enter or focus-out confirms the new name
+  (`model.itemChanged`, gated by a `_building` flag so a model rebuild is never misread as a
+  rename, emits `RightPanel.sig_tree_renamed(tree_id, new_name)` via `QTimer.singleShot(0, ...)`
   → `MistApp._on_tree_renamed` → `TreeStore.rename_tree`, which commits a new generation on the
   spot **only if there are no unsaved changes** — otherwise the new name just sits in `meta` and
-  rides along with the next `save()`, v3 §5.6); ESC cancels with no change. Empty or
-  whitespace-only input is ignored. Rename only touches the catalog, never the npy files, so it
-  works whether or not the individual is loaded — this is why both the プロジェクト and
-  ロード済み Tree sections offer it (the design doc's §11.2 wording lists rename under both
-  panels; rather than pick one, both stay wired to the same `sig_tree_renamed` → `TreeStore.
-  rename_tree` path, so there is only one place the actual rename logic lives). The same row's
-  right-click context menu offers **"名前を変更"** (individual rows only), which starts the
-  identical `_InlineEditLabel` edit via `start_edit()` — a second entry point onto the same one
-  rename path, no new signal (docs/rename_tree_plan.md §3.1). A duplicate name is rejected:
+  rides along with the next `save()`, v3 §5.6); ESC cancels with no change (the tree view's own
+  editor behavior). Empty or whitespace-only input is ignored. Rename only touches the catalog,
+  never the npy files, so it works whether or not the individual is loaded — this is why both the
+  プロジェクト and ロード済み Tree sections offer it (the design doc's §11.2 wording lists rename
+  under both panels; rather than pick one, both stay wired to the same `sig_tree_renamed` →
+  `TreeStore.rename_tree` path, so there is only one place the actual rename logic lives). The same
+  row's right-click context menu offers **"名前を変更"** (individual rows only), which calls
+  `edit_tree_name(tree_id)` to start the identical inline edit — a second entry point onto the same
+  one rename path, no new signal (docs/rename_tree_plan.md §3.1). A duplicate name is rejected:
   `MistApp._tree_name_taken` (case-sensitive, excluding the individual being renamed) checks
   before calling `TreeStore.rename_tree`; on a collision `_on_tree_renamed` shows a
   `QMessageBox.warning` and calls `_refresh_tree_panel()` to restore the original name in place of
@@ -925,11 +969,12 @@ from polygon selection:
   nearest one within `CENTER_PICK_RADIUS_PX` screen pixels.
   - **The winning PoolKey is the answer** — `("src", sid)` highlights the owning source,
     `("tree", tid)` the owning individual. There is no assignment array to consult (docs §6.1),
-    which is the same highlight state the right-panel name-click highlighting uses
-    (`RightPanel.set_highlight`). The highlighted row is also scrolled to the top of the
-    ロード済み panel's single scroll area (whichever folder — Source or Tree — the pick landed
-    in; a collapsed folder is auto-expanded first, docs/identify_scroll_plan.md,
-    docs/loaded_panel_folder_plan.md §4.8).
+    which is the same highlight state the right-panel row-selection highlighting uses
+    (`RightPanel.set_highlight` → `LoadedTreeView.set_highlight`, which selects the row and calls
+    `scrollTo(index, QTreeView.PositionAtTop)` — a collapsed folder is auto-expanded first,
+    docs/identify_scroll_plan.md, docs/loaded_panel_treeview_plan.md §4.3). The selection is set
+    without emitting `sig_source_highlighted`/`sig_tree_highlighted` (a `_syncing` flag on the
+    view suppresses it), since re-emitting would immediately clear `_identify_active` below.
   - `PointCloudScene.show_pick_label(text)` draws a small Qt overlay label ("source / <name>" or
     "tree / <name>") near the cursor; `hide_pick_label()` removes it.
   - Sets `self._identify_active = True` and calls `_redraw()` to apply the highlight color.
@@ -942,52 +987,58 @@ from polygon selection:
 
 ### Color customization
 
-- Each row in `RightPanel`'s **ロード済み** Source/Tree sections (built by `update_loaded_sources`/
-  `update_loaded_trees`, populated with loaded pools only — see "right_panel.py" above) shows a
-  `_LockToggle` lock button, an `_EyeToggle` visibility button, and a `_ColorSwatch` for
-  `source_colors[source_id]` / `tree_colors[tree_id]`. Individual rows use `_InlineEditLabel` for
-  the name (double-click to rename — see "Individual (tree) creation flow" above); source rows use
-  `_ClickableLabel` (no rename). Neither section has a load/unload context menu — that lives on
-  the **プロジェクト** group's rows instead (see "Lazy loading").
-- Single-clicking a source or individual name in the ロード済み lists **highlights** it: the row
-  gets a green background and that source's/individual's points are recolored white
-  (`HIGHLIGHT_COLOR`) in the 3D view. `RightPanel` tracks `_highlighted_source_id`/
-  `_highlighted_tree_id` (only one highlight at a time, across both lists), emits
-  `sig_source_highlighted(source_id | None)` / `sig_tree_highlighted(tree_id | None)` — these
-  signals are declared `pyqtSignal(object)` and carry the value directly (`None` = clear) rather
-  than the old `id ≥ 1 / -1` sentinel, so there is no decode step duplicated between `RightPanel`
-  and `MistApp` (docs implementation_plan.md carryover note) — `MistApp._on_source_highlighted` /
-  `_on_tree_highlighted` just assign the incoming value to `self._highlighted_source_id`/
-  `_tree_id` and `_redraw()`. Clicking the same name again toggles the highlight off. Highlight is
-  view-only — never persisted, and the プロジェクト panel's rows don't support it (nothing to
-  recolor for an unloaded pool). Row styling is composed in one place (`_apply_row_highlight`,
-  driven by `_refresh_row_styles`): green background when highlighted.
-- Clicking a swatch opens `_show_palette_popup` (a popup grid of the `PALETTE_COLORS`). The cell
-  matching the row's current color (passed as `current=`) is marked with an × overlay (`_cross_icon`,
-  drawn black or white depending on that cell's luminance) so the active color is identifiable.
-  Picking a color emits `sig_source_color_changed(source_id, color)` /
-  `sig_tree_color_changed(tree_id, color)` → `MistApp._on_source_color_changed` /
-  `_on_tree_color_changed` → `TreeStore.set_source_color` / `set_tree_color`, then
-  `RightPanel.update_loaded_sources` / `update_loaded_trees` (to refresh the swatch) and
-  `_redraw()` (to recolor the points in the scene).
-- Toggling a `_LockToggle` emits `sig_source_lock_changed(source_id, locked)` /
-  `sig_tree_lock_changed(tree_id, locked)` → `MistApp._on_source_lock_changed` /
-  `_on_tree_lock_changed` → `TreeStore.set_source_locked` / `set_tree_locked` (updates
-  `view_state["source_locked"]`/`view_state["tree_locked"]` and recomputes
-  `selectable_indices`). No redraw is needed since `visible_indices` is unchanged.
+- Each row in `LoadedTreeView`'s Source/Tree folders (populated via `RightPanel.
+  update_loaded_sources`/`update_loaded_trees`, loaded pools only — see "right_panel.py" above)
+  shows a lock icon, an eye icon, and a color-swatch icon in three fixed-width columns
+  (`DecorationRole` `QIcon`s, not buttons — clicking the cell toggles the icon in place and emits
+  the corresponding signal, docs/loaded_panel_treeview_plan.md §1.1). Individual rows' Name cell is
+  editable (double-click to rename — see "Individual (tree) creation flow" above); source rows'
+  is not. Neither folder has a load/unload context menu — that lives on the **プロジェクト**
+  group's rows instead (see "Lazy loading").
+- Selecting a source or individual row in the ロード済み lists **highlights** it: the row is the
+  `QTreeView`'s own selected row (`SingleSelection`, so Source/Tree exclusivity is automatic — no
+  two ids to keep in sync by hand) and that source's/individual's points are recolored white
+  (`HIGHLIGHT_COLOR`) in the 3D view. Selecting a row emits `sig_source_highlighted(source_id |
+  None)` / `sig_tree_highlighted(tree_id | None)` — these signals are declared `pyqtSignal(object)`
+  and carry the value directly (`None` = clear) rather than the old `id ≥ 1 / -1` sentinel, so
+  there is no decode step duplicated between `LoadedTreeView` and `MistApp` (docs
+  implementation_plan.md carryover note) — `MistApp._on_source_highlighted` / `_on_tree_highlighted`
+  just assign the incoming value to `self._highlighted_source_id`/`_tree_id` and `_redraw()`.
+  Clicking the already-selected row again clears the selection and emits `None`
+  (`LoadedTreeView.mousePressEvent` handles this directly, since Qt doesn't toggle-deselect a
+  `SingleSelection` view on its own). Highlight is view-only — never persisted, and the プロジェクト
+  panel's rows don't support it (nothing to recolor for an unloaded pool; その選択は見た目だけ,
+  docs/project_panel_treeview_plan.md §1.3). The row is drawn with Qt (Fusion)'s default selection
+  color (`#308cc6`, same for `Active`/`Inactive`) — `LoadedTreeView` writes no
+  `QTreeView::item:selected` QSS of its own (docs/loaded_panel_treeview_plan.md §1.4).
+- Clicking a swatch cell opens `_show_palette_popup` (a popup grid of the `PALETTE_COLORS`),
+  anchored to that cell's `visualRect(index)` (the `anchor_rect` parameter,
+  docs/loaded_panel_treeview_plan.md §4.5). The cell matching the row's current color (passed as
+  `current=`) is marked with an × overlay (`_cross_icon`, drawn black or white depending on that
+  cell's luminance) so the active color is identifiable. Picking a color emits
+  `sig_source_color_changed(source_id, color)` / `sig_tree_color_changed(tree_id, color)` →
+  `MistApp._on_source_color_changed` / `_on_tree_color_changed` → `TreeStore.set_source_color` /
+  `set_tree_color`, then `RightPanel.update_loaded_sources` / `update_loaded_trees` (to refresh the
+  swatch icon) and `_redraw()` (to recolor the points in the scene).
+- Clicking the lock icon toggles it immediately (icon swapped in place, no rebuild) and emits
+  `sig_source_lock_changed(source_id, locked)` / `sig_tree_lock_changed(tree_id, locked)` →
+  `MistApp._on_source_lock_changed` / `_on_tree_lock_changed` → `TreeStore.set_source_locked` /
+  `set_tree_locked` (updates `view_state["source_locked"]`/`view_state["tree_locked"]` and
+  recomputes `selectable_indices`). No redraw is needed since `visible_indices` is unchanged, and
+  `main.py` doesn't rebuild the panel either — the toggled icon is the only visible feedback until
+  some other change triggers a real `refresh()` (deliberate, docs/loaded_panel_folder_plan.md §4.3).
 - Color changes are **runtime-only and never persisted** — `project.json` does not store colors,
   so reopening the project reassigns every source/individual its `PALETTE_COLORS`-by-id default
   (any manual swatch picks are lost). See "Project persistence" above.
-- The ロード済み group's shared column header has a single `_EyeToggle` (`RightPanel._eye_all`,
-  initialized checked) that shows/hides every Source **and** Tree row at once, independent of
-  each row's individual `_EyeToggle` (docs/loaded_panel_folder_plan.md §4.7 — this replaced two
-  separate per-section eyes so a click can't trigger two redraws). Toggling it emits
-  `sig_all_visible(visible)` → `MistApp._on_all_visible`, which calls
-  `TreeStore.set_source_visible`/`set_tree_visible` for every id in `meta.sources`/`meta.trees`
-  (loaded or not — harmless for unloaded ids since their `view_state` entry isn't read until
-  they're loaded) and then refreshes both panels before redrawing exactly once. It does not call
-  `_refresh_view_bounds` — the height-clip Z range is deliberately **not** recomputed on an eye
-  toggle (docs §11.4).
+- The ロード済み group's shared column header has a single eye icon (column 1) that shows/hides
+  every Source **and** Tree row at once, independent of each row's own eye icon
+  (docs/loaded_panel_folder_plan.md §4.7 — this replaced two separate per-section eyes so a click
+  can't trigger two redraws). Clicking that header section emits `sig_all_visible(visible)` →
+  `MistApp._on_all_visible`, which calls `TreeStore.set_source_visible`/`set_tree_visible` for
+  every id in `meta.sources`/`meta.trees` (loaded or not — harmless for unloaded ids since their
+  `view_state` entry isn't read until they're loaded) and then refreshes both panels before
+  redrawing exactly once. It does not call `_refresh_view_bounds` — the height-clip Z range is
+  deliberately **not** recomputed on an eye toggle (docs §11.4).
 
 ### Height clip
 
@@ -1093,6 +1144,10 @@ All of these call `QApplication.processEvents()` to repaint, and the caller is r
 with the selection subtracted by mask indexing. **The pools are already the buckets**, so the old
 per-source `argsort` + `np.unique` bucketing and the cross-source `vstack` are gone (docs §12.1);
 only the `sel` layer still concatenates (it is one layer by convention).
+
+`commit_layers()` は GPU アップロードを予約するだけで、画面に出るのは `flush_to_screen()`
+（＝`paintGL`）のとき。重い再描画を進行中ダイアログで覆いたい経路は `_redraw()` を呼んだ
+時点で描き終わっている（docs/load_progress_plan.md）。
 
 **Interaction LOD (dual pre-uploaded buffers, CloudCompare-style)** — display-only; selection/
 clip/export read TreeStore, never the display layers. `set_layer()` only *registers* a layer's
