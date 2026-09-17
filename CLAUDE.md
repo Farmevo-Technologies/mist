@@ -353,9 +353,12 @@ ui/
              cell widgets (not `QTableWidgetItem`s) visibly lag behind an interactive column/row
              drag-resize and only snap into place once the drag ends, because `QTableView`'s own
              internal geometry update for cell/editor widgets is deferred via a 0ms `QTimer` that
-             a continuous drag never lets fire until the drag stops. Used by
-             `ui/advance_table_dialog.py`'s action-button column and `ui/loaded_table_dialog.py`'s
-             eye-toggle column.
+             a continuous drag never lets fire until the drag stops. Its only current caller
+             is `ui/loaded_table_dialog.py`'s eye-toggle column — `ui/advance_table_dialog.py`'s
+             action column stopped using it once that column moved off `setCellWidget` onto
+             `_ActionDelegate` (a delegate paints from the current `visualRect` on every call,
+             so it always tracks a drag with no separate positioning code needed,
+             docs/advance_open_speed_plan.md).
   new_project_dialog.py - NewProjectDialog: modal dialog (shown from LeftPanel's "New Project"
              button, docs/project_open_close_plan.md §11) built the same way as
              export_dialog.py (a static `get_new_project_folder(parent)` returns the chosen
@@ -401,22 +404,47 @@ ui/
              would sort wrong as a string). Both tables get a `_TABLE_STYLE` stylesheet (dark
              background/alternate-row/header colors matching the app's `#2d2d2d`/`#333` tones)
              since `QTableWidget`'s default alternating-row palette is light and unreadable
-             against the app's dark theme. Each row's rightmost cell holds two buttons (ロード/アンロード,
-             隣接…) whose closures are bound to `source_id`/`tree_id`, not the row index, since
-             sorting moves rows around. The dialog never loads/unloads anything itself — it
-             emits `sig_load_requested(kind, ident, load)` / `sig_adjacent_load_requested(kind,
-             ident)`, which `MistApp._on_advance_requested` wires to the existing
-             `_on_object_load_requested` → `_on_source_load_requested`/`_on_tree_load_requested`
-             and `_on_adjacent_load_requested` handlers. Those signals are direct connections
-             (synchronous), so by the time `emit()` returns the load and `_after_load_change`
-             have already happened; `_refresh_states` then only repaints the ●/未保存 columns
-             and the ロード/アンロード button text for every row — it never rebuilds rows, so
+             against the app's dark theme. Each row's rightmost cell holds two buttons
+             (ロード/アンロード, 隣接…), drawn by `_ActionDelegate` (a `QStyledItemDelegate`
+             set on the `操作` column via `setItemDelegateForColumn`) instead of real
+             `setCellWidget` widgets — building one row's-worth of real `QPushButton`s per
+             row made the dialog's construction time scale with row count (individuals
+             2000 → ~1.5s), since `main.py`'s app-wide `QPushButton` stylesheet rule gets
+             resolved for every one of them; a delegate only paints visible rows, so
+             construction no longer scales with row count (docs/advance_open_speed_plan.md).
+             The cell carries no widget at all — `_IdentItem` (a plain `QTableWidgetItem`
+             subclass) holds `(kind, ident)` in `_IDENT_ROLE = Qt.UserRole + 2` and the
+             loaded flag in `_LOADED_ROLE = Qt.UserRole + 3`, so identity is bound to the
+             item (moves with it on sort) rather than to a per-row closure. Because the
+             action column now has real items, clicking its header sorts by `ident` ascending
+             (`_IdentItem.__lt__`) — previously a no-op since the cell had no item at all.
+             The delegate paints its own background/border/hover/pressed colors from
+             `_BTN_*` module constants copied from `main.py`'s `_setup_ui` stylesheet (a
+             delegate's `paint` isn't reached by Qt stylesheets, so the two must be kept in
+             sync by hand) and hit-tests clicks itself (`editorEvent` swallows
+             `MouseButtonPress`/`MouseButtonRelease` inside a button's rect so the row isn't
+             also selected), and shows per-button tooltips via `helpEvent`. Row height is no
+             longer `resizeRowsToContents()` (also O(rows)) but `_freeze_row_height`, which
+             measures only row 0 and applies that height to every row via
+             `QHeaderView.Fixed` + `setDefaultSectionSize`; column width still uses
+             `resizeColumnsToContents()` but with `setResizeContentsPrecision(50)` so it only
+             scans the first 50 rows instead of Qt's default 1000. The dialog never
+             loads/unloads anything itself — it emits `sig_load_requested(kind, ident, load)`
+             / `sig_adjacent_load_requested(kind, ident)`, which `MistApp._on_advance_requested`
+             wires to the existing `_on_object_load_requested` → `_on_source_load_requested`/
+             `_on_tree_load_requested` and `_on_adjacent_load_requested` handlers (that
+             handler also wraps the dialog's construction itself in `_show_busy("集計中...")`,
+             since building it is what's slow, docs/advance_open_speed_plan.md §6.7). Those
+             signals are direct connections (synchronous), so by the time `emit()` returns
+             the load and `_after_load_change` have already happened; `_refresh_states` then
+             only repaints the ●/未保存 columns and rewrites the action items' `_LOADED_ROLE`
+             (the delegate picks the icon on the next paint) — it never rebuilds rows, so
              sort order and scroll position survive a load/unload done from inside the dialog.
              A search bar (`docs/advance_search_plan.md`) sits **once, above the `QTabWidget`**
              and applies to both tabs at once (typing filters Source and Tree simultaneously).
              It delegates matching to `core.text_match.matches_query` (NFKC normalization +
              casefold, whitespace-split AND across tokens) and only ever calls `setRowHidden` —
-             rows are never rebuilt, so sort order/scroll position/the action-cell closures
+             rows are never rebuilt, so sort order/scroll position/the action items' identity
              survive a search like a sort does. The `Name` cell carries the catalog's raw name
              (extension included for Source) in `_RAW_NAME_ROLE = Qt.UserRole + 1` (not plain
              `UserRole`, since `loaded_table_dialog.py` already uses that role on its own `Name`
@@ -801,7 +829,11 @@ issued by `meta.next_source_id` / `next_tree_id` (monotonic, never reused); the 
   load/unload, because those change pool row numbering.
 - `TreeStore.view_state["source_visible"] / ["tree_visible"]: dict[int, bool]` — feed
   `visible_indices`, per pool. A source's flag only affects its unclassified pool; individuals
-  from that source are separate pools with their own flags.
+  from that source are separate pools with their own flags. Their keys live exactly as long as
+  the pool does: `load_*` **assigns** the defaults (`True` / `False`, not `setdefault`) and
+  `unload_*` pops them, so a pool that is unloaded and loaded again always comes back visible
+  and unlocked (docs/unload_visibility_reset_plan.md). Colors do **not** follow this rule — they
+  are keyed by catalog entry and survive an unload.
 - `TreeStore.view_state["height_range"]: tuple[float, float] | None` — feeds `visible_indices`,
   applied to both pools as an extra AND on Z. Not undoable.
 - `TreeStore.view_state["selectable_indices"]: dict[PoolKey, np.ndarray]` — **secondary output**
@@ -810,10 +842,18 @@ issued by `meta.next_source_id` / `next_tree_id` (monotonic, never reused); the 
 - `TreeStore.view_state["source_locked"] / ["tree_locked"]: dict[int, bool]` — feed
   `selectable_indices`. Locking leaves the points rendered but unselectable, and since "Hide" only
   ever subtracts selected rows, locking protects them from being hidden with no special-case code.
+  Same pool-length lifetime as `source_visible`/`tree_visible` above — an unload pops it, a reload
+  always comes back unlocked.
 - `TreeStore.unclassified_percent() -> dict[int, float]` — computed from
   `meta.sources[sid].n_points/n_assigned`, so it answers for **unloaded** sources too.
 - `TreeStore.project_bbox()` / `loaded_bbox()` — unions of the json-cached bboxes (no npy reads),
   used for the camera reset and the height-slider range.
+- `TreeStore.visible_xyz_bounds()` — the point-measured sibling of `visible_bbox()`, used by
+  Height Clip's preview planes (XY) and Z slider range (Z) (see "Height clip" above); unlike
+  `visible_bbox()` it reads the loaded pools' actual `xyz`/`clip_mask` rather than the catalog's
+  cached bbox, excludes `height_range` from the measurement, and returns `None` with no fallback
+  when nothing is visible. `visible_xy_bounds()` is a thin wrapper returning just its first four
+  elements.
 - `TreeStore.open(folder, rev=None) -> TreeStore` — `rev=None` follows `project.json` as usual;
   passing an explicit rev id opens that generation directly without consulting the pointer, which
   is how `MistApp._open_with_prev_generation` and `_regenerate_pointer` re-open after recovery
@@ -1027,6 +1067,8 @@ from polygon selection:
   recomputes `selectable_indices`). No redraw is needed since `visible_indices` is unchanged, and
   `main.py` doesn't rebuild the panel either — the toggled icon is the only visible feedback until
   some other change triggers a real `refresh()` (deliberate, docs/loaded_panel_folder_plan.md §4.3).
+  Both eye and lock are reset by an unload, same as `view_state["source_visible"]` above
+  (docs/unload_visibility_reset_plan.md).
 - Color changes are **runtime-only and never persisted** — `project.json` does not store colors,
   so reopening the project reassigns every source/individual its `PALETTE_COLORS`-by-id default
   (any manual swatch picks are lost). See "Project persistence" above.
@@ -1035,46 +1077,146 @@ from polygon selection:
   (docs/loaded_panel_folder_plan.md §4.7 — this replaced two separate per-section eyes so a click
   can't trigger two redraws). Clicking that header section emits `sig_all_visible(visible)` →
   `MistApp._on_all_visible`, which calls `TreeStore.set_source_visible`/`set_tree_visible` for
-  every id in `meta.sources`/`meta.trees` (loaded or not — harmless for unloaded ids since their
-  `view_state` entry isn't read until they're loaded) and then refreshes both panels before
-  redrawing exactly once. It does not call `_refresh_view_bounds` — the height-clip Z range is
-  deliberately **not** recomputed on an eye toggle (docs §11.4).
+  every **loaded** source/individual — `meta.sources`/`meta.trees` would also write unloaded ids,
+  and since `unload_*` pops those flags on unload, writing them there would make a popped key
+  reappear while still unloaded (docs/unload_visibility_reset_plan.md §2.3) — and then refreshes
+  both panels before redrawing exactly once. It does not call `_refresh_view_bounds` — the
+  height-clip Z range is deliberately **not** recomputed on an eye toggle (docs §11.4). It does
+  get re-measured the next time Edit is entered, though — `_on_height_edit_toggled(True)` always
+  re-runs `visible_xyz_bounds()` from scratch (see "Height clip" below). `LoadedTreeView`'s header
+  eye icon carries no memory of its own — `_all_rows_visible()` derives the on/off state from the
+  currently listed rows' own eye flags on every redraw, so it can never drift from what the rows
+  actually show; clicking a header showing "off" while rows are in a mixed state always turns
+  everything **on** (docs/unload_visibility_reset_plan.md §4).
 
 ### Height clip
 
-The "Height Clip" group in the side panel has Z min/Z max `QSlider`s (each with a label
-showing the current value, internally scaled to integers via `HEIGHT_SLIDER_SCALE=100`) plus
-"Apply" and "Reset" buttons. The two sliders clamp each other — moving the min
-slider above the max slider's value (or vice versa) drags the other slider along to keep
-min <= max.
+The "Height Clip" group in the side panel has an **Edit toggle** (top-right of the header row)
+plus Z min/Z max `QSlider`s (each with a label showing the current value, internally scaled to
+integers via `HEIGHT_SLIDER_SCALE=100`) and "Apply"/"Reset" buttons
+(docs/height_clip_edit_plan.md). The two sliders clamp each other — moving the min slider above
+the max slider's value (or vice versa) drags the other slider along to keep min <= max.
 
-- The slider **range** tracks `TreeStore.loaded_bbox()` — the Z extent of the currently loaded
-  sources/individuals only, not the whole project (docs §11.4) — recomputed by `MistApp.
-  _refresh_view_bounds` after project open/import/load/unload (never on an eye toggle, see
-  "Color customization" above). `loaded_bbox()` merges the json-cached per-source/per-tree bboxes
-  of just the loaded ids, so no npy is read.
+**Edit mode** exists because the old design had no reliable exit for the preview planes: moving a
+slider fired `sig_height_range_preview` regardless of whether Apply/Reset/Close Project ever ran
+afterward, so the planes could be left floating in the scene indefinitely. The fix bundles "planes
+are visible" and "editing" into one state:
+
+- **Invariant:** the preview planes are visible **iff** `LeftPanel._height_edit is True`. There is
+  exactly one exit path, `LeftPanel._end_height_edit()`, and it always emits
+  `sig_height_edit_toggled(False)`.
+- **Non-Edit (default):** the sliders and Apply/Reset are disabled, the preview planes are hidden.
+  This is also the state at startup, before any project is open.
+- **Edit:** the Edit button (blue, matching Set Center/Identify) becomes a red "Cancel"; sliders
+  and Apply/Reset become enabled; the preview planes appear.
+  - `LeftPanel._begin_height_edit()` sets `_height_edit = True`, emits
+    `sig_height_edit_toggled(True)` **before** the first preview so `MistApp` can establish the XY
+    extent first, then emits an initial `sig_height_range_preview` so the planes appear
+    immediately even before the user touches a slider.
+  - `MistApp._on_height_edit_toggled(True)` calls `self.store.visible_xyz_bounds()` (an
+    **actual-point measurement** over eye + `clip_mask`, deliberately excluding `height_range` —
+    see below, docs/height_clip_z_bounds_plan.md, extending docs/height_clip_visible_extent_plan.md)
+    **once** and uses the result for both halves of Edit setup: the first four elements
+    (`b[:4]`, XY) become `self._clip_xy_bounds` (the preview planes' extent), and the last two
+    (`b[4:]`, Z) — combined with whatever `height_range` is currently applied, via
+    `core.format_utils.height_slider_bounds(measured_z, applied)` — become the Z slider's
+    **range** via `panel.set_height_bounds(z_lo, z_hi, applied)`. Both halves come from the same
+    single call, so the plane and the slider always reflect the same instant. This is distinct
+    from `_fit_bbox()`/`TreeStore.visible_bbox()`/`loaded_bbox()`, which stay catalog-bbox-based
+    and are used only by Zoom to Fit / view presets / the clamp baseline — using those here would
+    balloon the plane (and the slider's travel) to a whole source's extent whenever that source
+    is still loaded, even if the user is only working on one small individual carved out of it
+    (the catalog bbox for a loaded source is always the *whole* source, never what's actually
+    left visible after Hide/polygon-clip, and it doesn't look at eye state at all). `height_range`
+    is excluded from the measurement because including it would make Apply-then-reedit shrink the
+    result every cycle — a self-referential shrink, since applying a height band drops the
+    out-of-band points from `visible_indices`, so re-measuring after Apply would measure only the
+    already-narrowed remainder. For the plane this just looks worse each cycle; for the Z slider
+    it is worse than cosmetic — once the travel has shrunk to the applied band, the user can never
+    drag back out of it, so the filter becomes permanent. `height_slider_bounds` avoids this by
+    taking the **union** of the measured Z and the currently-applied `height_range`, so the
+    applied band is always representable on the slider even right after a Hide has shrunk the
+    measured extent below it (docs/height_clip_z_bounds_plan.md §1.3) — when nothing is applied
+    (`applied is None`) the union has nothing to add, so the slider range is just the measured Z.
+    `_on_height_edit_toggled` never calls `store.set_height_range()` or `_redraw()` — pressing
+    Edit only changes what the slider can reach, never what is actually clipped, so
+    `visible_indices` (and the rendered points) never change just from entering Edit mode. It is
+    deliberately **not** recomputed while dragging or on an eye toggle — refitting mid-drag would
+    make the plane/slider visibly resize under the user's cursor, and eye toggles must stay off
+    `_redraw()`'s fast path (see "Interaction LOD" below). If `visible_xyz_bounds()` returns
+    `None` (nothing visible — there is no fallback chain here, unlike `_fit_bbox()`), it calls
+    `panel.cancel_height_edit()` and reports a status message instead of entering Edit with a
+    stale/empty extent. **There are now three separate range-lookup systems, and they must not be
+    conflated**:
+    - `TreeStore.loaded_bbox()` → `MistApp._refresh_view_bounds` — the **clamp baseline** and
+      group enable/disable, on load/unload/import/project open-close only. Catalog bbox, does not
+      look at eye at all.
+    - `TreeStore.visible_bbox()`/`_fit_bbox()` — **Zoom to Fit and view presets**. Catalog bbox
+      (loaded + eye-on pools), with an unloaded-pool fallback chain.
+    - `TreeStore.visible_xyz_bounds()` — **the Height Clip plane's XY extent and the Z slider's
+      travel**. Actual-point measurement, eye + `clip_mask` only, `height_range` ignored, no
+      fallback (see the `None` case above).
+  - While dragging, `LeftPanel`'s slider slots only emit `sig_height_range_preview(z_min, z_max)`
+    when `self._height_edit` is true — `MistApp._on_height_range_preview` forwards it to
+    `PointCloudScene.set_height_clip_preview(z_min, z_max, self._clip_xy_bounds)`.
+  - **Apply** (`LeftPanel._on_height_apply_clicked`) records `_applied_range`, calls
+    `_end_height_edit(restore=False)` (Edit ends, values are kept as-is), then emits
+    `sig_height_range_changed(z_min, z_max)` → `MistApp._on_height_range_changed` →
+    `TreeStore.set_height_range(...)`, clears `self._selected`, and redraws.
+  - **Reset** (`_on_height_reset_clicked`) clears `_applied_range` to `None`, ends Edit the same
+    way, emits `sig_height_range_reset` → `TreeStore.set_height_range(None)`, and snaps the
+    sliders back to `_z_bounds` via `set_height_bounds(*self._z_bounds)` — while Edit is open
+    this is the **measured** range from `_on_height_edit_toggled` (the union described above), so
+    Reset opens the sliders to their full measured travel, not to the pre-Edit catalog baseline.
+  - **Cancel** (`LeftPanel.cancel_height_edit()`, the public API `main.py` calls) rewinds the
+    sliders to `self._applied_range` (the height_range actually applied to `TreeStore` — kept in
+    sync by `set_height_bounds`'s `current` argument every time `_refresh_view_bounds` runs) via
+    `_end_height_edit(restore=True)`, discarding whatever the sliders were showing. `None` means
+    "no filter" → sliders reopen to the full `_z_bounds` range.
+  - **Esc** and **Close Project** both call `panel.cancel_height_edit()` so Edit can never be left
+    running behind a mode switch or a project close (`main.py`'s `keyPressEvent` and
+    `_close_project`).
+  - `LeftPanel.set_height_clip_enabled(False)` (nothing loaded — see below) also force-ends Edit
+    via `_end_height_edit(restore=False)` before disabling the group, so unloading everything while
+    mid-edit can't leave the planes floating with no group to re-enable them.
+  - `LeftPanel._apply_height_edit_state()` is the **single** place that reflects `_height_edit`
+    onto widget state (slider/button enabled-ness, the Edit/Cancel label and color) — every
+    transition above ends by calling it (directly or via `_end_height_edit`/`_begin_height_edit`).
+- The slider **range** (`_z_bounds`) has a baseline that still tracks `TreeStore.loaded_bbox()` —
+  the Z extent of the currently loaded sources/individuals only, not the whole project (docs
+  §11.4) — recomputed by `MistApp._refresh_view_bounds` after project open/import/load/unload
+  (never on an eye toggle, see "Color customization" above; `loaded_bbox()` doesn't look at eye
+  at all, so an eye toggle wouldn't change its answer anyway). `loaded_bbox()` merges the
+  json-cached per-source/per-tree bboxes of just the loaded ids, so no npy is read. **This
+  baseline is what `_refresh_view_bounds` sets, but it is not the final word** — the moment Edit
+  is entered, `_on_height_edit_toggled` re-measures and replaces it with the actual-point
+  `visible_xyz_bounds()` union (see above); the baseline only matters between Edit sessions and
+  right after a load/unload/eye-toggle change while Edit is closed (the slider is disabled then,
+  so it's not visibly wrong, just not yet re-measured).
   - If nothing is loaded (`loaded_bbox() is None`), `TreeStore.set_height_range(None)` is forced
-    and `LeftPanel.set_height_clip_enabled(False)` disables the whole group (also done once at
-    startup in `MistApp._setup_ui`, before any project is open).
+    and `LeftPanel.set_height_clip_enabled(False)` disables the whole group. This is
+    `_refresh_view_bounds`'s job specifically — **not** `visible_xyz_bounds()`'s, which has no
+    unloaded-pool fallback and would need one to answer "is anything loaded at all" (§1.4 —
+    deliberately not given one, so the clamp baseline and the measured range stay two different
+    layers with two different jobs: physically-possible-to-load vs. actually-visible-right-now).
   - Otherwise `core.format_utils.clamp_height_range(current, (z_lo, z_hi))` decides the sliders'
     **current value**: `None` (no filter applied) stays `None` — only the range end stops move;
     an applied range is clamped into the new bounds and collapses to `None` (filter lifted) if
     clamping would leave `z_min >= z_max`. `LeftPanel.set_height_bounds(z_min, z_max, current)`
-    takes this clamped value as its optional third argument so the slider *handles* reflect the
-    still-applied (clamped) filter instead of always snapping back to the full range.
-- "Apply" → `sig_height_range_changed(z_min, z_max)` → `MistApp._on_height_range_changed` →
-  `TreeStore.set_height_range((z_min, z_max))`, then clears `self._selected` and redraws.
-- "Reset" → `LeftPanel._on_height_reset_clicked` emits `sig_height_range_reset` →
-  `MistApp._on_height_range_reset` → `TreeStore.set_height_range(None)`, then clears
-  `self._selected` and redraws; it also calls `set_height_bounds(*self._z_bounds)` to reset
-  both sliders back to the full loaded-data range.
-- While either slider is being dragged, `LeftPanel` emits `sig_height_range_preview(z_min, z_max)`
-  → `MistApp._on_height_range_preview` → `PointCloudScene.set_height_clip_preview`, which draws two
-  translucent `Plane`s (blue at z_min, orange at z_max) spanning the data's XY extent
-  (`MistApp._xy_bounds`, still the whole **project**'s XY bbox, captured on open/import —
-  §11.4 only narrows the Z slider range, not this preview plane extent). `_on_height_range_changed`/
-  `_on_height_range_reset` call `scene.hide_height_clip_preview()` to remove them. The preview is
-  purely visual — it does not change `visible_indices`.
+    takes this clamped value as its optional third argument, which it also stores into
+    `_applied_range` (so Cancel's rewind target always matches what's actually applied).
+- The preview planes' **XY extent** is no longer the whole project's bbox — `MistApp._xy_bounds`
+  is gone, replaced by `MistApp._clip_xy_bounds`, which is only ever set once per Edit session (see
+  above) and cleared back to `None` when Edit ends. `PointCloudScene.set_height_clip_preview` turns
+  that XY bbox into a **square** via `core.format_utils.square_xy_extent(xy_bounds,
+  HEIGHT_PLANE_MARGIN)` (`HEIGHT_PLANE_MARGIN = 1.2`, i.e. the square's side is
+  `max(dx, dy) * 1.2`, centered on the bbox center) — a square makes the plane's edge visibly
+  overhang the point cloud from a Top view instead of nearly coinciding with it. The two planes
+  are a **unit-size** (1×1) `Plane` created once and thereafter repositioned/resized purely via
+  `STTransform(scale=(side, side, 1), translate=(cx, cy, z))`, so dragging a slider never
+  regenerates the plane's vertex buffer (only every Edit-session entry/exit pays that cost, at
+  human interaction speed). `hide_height_clip_preview()` still just detaches (`parent = None`) and
+  clears both planes.
 - Since `_update_visible_indices` applies `height_range` to `visible_indices`, polygon
   selection, individual creation, and other `visible_indices`-driven features automatically
   respect the height clip with no extra wiring.
@@ -1168,6 +1310,38 @@ when xyz/color/size *and both strides* match the previous upload (cache includes
 crossing a budget threshold correctly re-uploads everything). This differs from the removed
 `MAX_DISPLAY_POINTS` decimation deliberately: decimation only during interaction, full quality
 (up to `STATIC_BUDGET`) when idle, and buffers are pre-uploaded rather than re-sliced per redraw.
+
+**Sticky stride** (`docs/visibility_toggle_perf_plan.md` §4.2/§4.3) — `static_step`/`lod_step`
+are no longer derived from "total visible points right now"; they're derived from
+`PointCloudScene._stride_basis`, the total that last decided them. `commit_layers()` only
+**raises** the basis (`if total > self._stride_basis: self._recompute_strides(total)`) — hiding
+a pool (a lower `total`) never moves the stride, so `total / static_step <= STATIC_BUDGET` and
+`total / lod_step <= INTERACTIVE_BUDGET` stay true (invariant S) purely because
+`_stride_basis >= total` is maintained. Lowering the basis (and thus re-quantizing to a finer
+stride) only happens in `_on_stride_settle()`, a one-shot `Timer` (`STRIDE_SETTLE_SEC` = 0.4s)
+that `commit_layers()` restarts on every call (guarded by `_settling` so the settle's own
+`commit_layers()` call can't re-arm itself) and that only fires when the drop clears a hysteresis
+band (`total * STRIDE_SETTLE_RATIO <= _stride_basis`, i.e. visible points fell to at most half
+the basis) — it repaints via `canvas.update()` (async), never `flush_to_screen()`. Net effect:
+toggling a loaded pool's eye icon on/off never changes the stride, so it never forces the
+"every remaining layer gets re-uploaded because `lod_step` moved" cascade described above.
+
+**Invariant V and the three-tier redraw cache** (`docs/visibility_toggle_perf_plan.md` §4.1/§4.4)
+— `TreeStore.pool_xyz(key)` results, `view_state["clip_mask"][key]`, and `MistApp._selected[key]`
+are only ever **replaced**, never mutated in place; a change always swaps in a new array object
+(`mask = mask.copy(); mask[...] = ...; clip_mask[key] = mask`, not `mask[...] = ...`). This makes
+"did this array's content change since last time?" answerable with a single `is` check, and three
+caches stack on top of it so a pure visibility toggle costs a handful of dict lookups instead of
+walking every loaded point: `TreeStore._vis_cache` (key → `(xyz, mask, height_range, idx)`) skips
+re-running `np.flatnonzero` in `_update_visible_indices()` when `xyz`/`mask` are `is`-identical to
+last time; `MistApp._draw_cache` (layer_id → `(indices, sel_mask, pts, sel_pts)`) skips the
+`xyz[indices]` gather in `_redraw()` under the same `is` test (and when there's no selection and
+no clip/height filter at all, `pts` is `xyz` itself — zero copy); `PointCloudScene._layer_cache`
+checks `cached[0] is xyz` *before* falling back to `np.array_equal(...)` in `commit_layers()`, so
+a cache hit costs one pointer comparison instead of an O(N) element-wise scan. All three are
+per-`PoolKey`/layer-id dicts with no size cap (bounded by loaded-pool count); entries are dropped
+on `unload_source`/`unload_tree`/`unassign_tree` (`_vis_cache`), on a pool no longer being in
+`_redraw()`'s candidates (`_draw_cache`), and wholesale on `reset_clip()` / project close.
 
 `clear_all_layers()` / `set_layer()` + `commit_layers()` / `discard_all_layers()` are the only
 ways layers should be manipulated; don't reach into `_markers`/`_lod_markers` directly from

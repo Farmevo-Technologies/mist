@@ -41,6 +41,9 @@ view_state:
         clip_mask を source_visible/tree_visible/height_range で絞った結果。
         値は「そのプール内の行番号」であり、ソース内のインデックス(local_id)ではない。
         flatnonzeroはここを組み立てる最後の1回だけで行う（§12.2）。
+        `_vis_cache`（key -> (xyz, mask, height_range, idx)）がオブジェクト同一性（`is`）で
+        判定し、xyz/maskが差し替わっていなければflatnonzeroをやり直さない
+        （不変条件V、docs/visibility_toggle_perf_plan.md §4.4(1)）。
     clip_mask          : dict[PoolKey, np.ndarray[bool]]  └─ feeds visible: 手動で隠していない行
         （長さ＝そのプールの点数のboolマスク。True=表示、1 byte/点。§12.2）
     clip_history       : deque(maxlen=20)             └─ feeds visible: Hideで除外した行の差分
@@ -50,6 +53,12 @@ view_state:
     selectable_indices : dict[PoolKey, np.ndarray]   ★二次アウトプット（ポリゴン選択が読む）
     source_locked      : dict[source_id, bool]        └─ feeds selectable
     tree_locked        : dict[tree_id, bool]          └─ feeds selectable
+
+eye（source_visible/tree_visible）とlock（source_locked/tree_locked）は**ロード済みプールに
+紐づく実行時状態**で、キーの生存期間はそのプールの生存期間と同じにする（clip_mask/
+_vis_cache/_xyz_cacheと同じ規約）。load_*が明示代入で初期値（表示・ロック無し）に戻し、
+unload_*がpopする。色（source_colors/tree_colors）は逆に**目録に紐づく**ため未ロードの
+ソース・個体にも配られ、アンロードでは消えない（docs/unload_visibility_reset_plan.md）。
 
 旧実装の「assignmentの値で未分類/個体を振り分けるルックアップテーブル」はプールが最初から
 バケツになったため不要になり、削除した（§6.3）。
@@ -69,6 +78,10 @@ TreeStore.unclassified_percent：　各ソースの未分類点の割合(%)。�
 TreeStore.project_bbox ：　全ソースbboxの合成（カメラ初期化・高さ範囲用）
 TreeStore.loaded_bbox  ：　ロード済みプールのbboxの合成
 TreeStore.visible_bbox ：　ロード済みかつeye ONのプールのbboxの合成（Zoom to Fit用、§5.3）
+TreeStore.visible_xyz_bounds：　表示中の点の実測XYZ範囲（Height Clipのプレビュー平面とZスライダー
+                          範囲用、npyは読まない）。visible_bboxと違い目録bboxではなくxyzを実測する
+                          （docs/height_clip_z_bounds_plan.md）
+TreeStore.visible_xy_bounds：　visible_xyz_boundsのXYだけを返す薄いラッパ
 TreeStore.add_source   ：　インポート済みソースをmetaに登録しsource_idを発行する（ロードはしない）
 TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §10.1）。
                           同名は弾く（`find_duplicate_sources`、docs/duplicate_source_plan.md）
@@ -81,6 +94,8 @@ TreeStore.unload_tree  ：　個体プールを破棄する（未保存の変更
 TreeStore.is_source_loaded / is_tree_loaded / is_tree_dirty / has_loaded_pools
 TreeStore.pool_xyz     ：　PoolKeyからそのプールのxyzを取り出す
 TreeStore.pool_len     ：　PoolKeyからそのプールの点数を取り出す
+TreeStore._reset_source_view_flags / _reset_tree_view_flags：　ロード時にeye/lockを
+                          初期値へ明示代入する（setdefaultではない、docs/unload_visibility_reset_plan.md §2.3）
 
 [表示状態]
 TreeStore.set_source_visible / set_tree_visible / set_source_locked / set_tree_locked
@@ -109,6 +124,11 @@ TreeStore._record_pending：　pendingに (local_id配列, 新tree_id) を1件�
 TreeStore._shrink_source_pool / _shrink_tree_pool：　プールから行を抜き、clip_maskを縮小する
 TreeStore._shrink_clip_mask：　行削除に伴いclip_maskを新しい行番号へ縮小する（keepで引くだけ、§12.2）
 TreeStore._update_visible_indices：　プール単位でvisible_indices/selectable_indicesを再計算する
+TreeStore._vis_cache   ：　visible_indicesのflatnonzero結果のキャッシュ（`is`判定、§4.4(1)）
+TreeStore._visible_masks：　_update_visible_indicesのeye+clip_mask絞り込みをheight_range抜きで再現する
+                          （visible_xyz_bounds用、docs/height_clip_visible_extent_plan.md §3.2）
+TreeStore._pool_xyz_bounds：　プール1つ分の実測XYZ範囲。`is`判定の`_xyz_cache`で当たる
+TreeStore._xyz_cache   ：　visible_xyz_boundsの実測結果のキャッシュ（`is`判定）
 """
 
 from __future__ import annotations
@@ -306,6 +326,16 @@ class TreeStore:
         self.loaded_sources: dict[int, SourcePool] = {}
         self.loaded_trees: dict[int, TreePool] = {}
 
+        # visible_indices の flatnonzero 結果のキャッシュ（key -> (xyz, mask, height_range, idx)）。
+        # 不変条件V（配列は差し替える、in-placeで書き換えない）の上で `is` 判定のみで当たる
+        # （docs/visibility_toggle_perf_plan.md §4.4(1)）。プールのアンロード時にpopすること。
+        self._vis_cache: dict[PoolKey, tuple] = {}
+
+        # visible_xyz_bounds のプールごとの実測結果のキャッシュ（key -> (xyz, mask, bounds6)）。
+        # _vis_cache と同じく `is` 判定のみで当たる（不変条件V）。アンロード時にpopすること
+        # （docs/height_clip_z_bounds_plan.md §3.1）。
+        self._xyz_cache: dict[PoolKey, tuple] = {}
+
         self.source_colors: dict[int, list[float]] = {}
         self.tree_colors: dict[int, list[float]] = {}
 
@@ -405,10 +435,12 @@ class TreeStore:
             return None
 
     def _sync_catalog(self):
-        """metaに載っている全ソース・個体について、色と表示/ロックフラグを初期化する。
+        """metaに載っている全ソース・個体について、色を初期化する。
 
         色は§3.2のとおり保存しないため、毎回PALETTE_COLORSからid順に割り当てる。
-        表示/ロック状態も保存しないため、常に「全表示・ロック無し」で開始する。
+        表示/ロック状態も保存しないが、色とは寿命が違う（ロード済みプールに紐づく）ため
+        ここでは初期化しない。load_source/load_treeが_reset_*_view_flagsで初期化する
+        （docs/unload_visibility_reset_plan.md §1/§3.1）。
         """
         for source_id in self.meta.sources:
             self._init_source_state(source_id)
@@ -416,16 +448,33 @@ class TreeStore:
             self._init_tree_state(tree_id)
 
     def _init_source_state(self, source_id: int):
+        """色だけを初期化する（未ロードのソースにも配る、§1.2）。
+
+        eye / lock は**ロード済みプールに紐づく状態**なので、ここでは作らない。
+        ロード時に `_reset_source_view_flags` が初期値を書き、アンロードで消える
+        （docs/unload_visibility_reset_plan.md §1）。
+        """
         self.source_colors.setdefault(
             source_id, list(PALETTE_COLORS[(source_id - 1) % len(PALETTE_COLORS)]))
-        self.view_state["source_visible"].setdefault(source_id, True)
-        self.view_state["source_locked"].setdefault(source_id, False)
 
     def _init_tree_state(self, tree_id: int):
+        """色だけを初期化する（`_init_source_state` と同じ理由）。"""
         self.tree_colors.setdefault(
             tree_id, list(PALETTE_COLORS[(tree_id - 1) % len(PALETTE_COLORS)]))
-        self.view_state["tree_visible"].setdefault(tree_id, True)
-        self.view_state["tree_locked"].setdefault(tree_id, False)
+
+    def _reset_source_view_flags(self, source_id: int):
+        """ロード時に eye / lock を初期値へ戻す（`setdefault` ではなく代入）。
+
+        アンロード前の値が残っていても必ず「表示・ロック無し」で載る
+        （docs/unload_visibility_reset_plan.md §2.3）。色は対象外（§1.2）。
+        """
+        self.view_state["source_visible"][source_id] = True
+        self.view_state["source_locked"][source_id] = False
+
+    def _reset_tree_view_flags(self, tree_id: int):
+        """`_reset_source_view_flags` の個体版。"""
+        self.view_state["tree_visible"][tree_id] = True
+        self.view_state["tree_locked"][tree_id] = False
 
     @property
     def source_names(self) -> dict[int, str]:
@@ -470,6 +519,42 @@ class TreeStore:
         bboxes += [self.meta.trees[tid].bbox for tid in self.loaded_trees
                    if tid in self.meta.trees and self.view_state["tree_visible"].get(tid, True)]
         return _combine_bboxes(bboxes)
+
+    def visible_xyz_bounds(self) -> tuple[float, float, float, float, float, float] | None:
+        """いま描かれている点の**実測**XYZ範囲 (x_min, x_max, y_min, y_max, z_min, z_max)。無ければNone。
+
+        visible_bbox() と違い、目録のbboxではなく**ロード済みプールのxyzそのもの**から測る。
+        ロード済みプールはメモリ上にあるのでnpyは読まない（§11.4の原則は保たれる）。
+
+        絞り込みは eye（source_visible / tree_visible）と clip_mask（Hide・ポリゴンクリップ）まで。
+        **height_range は意図的に無視する**（docs/height_clip_z_bounds_plan.md §1.1）:
+        含めるとApplyのたびに範囲が縮む自己参照になり、Zでは「一度狭めたら広げられない」
+        という操作不能に直結する。
+
+        用途はHeight Clipのプレビュー平面（XY）とZスライダーの範囲（Z）。
+        カメラのFitには visible_bbox() を使うこと（あちらは未ロードへのフォールバックが要る）。
+        """
+        x_min = y_min = z_min = np.inf
+        x_max = y_max = z_max = -np.inf
+        found = False
+        for key, mask in self._visible_masks():
+            b = self._pool_xyz_bounds(key, mask)
+            if b is None:
+                continue
+            found = True
+            x_min = min(x_min, b[0]); x_max = max(x_max, b[1])
+            y_min = min(y_min, b[2]); y_max = max(y_max, b[3])
+            z_min = min(z_min, b[4]); z_max = max(z_max, b[5])
+        return (x_min, x_max, y_min, y_max, z_min, z_max) if found else None
+
+    def visible_xy_bounds(self) -> tuple[float, float, float, float] | None:
+        """visible_xyz_bounds() のXYだけ。プレビュー平面の形を決めるのに使う。
+
+        Zも同時に欲しい呼び出し側は visible_xyz_bounds() を直接使うこと
+        （_xyz_cacheが当たるので二度呼んでも実測は1回だが、意図が読めない）。
+        """
+        b = self.visible_xyz_bounds()
+        return None if b is None else b[:4]
 
     def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str) -> int:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
@@ -621,6 +706,7 @@ class TreeStore:
 
         self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id)
         self._init_source_state(source_id)
+        self._reset_source_view_flags(source_id)
         self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
             np.ones(len(xyz), dtype=bool)
         self.view_state["clip_history"].clear()  # プール構成が変わるため（§11.5）
@@ -636,6 +722,11 @@ class TreeStore:
             return
         del self.loaded_sources[source_id]
         self.view_state["clip_mask"].pop((POOL_SOURCE, source_id), None)
+        self._vis_cache.pop((POOL_SOURCE, source_id), None)
+        self._xyz_cache.pop((POOL_SOURCE, source_id), None)
+        # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
+        self.view_state["source_visible"].pop(source_id, None)
+        self.view_state["source_locked"].pop(source_id, None)
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
 
@@ -651,6 +742,7 @@ class TreeStore:
             local_id=np.ascontiguousarray(local_id_arr, dtype=np.int32),
         )
         self._init_tree_state(tree_id)
+        self._reset_tree_view_flags(tree_id)
         self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
             np.ones(len(xyz), dtype=bool)
         self.view_state["clip_history"].clear()
@@ -671,6 +763,11 @@ class TreeStore:
             )
         del self.loaded_trees[tree_id]
         self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
+        self._vis_cache.pop((POOL_TREE, tree_id), None)
+        self._xyz_cache.pop((POOL_TREE, tree_id), None)
+        # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
+        self.view_state["tree_visible"].pop(tree_id, None)
+        self.view_state["tree_locked"].pop(tree_id, None)
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
 
@@ -716,12 +813,17 @@ class TreeStore:
 
         def _add(key: PoolKey, xyz: np.ndarray, shown: bool, unlocked: bool):
             mask = clip_mask.get(key)
-            if mask is None or not shown or not mask.any():
+            if mask is None or not shown:
                 return
-            idx = np.flatnonzero(mask)
-            if height_range is not None:
-                z = xyz[idx, 2]
-                idx = idx[(z >= height_range[0]) & (z <= height_range[1])]
+            c = self._vis_cache.get(key)
+            if c is not None and c[0] is xyz and c[1] is mask and c[2] == height_range:
+                idx = c[3]  # ヒット: 前回と同じndarrayオブジェクトを返す
+            else:
+                idx = np.flatnonzero(mask)
+                if height_range is not None:
+                    z = xyz[idx, 2]
+                    idx = idx[(z >= height_range[0]) & (z <= height_range[1])]
+                self._vis_cache[key] = (xyz, mask, height_range, idx)
             if len(idx) == 0:
                 return
             visible[key] = idx
@@ -739,6 +841,54 @@ class TreeStore:
 
         self.view_state["visible_indices"] = visible
         self.view_state["selectable_indices"] = selectable
+
+    def _visible_masks(self):
+        """eye ONかつロード済みのプールについて (key, clip_mask) を順に返す。
+
+        _update_visible_indices の _add と同じ絞り込み条件（height_range を除く）。
+        条件を変えるときは両方を必ず一緒に直すこと
+        （docs/height_clip_visible_extent_plan.md §3.2）。
+        """
+        clip_mask = self.view_state["clip_mask"]
+        for source_id in self.loaded_sources:
+            if self.view_state["source_visible"].get(source_id, True):
+                key = (POOL_SOURCE, source_id)
+                mask = clip_mask.get(key)
+                if mask is not None:
+                    yield key, mask
+        for tree_id in self.loaded_trees:
+            if self.view_state["tree_visible"].get(tree_id, True):
+                key = (POOL_TREE, tree_id)
+                mask = clip_mask.get(key)
+                if mask is not None:
+                    yield key, mask
+
+    def _pool_xyz_bounds(self, key: PoolKey, mask: np.ndarray
+                         ) -> tuple[float, float, float, float, float, float] | None:
+        """プール1つ分の実測XYZ範囲 (x_min, x_max, y_min, y_max, z_min, z_max)。残る点が0ならNone。
+
+        `_xyz_cache` が `is` 判定で当たる。不変条件V（配列は差し替える、in-placeで書き換えない）
+        の上に乗っているので、clip_mask/xyzが差し替われば自動的に外れる。
+
+        min/maxは `axis=0` で3列まとめて取る。列ごとに6回reduceするより配列を1往復で済む
+        （C-contiguousな(N,3)前提、docs/height_clip_z_bounds_plan.md §3.4）。
+        """
+        xyz = self.pool_xyz(key)
+        c = self._xyz_cache.get(key)
+        if c is not None and c[0] is xyz and c[1] is mask:
+            return c[2]
+
+        pts = xyz if mask.all() else xyz[mask]  # クリップ無しならgatherコピーを作らない
+        if len(pts) == 0:
+            bounds = None
+        else:
+            lo = pts.min(axis=0)
+            hi = pts.max(axis=0)
+            bounds = (float(lo[0]), float(hi[0]),
+                      float(lo[1]), float(hi[1]),
+                      float(lo[2]), float(hi[2]))
+        self._xyz_cache[key] = (xyz, mask, bounds)
+        return bounds
 
     # ──────────────────────────────────────
     # クリップ操作
@@ -762,7 +912,9 @@ class TreeStore:
             if len(removed) == 0:
                 continue
             delta[key] = removed
+            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
             mask[removed] = False
+            clip_mask[key] = mask
         self.view_state["clip_history"].append(delta)
         self._update_visible_indices()
 
@@ -776,13 +928,16 @@ class TreeStore:
             mask = clip_mask.get(key)
             if mask is None:
                 continue  # 対象プールがアンロードされている
+            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
             mask[removed] = True
+            clip_mask[key] = mask
         self._update_visible_indices()
         return True
 
     def reset_clip(self):
         """ロード済みの全プールを表示に戻す。"""
         self.view_state["clip_history"].clear()
+        self._vis_cache.clear()  # clip_maskを全部作り直すので明示的に捨てる（自動的にも外れる）
         for source_id, pool in self.loaded_sources.items():
             self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
                 np.ones(len(pool.xyz), dtype=bool)
@@ -909,6 +1064,7 @@ class TreeStore:
         )
         self._refresh_tree_meta(tree_id)
         self._init_tree_state(tree_id)
+        self._reset_tree_view_flags(tree_id)
 
         for source_id, n in gained.items():
             self.meta.sources[source_id].n_assigned += n
@@ -986,6 +1142,8 @@ class TreeStore:
         del self.meta.trees[tree_id]
         self.dirty_trees.discard(tree_id)  # 外さないと save() が「ロードされていない」で落ちる
         self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
+        self._vis_cache.pop((POOL_TREE, tree_id), None)
+        self._xyz_cache.pop((POOL_TREE, tree_id), None)
         self.view_state["tree_visible"].pop(tree_id, None)
         self.view_state["tree_locked"].pop(tree_id, None)
         self.tree_colors.pop(tree_id, None)

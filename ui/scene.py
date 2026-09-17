@@ -25,15 +25,27 @@ PointCloudScene.remove_layer    ：　指定レイヤーを削除
 PointCloudScene.clear_all_layers：　全レイヤーを非表示にする（再利用のためインスタンスは保持）
 PointCloudScene.discard_all_layers：　全レイヤーを破棄する（Markersと_layer_cacheごと。
                           プロジェクトを閉じるとき、docs/project_open_close_plan.md）
+PointCloudScene._recompute_strides：　`_stride_basis`を基準にstatic_step/lod_stepを決め直す
+                          （粘着ストライド、docs/visibility_toggle_perf_plan.md §4.2）
+PointCloudScene._restart_stride_settle_timer / _on_stride_settle：
+                          描画が止まって400ms後、ストライドを表示中の実点数まで
+                          1回だけ下げ直す整定タイマー（ヒステリシス、同 §4.3）
 
 [操作中LOD（クラス内部で完結）]
 カメラ操作（回転/パン/ズーム/中心移動アニメ）中はINTERACTIVE_BUDGETに間引いたLODバッファを、
 静止時はSTATIC_BUDGETに収めた静止用バッファを表示する。両バッファはcommit_layersで事前に
 GPUへアップロード済みで、切替は_enter_lod/_exit_lodによるvisibleフラグの反転のみ（即時）。
 表示専用の仕組みで、選択・クリップ・エクスポート（TreeStore側）には影響しない。
+ストライド（static_step/lod_step）は粘着（sticky）――「今表示している総点数」ではなく
+`_stride_basis`（前回ストライドを決めた基準点数）から決まり、予算を割るときだけ上げる
+（commit_layers内の`_recompute_strides`）。下げるのは`_restart_stride_settle_timer`/
+`_on_stride_settle`（描画が止まってSTRIDE_SETTLE_SEC後、表示中が基準の1/STRIDE_SETTLE_RATIO
+以下になっていれば1回だけ組み直す）だけ。目トグルのような一部レイヤーの増減ではストライドが
+動かないため、`_layer_cache`の`cached[0] is xyz`短絡と合わせて再アップロードが起きない
+（docs/visibility_toggle_perf_plan.md §4.2〜§4.4）。
 
 [公開API：高さクリップ プレビュー平面（main.pyから呼ばれる）]
-PointCloudScene.set_height_clip_preview ：　Z min/max平面を表示・更新
+PointCloudScene.set_height_clip_preview ：　表示中の点群のXY範囲に合わせた正方形のZ min/max平面を表示・更新
 PointCloudScene.hide_height_clip_preview：　プレビュー平面を非表示
 
 [公開API：カメラ操作（main.pyから呼ばれる）]
@@ -98,6 +110,7 @@ from vispy.scene.visuals import Markers, Line, Plane
 from vispy.visuals.transforms import STTransform
 
 from ui.camera_fit import VIEW_PRESETS, fit_camera
+from core.format_utils import square_xy_extent
 
 
 SOURCE_COLOR   = [1.0, 1.0, 1.0]
@@ -106,7 +119,7 @@ CENTER_MARKER_COLOR = [1.0, 1.0, 0.0]
 
 HEIGHT_PLANE_COLOR_MIN = [0.3, 0.5, 1.0, 0.25]   # Z下限（青系半透明）
 HEIGHT_PLANE_COLOR_MAX = [1.0, 0.5, 0.3, 0.25]   # Z上限（オレンジ系半透明）
-HEIGHT_PLANE_MARGIN = 1.1                          # XY範囲に対する平面サイズの拡大率
+HEIGHT_PLANE_MARGIN = 1.2                          # XY長辺に対する正方形平面の拡大率
 
 AXIS_COLORS = {
     'x': [1.0, 0.2, 0.2],
@@ -126,6 +139,14 @@ CENTER_GIZMO_RADIUS_RATIO = 0.15  # camera.distance に対する軸長・円半�
 INTERACTIVE_BUDGET = 1_000_000   # カメラ操作中に描画する点数の上限（フレームレート優先）
 STATIC_BUDGET = 8_000_000        # 静止時に描画する点数の上限（VRAM保護・アップロード時間の上限）
 LOD_WHEEL_LINGER_SEC = 0.3       # ホイールズーム後、LOD表示を維持する時間（秒）
+
+# ── ストライドの粘着化（sticky stride） ──
+# ストライドは「表示中の総点数」ではなく「前回ストライドを決めた基準点数」から決まる
+# （commit_layers内の_stride_basis）。予算を割るときだけ上げ、下げるのはこの整定タイマーだけ
+# （docs/visibility_toggle_perf_plan.md §4.2/§4.3）。目トグルのような「一部のプールを
+# 描画から外す/戻す」操作ではストライドが動かず、全レイヤーの再アップロードが起きない。
+STRIDE_SETTLE_SEC = 0.4          # 描画が止まってからストライドを組み直すまでの待ち
+STRIDE_SETTLE_RATIO = 2.0        # 表示中が基準の1/2以下になって初めて組み直す（ヒステリシス）
 
 
 class ProjectionMismatchError(RuntimeError):
@@ -169,6 +190,14 @@ class PointCloudScene:
         self._lod_active = False    # カメラ操作中か（LOD表示中か）
         self._lod_needed = False    # 総点数がINTERACTIVE_BUDGETを超え、LODバッファを使う状態か
         self._wheel_lod_timer: Optional[Timer] = None
+        # ストライドの粘着化（§4.2）: _stride_basisは現在のstatic_step/lod_stepを決めた
+        # 総点数。予算を割るとき（total > _stride_basis）だけ上げる。下げるのは
+        # _on_stride_settleだけ（§4.3）
+        self._stride_basis = 0
+        self._static_step = 1
+        self._lod_step = 1
+        self._settling = False      # 整定処理そのものによるcommit_layers再入を防ぐフラグ
+        self._stride_settle_timer: Optional[Timer] = None
         self._height_planes: dict[str, Plane] = {}
         self._polygon_mode = False
         self._polygon_pts: list[list[float]] = []
@@ -233,36 +262,85 @@ class PointCloudScene:
             self._pending[layer_id] = (xyz, rgba, point_size)
             self._active_layers.add(layer_id)
 
+    def _recompute_strides(self, basis: int):
+        """`basis`点を基準に static_step / lod_step を決め直す（§4.2）。"""
+        self._stride_basis = basis
+        self._static_step = 1 if basis <= STATIC_BUDGET else -(-basis // STATIC_BUDGET)  # ceil
+        self._lod_step = 1 if basis <= INTERACTIVE_BUDGET else -(-basis // INTERACTIVE_BUDGET)
+        # 総点数がINTERACTIVE_BUDGET以下なら操作中も静止用をそのまま表示できる
+        # （LODバッファを作らず、VRAMとアップロード時間を増やさない）
+        self._lod_needed = self._lod_step > 1
+
     def commit_layers(self):
         """登録済みレイヤー（set_layer）を静止用・LOD用の2組のMarkersに反映する。
 
-        総表示点数から全レイヤー共通のストライドを算出し、
-        静止用は STATIC_BUDGET、操作中用は INTERACTIVE_BUDGET に収まるよう間引く。
+        ストライドは粘着（sticky）――「今表示している総点数」ではなく「前回ストライドを
+        決めた基準点数」（`_stride_basis`）から決まり、**予算を割るときだけ**上げる
+        （§4.2）。目で一部のプールを消しても`total`が`_stride_basis`を超えない限り
+        ストライドは据え置かれ、残りのレイヤーは`cached[0] is xyz`で短絡して
+        アップロードが1件も起きない。下げるのは`_on_stride_settle`（整定タイマー）だけ。
+
+        `edge_width=0` は省略できない。vispy の既定は 1.0 で、頂点シェーダが
+        `total_size = size + 4*(edge_width + 1.5*antialias)` としているため、渡さないと
+        `size=1.5` でも 5.5px の点が描かれる（1点あたりのフラグメントが約13倍）。
+        `face_color` と `edge_color` は同色なので、その縁は元から一度も見えていない。
+
         内容・ストライドともに前回アップロードと同一のレイヤーは再アップロードしない。
         MistApp._redraw() の最後（全 set_layer 呼び出しの後）に1回呼ぶこと。
         """
         total = sum(len(xyz) for xyz, _, _ in self._pending.values())
-        static_step = 1 if total <= STATIC_BUDGET else -(-total // STATIC_BUDGET)  # ceil
-        lod_step = 1 if total <= INTERACTIVE_BUDGET else -(-total // INTERACTIVE_BUDGET)
-        # 総点数がINTERACTIVE_BUDGET以下なら操作中も静止用をそのまま表示できる
-        # （LODバッファを作らず、VRAMとアップロード時間を増やさない）
-        self._lod_needed = lod_step > 1
+        if total > self._stride_basis:
+            self._recompute_strides(total)
+        static_step, lod_step = self._static_step, self._lod_step
 
         for layer_id, (xyz, rgba, point_size) in self._pending.items():
             cached = self._layer_cache.get(layer_id)
             if (cached is not None and cached[1] == rgba and cached[2] == point_size
                     and cached[3] == static_step and cached[4] == lod_step
-                    and np.array_equal(cached[0], xyz)):
+                    and (cached[0] is xyz or np.array_equal(cached[0], xyz))):
                 continue  # 内容もストライドも前回と同一 → アップロード不要
 
             m = self._get_or_create_marker(self._markers, layer_id)
-            m.set_data(xyz[::static_step], face_color=rgba, edge_color=rgba, size=point_size)
+            m.set_data(xyz[::static_step], face_color=rgba, edge_color=rgba,
+                       size=point_size, edge_width=0)
             if self._lod_needed:
                 lod = self._get_or_create_marker(self._lod_markers, layer_id)
-                lod.set_data(xyz[::lod_step], face_color=rgba, edge_color=rgba, size=point_size)
+                lod.set_data(xyz[::lod_step], face_color=rgba, edge_color=rgba,
+                             size=point_size, edge_width=0)
             self._layer_cache[layer_id] = (xyz, rgba, point_size, static_step, lod_step)
 
         self._apply_layer_visibility()
+        if not self._settling:
+            self._restart_stride_settle_timer()
+
+    def _restart_stride_settle_timer(self):
+        """整定タイマーを再スタートする（描画のたびに呼ぶ。連打中は一度も発火しない）。"""
+        if self._stride_settle_timer is None:
+            self._stride_settle_timer = Timer(
+                interval=STRIDE_SETTLE_SEC, connect=self._on_stride_settle, iterations=1
+            )
+        self._stride_settle_timer.stop()
+        self._stride_settle_timer.start()
+
+    def _on_stride_settle(self, event=None):
+        """描画が止まってSTRIDE_SETTLE_SEC後、ストライドを表示中の実点数まで下げ直す（§4.3）。
+
+        `total * STRIDE_SETTLE_RATIO > _stride_basis`（＝半分未満しか減っていない）なら
+        得が小さいので何もしない（ヒステリシス）。`_settling`を立てるのは、
+        `_recompute_strides`→`commit_layers`→タイマー再スタート→発火…という
+        自己ループを防ぐため（§5.4の1）。反映は`canvas.update()`（非同期）で、
+        400ms後にUIを同期`repaint()`で止めない。
+        """
+        total = sum(len(xyz) for xyz, _, _ in self._pending.values())
+        if total == 0 or total * STRIDE_SETTLE_RATIO > self._stride_basis:
+            return
+        self._settling = True
+        try:
+            self._recompute_strides(total)
+            self.commit_layers()
+        finally:
+            self._settling = False
+        self.canvas.update()
 
     def _get_or_create_marker(self, markers: dict[str, Markers], layer_id: str) -> Markers:
         m = markers.get(layer_id)
@@ -332,6 +410,8 @@ class PointCloudScene:
                 del markers[layer_id]
 
     def clear_all_layers(self):
+        if self._stride_settle_timer is not None:
+            self._stride_settle_timer.stop()
         self._active_layers.clear()
         self._pending.clear()
         for markers in (self._markers, self._lod_markers):
@@ -350,6 +430,8 @@ class PointCloudScene:
 
         `remove_layer` と違い、シーングラフからも外す（`parent = None`）。
         """
+        if self._stride_settle_timer is not None:
+            self._stride_settle_timer.stop()
         self._active_layers.clear()
         self._pending.clear()
         self._layer_cache.clear()
@@ -359,6 +441,9 @@ class PointCloudScene:
                 m.parent = None
             markers.clear()
         self._lod_needed = False
+        self._stride_basis = 0
+        self._static_step = 1
+        self._lod_step = 1
 
     # ──────────────────────────────────────
     # 高さクリップ プレビュー平面
@@ -366,21 +451,24 @@ class PointCloudScene:
 
     def set_height_clip_preview(self, z_min: float, z_max: float,
                                  xy_bounds: tuple[float, float, float, float]):
-        """xy_bounds = (x_min, x_max, y_min, y_max)。Z min/max平面を表示・更新する。"""
-        x_min, x_max, y_min, y_max = xy_bounds
-        width = max((x_max - x_min) * HEIGHT_PLANE_MARGIN, 1e-6)
-        height = max((y_max - y_min) * HEIGHT_PLANE_MARGIN, 1e-6)
-        cx, cy = (x_min + x_max) / 2.0, (y_min + y_max) / 2.0
+        """xy_bounds=(x_min,x_max,y_min,y_max) を包む正方形のZ min/max平面を表示・更新する。
+
+        平面は「1×1の単位Plane＋STTransformのscale」で作る。スライダーのドラッグ中は
+        1ティックごとにここへ来るので、Planeの作り直し（＝頂点バッファの再生成）を
+        避けるためである。
+        """
+        cx, cy, side = square_xy_extent(xy_bounds, HEIGHT_PLANE_MARGIN)
 
         for key, z, color in (('min', z_min, HEIGHT_PLANE_COLOR_MIN),
                                ('max', z_max, HEIGHT_PLANE_COLOR_MAX)):
-            if key in self._height_planes:
-                self._height_planes[key].parent = None
-            plane = Plane(width=width, height=height, direction='+z', color=color)
-            plane.set_gl_state('translucent', depth_test=True, cull_face=False)
-            plane.transform = STTransform(translate=(cx, cy, z))
-            plane.parent = self.view.scene
-            self._height_planes[key] = plane
+            plane = self._height_planes.get(key)
+            if plane is None:
+                plane = Plane(width=1.0, height=1.0, direction='+z', color=color)
+                plane.set_gl_state('translucent', depth_test=True, cull_face=False)
+                plane.parent = self.view.scene
+                self._height_planes[key] = plane
+            plane.transform = STTransform(scale=(side, side, 1.0),
+                                           translate=(cx, cy, z))
 
     def hide_height_clip_preview(self):
         for plane in self._height_planes.values():

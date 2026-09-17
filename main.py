@@ -22,7 +22,9 @@ MistApp._open_with_prev_generation：　目録の参照先が欠けていたと�
                           （data_structure_v3.md §6.1 手順4）
 MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最大の目録からの再生成を尋ねる（v3 §6.3）
 MistApp._redraw                ：　visible_indices + 選択状態をレイヤーに反映し、
-                          その場で1フレーム描き切る（docs/load_progress_plan.md §1.2）
+                          その場で1フレーム描き切る（docs/load_progress_plan.md §1.2）。
+                          `_draw_cache` でgatherコピーの再実行を避ける
+                          （docs/visibility_toggle_perf_plan.md §4.4(2)）
 MistApp._refresh_source_panel ：　右パネルのソース一覧を再構築（ロード状態を含む）。行の右端の値は
                           core.panel_metrics.catalog_source_metrics/pool_metricsで組む
                           （docs/panel_metric_column_plan.md §4.5）。ロード済み側には
@@ -35,7 +37,7 @@ MistApp._loaded_distances     ：　直近のC2C結果をkindで絞り(距離の
                           （docs/c2c_panel_metric_plan.md §4.3）
 MistApp._invalidate_c2c       ：　プールの構成が変わったら直近のC2C結果を捨てる
                           （docs/c2c_panel_metric_plan.md §1.1・§2.5）
-MistApp._refresh_view_bounds  ：　カメラ・XY範囲・高さスライダー範囲をbboxから更新
+MistApp._refresh_view_bounds  ：　カメラ・高さスライダー範囲をbboxから更新
 MistApp._fit_bbox             ：　ビュー操作の対象bbox（visible→loaded→projectの順にフォールバック）
 MistApp._tree_name_taken      ：　同名の個体が既にあるかの判定（docs/rename_tree_plan.md §3.2）
 MistApp._dialog_parent        ：　モーダル表示中はその上に重ねるための親を返す
@@ -54,7 +56,8 @@ MistApp._on_source_load_requested：　ソースのロード / アンロード
 MistApp._on_tree_load_requested  ：　個体のロード / アンロード
 MistApp._on_adjacent_load_requested：　隣接ソース・個体をまとめてロード（docs/adjacent_load_plan.md）
 MistApp._on_unload_all_requested：　ロード済みを全てアンロード（docs/unload_plan.md）
-MistApp._on_advance_requested ：　Advanceテーブルを開く（docs/advance_table_plan.md）
+MistApp._on_advance_requested ：　Advanceテーブルを開く（docs/advance_table_plan.md）。
+                          構築中はbusyを被せる（docs/advance_open_speed_plan.md §6.7）
 MistApp._on_object_load_requested：　(kind, ident) をソース／個体のロードへ振り分ける
                           （Advanceテーブルからのロード要求、docs/advance_table_plan.md §4.5）
 MistApp._on_loaded_advance_requested：　ロード済みAdvanceテーブルを開く
@@ -79,6 +82,9 @@ MistApp._on_clip_reset       ：　クリップを全表示にリセット
 MistApp._on_height_range_changed：　高さクリップを適用
 MistApp._on_height_range_reset  ：　高さクリップを解除
 MistApp._on_height_range_preview：　高さクリップスライダー操作中のプレビュー平面を表示
+MistApp._on_height_edit_toggled ：　高さクリップEditモードの開始/終了（表示中点群の実測XYZから
+                          板の範囲とZスライダー範囲を確定）（docs/height_clip_edit_plan.md §3.2,
+                          docs/height_clip_z_bounds_plan.md）
 MistApp._on_start_center_pick：　回転中心ピックモード開始
 MistApp._on_start_identify   ：　所属表示ピックモード開始
 MistApp._on_view_preset      ：　ビュープリセット切替（向きのみ。距離は変えない）
@@ -115,7 +121,7 @@ from core.tree_store import (
     find_duplicate_sources,
 )
 from core.las_io import save_las
-from core.format_utils import clamp_height_range
+from core.format_utils import clamp_height_range, height_slider_bounds
 from core.panel_metrics import catalog_source_metrics, catalog_tree_metrics, pool_metrics
 from core import project_store as ps
 from ui.left_panel import LeftPanel
@@ -131,7 +137,9 @@ from ui.scene import PointCloudScene, SELECTED_COLOR, ProjectionMismatchError
 
 
 CENTER_PICK_RADIUS_PX = 20  # 回転中心ピックの許容ピクセル距離
-POINT_SIZE = 0.5
+# 点の直径（画面上のpx）。ui/scene.py: commit_layers が edge_width=0 を渡すので
+# この値がそのまま gl_PointSize になる（渡さないと vispy 既定の縁1.0pxで +4px される）
+POINT_SIZE = 1.5
 HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # ハイライト時の点群色（白）
 _EXPORT_CHUNK = 1_000_000  # エクスポート時にxyz.npyから拾うチャンクの点数
 _DUP_PREVIEW = 10  # 同名インポート警告ダイアログの本文に並べる最大件数
@@ -149,8 +157,12 @@ class MistApp(QMainWindow):
         # True が1つ以上あるマスクだけを格納する（空マスクは格納しない）ので、
         # `if not self._selected:` で「選択なし」を判定できる。
         self._selected: dict[tuple[str, int], np.ndarray] = {}
+        # layer_id -> (indices, sel_mask, pts, sel_pts) のキャッシュ（`_redraw`のgatherコピーを
+        # 省く。不変条件Vの上でindices/sel_maskのオブジェクト同一性のみで判定する、
+        # docs/visibility_toggle_perf_plan.md §4.4(2)）
+        self._draw_cache: dict[str, tuple] = {}
         self.project_folder: Path | None = None
-        self._xy_bounds: tuple[float, float, float, float] | None = None  # (x_min, x_max, y_min, y_max)
+        self._clip_xy_bounds: tuple[float, float, float, float] | None = None  # Edit開始時に確定する、表示中点群のXY範囲
         self._highlighted_source_id: int | None = None
         self._highlighted_tree_id: int | None = None
         self._identify_active = False  # Identify由来のハイライト中か（Escで戻す対象）
@@ -266,6 +278,7 @@ class MistApp(QMainWindow):
         p.sig_height_range_changed.connect(self._on_height_range_changed)
         p.sig_height_range_reset.connect(self._on_height_range_reset)
         p.sig_height_range_preview.connect(self._on_height_range_preview)
+        p.sig_height_edit_toggled.connect(self._on_height_edit_toggled)
 
         rp = self.right_panel
         rp.sig_source_visibility.connect(self._on_source_visibility)
@@ -436,7 +449,7 @@ class MistApp(QMainWindow):
         self.store = TreeStore()
         self.project_folder = None
         self._selected = {}
-        self._xy_bounds = None                  # _refresh_view_bounds は消してくれない（§3.4）
+        self._clip_xy_bounds = None              # _refresh_view_bounds は消してくれない（§3.4）
         self._highlighted_source_id = None
         self._highlighted_tree_id = None
         self._identify_active = False
@@ -450,8 +463,10 @@ class MistApp(QMainWindow):
         self.panel.reset_polygon_button()
         self.panel.reset_center_pick_button()
         self.panel.reset_identify_button()
+        self.panel.cancel_height_edit()         # Editを残さない（レイヤも一緒に消える）
 
         self.scene.discard_all_layers()         # Markersと_layer_cacheごと捨てる（§2.4）
+        self._draw_cache.clear()                # プール配列への参照を残さない（§2.4と同じ理由）
         self._invalidate_c2c()                  # プロジェクトを閉じるので距離も捨てる
                                                  # （docs/c2c_panel_metric_plan.md §2.5）
         self.right_panel.set_highlight(None, None)
@@ -626,7 +641,7 @@ class MistApp(QMainWindow):
         )
 
     def _refresh_view_bounds(self, reset_camera: bool = False):
-        """カメラ・XY範囲・高さスライダー範囲を bbox から更新する。
+        """カメラ・高さスライダー範囲を bbox から更新する。
 
         bbox は目録のキャッシュから合成するので npy を読む必要がない（§11.4）。
         高さクリップのスライダー範囲は「ロード済みソース＋ロード済み個体」のZ範囲にする。
@@ -653,7 +668,6 @@ class MistApp(QMainWindow):
         if bounds is None:
             return
         lo, hi = bounds
-        self._xy_bounds = (float(lo[0]), float(hi[0]), float(lo[1]), float(hi[1]))
         if reset_camera:
             self.scene.zoom_to_fit(loaded_bounds or bounds)
 
@@ -843,8 +857,18 @@ class MistApp(QMainWindow):
 
         プールが最初からレイヤーの単位になっているため、旧実装のような
         「所属idでのソート / np.unique / ソース横断のvstack」は不要（§12.1）。
+
+        `_draw_cache`（layer_id -> (indices, sel_mask, pts, sel_pts)）が
+        `indices`/`sel_mask` のオブジェクト同一性でgatherコピーの再実行を避ける
+        （不変条件V、docs/visibility_toggle_perf_plan.md §4.4(2)）。クリップも高さ絞りも
+        無ければ `pts` は `xyz` そのもの（コピー無し）。
         """
         candidates = self.store.view_state["visible_indices"]
+        live = {layer_id(k) for k in candidates}
+        for lid in list(self._draw_cache):
+            if lid not in live:
+                del self._draw_cache[lid]
+
         self.scene.clear_all_layers()
         sel_parts = []
 
@@ -852,13 +876,25 @@ class MistApp(QMainWindow):
             kind, ident = key
             xyz = self.store.pool_xyz(key)
             sel_mask = self._selected.get(key)
-            if sel_mask is None:
-                non_sel = indices
+            lid = layer_id(key)
+
+            c = self._draw_cache.get(lid)
+            if c is not None and c[0] is indices and c[1] is sel_mask:
+                pts, sel_pts = c[2], c[3]  # ヒット: 前回と同じオブジェクト
             else:
-                hit = sel_mask[indices]
-                non_sel = indices[~hit]
-                if hit.any():
-                    sel_parts.append(xyz[indices[hit]])
+                sel_pts = None
+                if sel_mask is None:
+                    # clipも高さ絞りも無ければindicesは全行 → コピーせずxyzをそのまま渡す
+                    pts = xyz if len(indices) == len(xyz) else xyz[indices]
+                else:
+                    hit = sel_mask[indices]
+                    pts = xyz[indices[~hit]]
+                    if hit.any():
+                        sel_pts = xyz[indices[hit]]
+                self._draw_cache[lid] = (indices, sel_mask, pts, sel_pts)
+
+            if sel_pts is not None:
+                sel_parts.append(sel_pts)
 
             if kind == POOL_SOURCE:
                 color = (HIGHLIGHT_COLOR if ident == self._highlighted_source_id
@@ -866,7 +902,7 @@ class MistApp(QMainWindow):
             else:
                 color = (HIGHLIGHT_COLOR if ident == self._highlighted_tree_id
                          else self.store.tree_colors[ident])
-            self.scene.set_layer(layer_id(key), xyz[non_sel], color, point_size=POINT_SIZE)
+            self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
 
         if sel_parts:
             self.scene.set_layer("sel", np.vstack(sel_parts), SELECTED_COLOR, point_size=POINT_SIZE)
@@ -1046,8 +1082,16 @@ class MistApp(QMainWindow):
 
         ダイアログはロードを自分では行わず、シグナルで既存のハンドラへ委ねる。
         直結なので `emit()` が戻った時点でロードと `_after_load_change` は終わっている。
+
+        目録が大きいとテーブルの構築に時間が要る（個体2000件で実測
+        docs/advance_open_speed_plan.md §2.3）。`_on_loaded_advance_requested` と同じく
+        組み終えるまで busy を被せ、押してから何も起きない時間を作らない。
         """
-        dlg = AdvanceTableDialog(self, self.store)
+        busy = self._show_busy("集計中...")
+        try:
+            dlg = AdvanceTableDialog(self, self.store)
+        finally:
+            busy.close()
         dlg.sig_load_requested.connect(self._on_object_load_requested)
         dlg.sig_adjacent_load_requested.connect(self._on_adjacent_load_requested)
         dlg.exec_()
@@ -1179,10 +1223,14 @@ class MistApp(QMainWindow):
     def _on_all_visible(self, visible: bool):
         """ロード済みパネルの共通ヘッダーのeyeで、全ソース・全個体をまとめて表示/非表示にする
         （旧_on_source_all_visible/_on_tree_all_visibleを統合し、_redraw()を1回で済ませる、
-        docs/loaded_panel_folder_plan.md §4.7）。"""
-        for source_id in self.store.meta.sources:
+        docs/loaded_panel_folder_plan.md §4.7）。
+
+        対象は**ロード済みプールだけ**。eyeが効くのはロード済みプールに限られるうえ、
+        未ロードのidへ書くとアンロード時にpopしたフラグが復活してしまう
+        （docs/unload_visibility_reset_plan.md §2.3）。"""
+        for source_id in self.store.loaded_sources:
             self.store.set_source_visible(source_id, visible)
-        for tree_id in self.store.meta.trees:
+        for tree_id in self.store.loaded_trees:
             self.store.set_tree_visible(tree_id, visible)
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
@@ -1302,10 +1350,9 @@ class MistApp(QMainWindow):
 
             if inside.any():
                 m = self._selected.get(key)
-                if m is None:
-                    m = np.zeros(len(pool_xyz), dtype=bool)
-                    self._selected[key] = m
+                m = np.zeros(len(pool_xyz), dtype=bool) if m is None else m.copy()
                 m[indices[inside]] = True
+                self._selected[key] = m  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
 
         n_sel = self._selection_count()
         print(f"[MAIN] selected: {n_sel} pts")
@@ -1530,10 +1577,42 @@ class MistApp(QMainWindow):
         n = self._visible_point_count()
         self.panel.set_status(f"高さクリップを解除しました: {n:,} pts")
 
-    def _on_height_range_preview(self, z_min: float, z_max: float):
-        if self._xy_bounds is None:
+    def _on_height_edit_toggled(self, active: bool):
+        """Height Clip の Edit モード開始/終了（docs/height_clip_edit_plan.md §3.2）。
+
+        開始時に**実際に描かれている点**のXYZ範囲をここで1度だけ確定する
+        （docs/height_clip_z_bounds_plan.md）。XYはプレビュー平面の大きさ、ZはZスライダーの
+        範囲になる。`_fit_bbox()`/`visible_bbox()`/`loaded_bbox()`（目録bbox）を使わないのは、
+        ソースが1本でもロード済みだと板がソース全体に広がり、Zスライダーも地面を含む
+        ソース全体のZになってしまうため。`height_range` を測定に含めないのは、含めると
+        Applyのたびに範囲が縮む自己参照になるため（§1.1）。
+
+        ドラッグ中・eyeトグル時に取り直さないのは、操作中に板や握りの対応が変わると
+        「暴れる」ように見えるのと、`_redraw()` の最短経路に点走査を足さないため（§1.2）。
+        """
+        if not active:
+            self._clip_xy_bounds = None
+            self.scene.hide_height_clip_preview()
             return
-        self.scene.set_height_clip_preview(z_min, z_max, self._xy_bounds)
+
+        b = self.store.visible_xyz_bounds()   # eye + clip_mask 実測。height_rangeは無視（§1.1）
+        if b is None:
+            self.panel.cancel_height_edit()   # 表示中0点ならEditに入らない（フォールバックしない）
+            self.panel.set_status("表示中の点群がありません")
+            return
+
+        self._clip_xy_bounds = b[:4]
+
+        # Zスライダーの範囲を実測へ張り替える。適用中の帯は必ず含める（§1.3）。
+        # store は触らない（Editを押しただけで描画が変わらないようにする）。
+        applied = self.store.view_state["height_range"]
+        z_lo, z_hi = height_slider_bounds((b[4], b[5]), applied)
+        self.panel.set_height_bounds(z_lo, z_hi, applied)
+
+    def _on_height_range_preview(self, z_min: float, z_max: float):
+        if self._clip_xy_bounds is None:
+            return
+        self.scene.set_height_clip_preview(z_min, z_max, self._clip_xy_bounds)
 
     def _on_clip_undo(self):
         dlg = self._show_busy("処理中...")
@@ -1677,6 +1756,7 @@ class MistApp(QMainWindow):
             self.scene.hide_pick_label()
             self.panel.reset_center_pick_button()
             self.panel.reset_identify_button()
+            self.panel.cancel_height_edit()
             if self._identify_active:
                 self._identify_active = False
                 self._highlighted_source_id = None
