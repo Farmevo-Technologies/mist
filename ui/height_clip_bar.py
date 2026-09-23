@@ -23,6 +23,8 @@ RangeSlider   ：　デュアルハンドルのレンジスライダー（自作
               `is_dragging()`で公開する（HeightClipBarのデバウンス条件に使う）
 HeightClipBar ：　Zラベル + RangeSlider + Apply/Cancel をまとめたバー本体。
               ドラッグ中の分割再計算を抑えるデバウンス（150ms、§4.2）もここが持つ
+RangeIndicator：　左パネル常設の表示専用の横棒。Z範囲全体を灰色、適用中の区間を青で描く。
+              入力は持たない
 """
 
 from __future__ import annotations
@@ -41,6 +43,8 @@ _HANDLE_COLOR = QColor("#ddd")
 _GROOVE_HEIGHT = 6
 _HANDLE_WIDTH = 10
 _TRACK_MARGIN = _HANDLE_WIDTH / 2.0 + 1.0  # ハンドルが端まで欠けずに描けるだけの余白
+_INDICATOR_GROOVE_COLOR = QColor("#555")   # 左パネル背景に沈まないよう_GROOVE_COLORより明るく
+_INDICATOR_HEIGHT = 6
 
 
 class RangeSlider(QWidget):
@@ -204,6 +208,44 @@ class RangeSlider(QWidget):
 
     def wheelEvent(self, event):
         event.ignore()  # 3Dビューのズームを奪わない（§3.2）
+
+
+class RangeIndicator(QWidget):
+    """左パネル常設の表示専用の横棒。Z範囲全体を灰色、適用中の区間を青で描く。
+
+    未適用（applied=None）・範囲が退化・無効状態のときは全体を灰色のみで描く。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._bounds: tuple[float, float] = (0.0, 0.0)
+        self._applied: tuple[float, float] | None = None
+        self.setFixedHeight(_INDICATOR_HEIGHT)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_range(self, bounds: tuple[float, float], applied: tuple[float, float] | None):
+        self._bounds = bounds
+        self._applied = applied
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+
+        width = float(self.width())
+        radius = _INDICATOR_HEIGHT / 2
+        painter.setBrush(_INDICATOR_GROOVE_COLOR)
+        painter.drawRoundedRect(QRectF(0.0, 0.0, width, _INDICATOR_HEIGHT), radius, radius)
+
+        lo, hi = self._bounds
+        if self._applied is None or hi <= lo or not self.isEnabled():
+            return
+        x_lo = slider_x_at(self._applied[0], lo, hi, 0.0, width)
+        x_hi = slider_x_at(self._applied[1], lo, hi, 0.0, width)
+        painter.setBrush(_BAND_COLOR)
+        painter.drawRoundedRect(
+            QRectF(x_lo, 0.0, max(0.0, x_hi - x_lo), _INDICATOR_HEIGHT), radius, radius)
 
 
 class HeightClipBar(QWidget):

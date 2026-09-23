@@ -21,9 +21,9 @@ from PyQt5.QtWidgets import QWidget
 
 from ui.camera_fit import compass_axes
 
-COMPASS_SIZE = 90             # ウィジェットの一辺（px）
-COMPASS_AXIS_RATIO = 0.34     # 軸の長さ（一辺に対する比。先端のラベル分の余白を残す）
-COMPASS_LABEL_GAP = 7         # 軸の先端からラベル中心までの距離（px）
+COMPASS_SIZE = 76             # ウィジェットの一辺（px）
+COMPASS_AXIS_RATIO = 0.30     # 軸の長さ（一辺に対する比。先端のラベル分の余白を残す）
+COMPASS_LABEL_GAP = 5         # 軸の先端からラベル中心までの距離（px）
 COMPASS_BACK_ALPHA = 110      # 画面奥へ向かう軸の不透明度（手前は255）
 
 

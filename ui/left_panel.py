@@ -5,7 +5,7 @@ left_panel.py
 - New Project / Open Project / Close Project / Import LAS / Export LAS
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
-- Height Clip: 見出し / 現在の有効範囲ラベル / Edit / Reset の4つだけ（docs/height_clip_bottom_bar_plan.md
+- Height Clip: 見出し / 有効範囲のMin・Max表示 / 範囲の横棒 / Edit / Reset だけ（docs/height_clip_bottom_bar_plan.md
   §3.1）。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
 
 ソースファイル一覧・個体一覧・個体出力は ui/right_panel.py の RightPanel に分離されている。
@@ -18,7 +18,7 @@ LeftPanel._make_clip_group  ：　ポリゴン選択・クリップ操作のグ�
 LeftPanel._make_view_group  ：　ビュー操作（プリセット・Fit・回転中心設定・所属表示）のグループ作成
 LeftPanel._make_view_preset_grid：　ビュープリセット7個+Fitボタンを2行×4列で並べる（§5.4）
 _view_icon（モジュール関数）：　assets/view-<name>.svg をUI色で塗ったQIconを返す（ビュープリセット用の自作アイコン）
-LeftPanel._make_height_clip_group：　高さクリップの常設パネル（見出し/Rangeラベル/Edit/Reset）を作成。
+LeftPanel._make_height_clip_group：　高さクリップの常設パネル（見出し/Min・Max表示/範囲の横棒/Edit/Reset）を作成。
                           見出し行右端に● Active/Inactive（_apply_height_edit_stateで更新）。
                           スライダー本体（HeightClipBar）はここでは作るだけでレイアウトには入れない
                           （main.pyがscene.attach_bottom_overlayで3Dビュー側へ載せる、
@@ -83,8 +83,8 @@ from PyQt5.QtCore import Qt, QSize, pyqtSignal
 from PyQt5.QtGui import QIcon, QColor
 
 from ui.widgets import _make_separator, _load_svg_icon
-from ui.height_clip_bar import HeightClipBar
-from core.format_utils import format_height_range
+from ui.height_clip_bar import HeightClipBar, RangeIndicator
+from core.format_utils import format_height_value
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _ICON_COLOR = QColor("#ddd")  # Tabler SVG アイコン用のUI基調色
@@ -412,11 +412,17 @@ class LeftPanel(QWidget):
     _HEIGHT_DOT_QSS_INACTIVE   = "color: #666; font-size: 9pt;"
     _HEIGHT_STATE_QSS_ACTIVE   = "color: #ddd; font-size: 8pt;"
     _HEIGHT_STATE_QSS_INACTIVE = "color: #888; font-size: 8pt;"
+    # Min/Max表示：小さな灰色キャプション + 等幅の値（未適用は暗く "—"）
+    _HEIGHT_CAPTION_QSS = "color: #888; font-size: 7pt; font-weight: bold;"
+    _HEIGHT_VALUE_MONO = "font-family: 'Consolas', 'DejaVu Sans Mono', monospace; font-size: 10pt;"
+    _HEIGHT_VALUE_QSS_ACTIVE   = "color: #ddd; " + _HEIGHT_VALUE_MONO
+    _HEIGHT_VALUE_QSS_INACTIVE = "color: #666; " + _HEIGHT_VALUE_MONO
 
     def _make_height_clip_group(self) -> QWidget:
-        """常設パネルは見出し/Rangeラベル/Edit/Resetの4つだけ（§3.1）。
+        """常設パネルは見出し/Min・Max表示/範囲の横棒/Edit/Resetだけ（§3.1）。
 
-        Edit と Reset は Range ラベルの下に横並び・等幅で置く。見出し行の右端には
+        Min・Max は1行で左寄せ/右寄せに並べる（横棒の両端に対応）。その下に、Z範囲全体を灰色・適用中の区間を青で描く横棒（`RangeIndicator`）を
+        幅いっぱいに置く。Edit と Reset はその下に横並び・等幅で置く。見出し行の右端には
         適用中かどうか（`_applied_range is not None`）を緑●Active / 灰●Inactive で出す。
         スライダーとApplyは`HeightClipBar`（`self._bar`）へ移ったが、ここでは作るだけで
         このレイアウトには入れない（`setVisible(False)`）。`main.py`の`_setup_ui`が
@@ -445,9 +451,22 @@ class LeftPanel(QWidget):
         header.addWidget(self._lbl_height_active)
         layout.addLayout(header)
 
-        self._lbl_height_range = QLabel(format_height_range(None))
-        self._lbl_height_range.setStyleSheet("color: #aaa; font-size: 8pt;")
-        layout.addWidget(self._lbl_height_range)
+        # Min/Max行：左に "MIN 8.30 m"、右に "MAX 18.40 m"
+        minmax = QHBoxLayout()
+        minmax.setSpacing(6)
+        self._lbl_height_min = QLabel()
+        self._lbl_height_max = QLabel()
+        for caption, value in (("MIN", self._lbl_height_min), ("MAX", self._lbl_height_max)):
+            if caption == "MAX":
+                minmax.addStretch()
+            lbl_caption = QLabel(caption)
+            lbl_caption.setStyleSheet(self._HEIGHT_CAPTION_QSS)
+            minmax.addWidget(lbl_caption, 0, Qt.AlignBaseline)
+            minmax.addWidget(value, 0, Qt.AlignBaseline)
+        layout.addLayout(minmax)
+
+        self._height_range_indicator = RangeIndicator()
+        layout.addWidget(self._height_range_indicator)
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(6)
@@ -499,8 +518,13 @@ class LeftPanel(QWidget):
         self._btn_height_edit.setStyleSheet(
             self._HEIGHT_EDIT_QSS_ON if on else self._HEIGHT_EDIT_QSS_OFF)
         self._btn_height_reset.setEnabled(self._applied_range is not None)
-        self._lbl_height_range.setText(format_height_range(self._applied_range))
         active = self._applied_range is not None
+        lo, hi = self._applied_range if active else (None, None)
+        value_qss = self._HEIGHT_VALUE_QSS_ACTIVE if active else self._HEIGHT_VALUE_QSS_INACTIVE
+        for value_label, value in ((self._lbl_height_min, lo), (self._lbl_height_max, hi)):
+            value_label.setText(format_height_value(value))
+            value_label.setStyleSheet(value_qss)
+        self._height_range_indicator.set_range(self._z_bounds, self._applied_range)
         self._lbl_height_dot.setStyleSheet(
             self._HEIGHT_DOT_QSS_ACTIVE if active else self._HEIGHT_DOT_QSS_INACTIVE)
         self._lbl_height_active.setText("Active" if active else "Inactive")

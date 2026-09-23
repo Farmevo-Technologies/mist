@@ -22,7 +22,7 @@ clamp_handles       ：　(lo_val, hi_val)を bounds 内かつ lo<=hi に整え�
 dim_color           ：　Height ClipのEdit中、帯の外の点を描く「元の色を背景へ寄せた暗い色」
 overlay_bottom_rect ：　3Dビュー中央下オーバーレイの(x, y, w, h)を決める
 overlay_corner_rect ：　3Dビュー右下オーバーレイ（XYZコンパス）の(x, y, w, h)を決める
-format_height_range ：　左パネルの有効範囲ラベルの文言 "Range: 12.30 – 18.40" / "Range: off"
+format_height_value ：　左パネルのMin/Max表示の値 "12.30 m" / "−2.50 m"（負はU+2212） / 未適用は "—"
 """
 
 from __future__ import annotations
@@ -201,9 +201,15 @@ def overlay_corner_rect(
     return int(round(x)), int(round(y)), int(round(size)), int(round(size))
 
 
-def format_height_range(applied: tuple[float, float] | None) -> str:
-    """左パネルの有効範囲ラベルの文言。未適用なら "Range: off"。"""
-    if applied is None:
-        return "Range: off"
-    z_min, z_max = applied
-    return f"Range: {z_min:.2f} – {z_max:.2f}"
+def format_height_value(value: float | None) -> str:
+    """左パネルのMin/Max表示の値。未適用(None)なら "—"。
+
+    負の数はASCIIの "-" ではなくマイナス記号 "−"(U+2212) で出す（ダッシュと見分けるため）。
+    丸めて0になる負の値は "−0.00" にせず "0.00 m" にする。
+    """
+    if value is None:
+        return "—"
+    text = f"{abs(value):.2f} m"
+    if value < 0 and round(value, 2) != 0:
+        return "\u2212" + text
+    return text
