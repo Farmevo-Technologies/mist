@@ -24,15 +24,35 @@ MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最�
 MistApp._redraw                ：　visible_indices + 選択状態をレイヤーに反映し、
                           その場で1フレーム描き切る（docs/load_progress_plan.md §1.2）。
                           `_draw_cache` でgatherコピーの再実行を避ける
-                          （docs/visibility_toggle_perf_plan.md §4.4(2)）
+                          （docs/visibility_toggle_perf_plan.md §4.4(2)）。Height ClipのEdit中
+                          （`_height_edit_range is not None`）は`_redraw_height_edit`へ分岐する
+MistApp._redraw_height_edit   ：　Height ClipのEdit中専用の描画。範囲外の点も暗い色の別レイヤ
+                          （`<layer>:dim`）で描く。`_draw_cache`は使わない
+                          （docs/height_clip_bottom_bar_plan.md §4.1/§4.4）。
+                          全内/全外のプールは`TreeStore.visible_pool_z_bounds`の実測Z範囲で
+                          先に判定し、空側のgatherとset_layerに加えてzのgather・内外マスクの
+                          生成自体も省く。末尾は`flush_to_screen`ではなく`request_update`（非同期）
+                          （docs/height_clip_slider_perf_plan.md §4.4.2/§4.4.3、
+                          docs/height_clip_edit_polish_plan.md §3.3/§4.4）
 MistApp._refresh_source_panel ：　右パネルのソース一覧を再構築（ロード状態を含む）。行の右端の値は
                           core.panel_metrics.catalog_source_metrics/pool_metricsで組む
                           （docs/panel_metric_column_plan.md §4.5）。ロード済み側には
-                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）
+                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+                          実体は`_refresh_project_source_panel()`＋`_refresh_loaded_panel()`
+                          （docs/loaded_panel_stale_args_plan.md §5.3）
 MistApp._refresh_tree_panel   ：　右パネルの個体一覧を再構築（ロード状態を含む）。行の右端の値は
                           core.panel_metrics.catalog_tree_metrics/pool_metricsで組む
                           （docs/panel_metric_column_plan.md §4.5）。ロード済み側には
-                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）
+                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+                          実体は`_refresh_project_tree_panel()`＋`_refresh_loaded_panel()`
+                          （docs/loaded_panel_stale_args_plan.md §5.3）
+MistApp._refresh_project_source_panel：　プロジェクトパネル側のSourceフォルダだけを再構築（ロード済み
+                          パネルは触らない）。両方続けて更新する箇所は`_refresh_loaded_panel()`と
+                          組み合わせる（docs/loaded_panel_stale_args_plan.md §5.3）
+MistApp._refresh_project_tree_panel：　プロジェクトパネル側のTreeフォルダだけを再構築（同上）
+MistApp._refresh_loaded_panel ：　ロード済みパネル（Source/Tree共通の1つのQTreeView）を
+                          `RightPanel.update_loaded`で1回だけ再構築する
+                          （docs/loaded_panel_stale_args_plan.md §5.3）
 MistApp._loaded_distances     ：　直近のC2C結果をkindで絞り(距離の辞書, 対象ident)にする
                           （docs/c2c_panel_metric_plan.md §4.3）
 MistApp._invalidate_c2c       ：　プールの構成が変わったら直近のC2C結果を捨てる
@@ -42,6 +62,8 @@ MistApp._fit_bbox             ：　ビュー操作の対象bbox（visible→loa
 MistApp._tree_name_taken      ：　同名の個体が既にあるかの判定（docs/rename_tree_plan.md §3.2）
 MistApp._dialog_parent        ：　モーダル表示中はその上に重ねるための親を返す
                           （docs/advance_table_plan.md §3.6/§4.5）
+MistApp._pick_nearest_visible ：　クリック位置に最も近い可視点を探す（Identify/Set Center共通、
+                          docs/identify_speed_plan.md §4）
 
 [LeftPanel / RightPanelのpyqtSignalスロット（panel.sig_* / right_panel.sig_*に接続）]
 MistApp._on_open_project     ：　**既存の**プロジェクトフォルダ選択ダイアログを開く（プロジェクトでなければ断る）
@@ -62,6 +84,9 @@ MistApp._on_object_load_requested：　(kind, ident) をソース／個体のロ
                           （Advanceテーブルからのロード要求、docs/advance_table_plan.md §4.5）
 MistApp._on_loaded_advance_requested：　ロード済みAdvanceテーブルを開く
                           （docs/loaded_advance_table_plan.md）
+MistApp._on_loaded_unload_requested：　ロード済みAdvanceテーブルの操作列のアンロードボタンから呼ばれる。
+                          `_on_object_load_requested`に委ね、降りたかどうかを返す
+                          （docs/loaded_advance_unload_button_plan.md §4.5）
 MistApp._on_object_visibility_requested：　(kind, ident) を表示切替へ振り分けパネルも同期
                           （ロード済みAdvanceテーブルからの表示切替要求、同 §4.4）
 MistApp._compute_c2c_distances：　ロード済みAdvanceテーブルのC2C（点群間距離）を計算。
@@ -70,6 +95,8 @@ MistApp._compute_c2c_distances：　ロード済みAdvanceテーブルのC2C（�
 MistApp._on_source_visibility：　ソース表示/非表示の切り替え
 MistApp._on_start_polygon    ：　ポリゴン選択モード開始
 MistApp._on_hide_selected    ：　選択点を非表示にする（Hide）
+MistApp._confirm_selection_visible：　高さクリップ範囲外の選択点があればHide/Create Treeを止め、
+                          高さクリップの解除を勧める
 MistApp._on_invert_selection ：　選択範囲を反転する（Invert）
 MistApp._on_create_tree      ：　選択範囲から個体を作成
 MistApp._on_tree_visibility  ：　個体の表示/非表示の切り替え
@@ -77,14 +104,20 @@ MistApp._on_source_color_changed：　ソースの色見本クリックによる
 MistApp._on_tree_color_changed  ：　個体の色見本クリックによる色変更
 MistApp._on_tree_renamed        ：　個体名の変更（同名は拒否）
 MistApp._on_tree_unassign_requested：　個体を未分類に戻す（docs/unassign_tree_plan.md）
+MistApp._on_source_delete_requested：　全点未分類のソースを削除する（v3 §5.8）
 MistApp._on_clip_undo        ：　クリップをUndo
 MistApp._on_clip_reset       ：　クリップを全表示にリセット
 MistApp._on_height_range_changed：　高さクリップを適用
 MistApp._on_height_range_reset  ：　高さクリップを解除
-MistApp._on_height_range_preview：　高さクリップスライダー操作中のプレビュー平面を表示
+MistApp._on_height_range_preview：　高さクリップバー操作中のプレビュー平面を毎ティック更新
+MistApp._on_height_range_committed：　範囲外ダークアウトの組み直し（離した時/150ms後だけ、
+                          docs/height_clip_bottom_bar_plan.md §4.2）
 MistApp._on_height_edit_toggled ：　高さクリップEditモードの開始/終了（表示中点群の実測XYZから
                           板の範囲とZスライダー範囲を確定）（docs/height_clip_edit_plan.md §3.2,
-                          docs/height_clip_z_bounds_plan.md）
+                          docs/height_clip_z_bounds_plan.md、docs/height_clip_bottom_bar_plan.md §5.5）
+MistApp._on_height_interaction_toggled：　下部バーの連続操作（ドラッグ/キー操作）中は
+                          3DビューをLOD（間引き）表示にする唯一の入口
+                          （docs/height_clip_slider_perf_plan.md §4.1）
 MistApp._on_start_center_pick：　回転中心ピックモード開始
 MistApp._on_start_identify   ：　所属表示ピックモード開始
 MistApp._on_view_preset      ：　ビュープリセット切替（向きのみ。距離は変えない）
@@ -101,7 +134,8 @@ MistApp.keyPressEvent：　Escでポリゴン/中心ピックをキャンセル
 
 [モジュール関数（クラス外）]
 _points_in_polygon：　Ray casting法によるポリゴン内判定
-main              ：　アプリ起動エントリポイント
+_count_selected_outside：　選択点のうち可視でない（高さクリップ範囲外の）点の数
+main             ：　アプリ起動エントリポイント
 """
 
 from __future__ import annotations
@@ -121,9 +155,10 @@ from core.tree_store import (
     find_duplicate_sources,
 )
 from core.las_io import save_las
-from core.format_utils import clamp_height_range, height_slider_bounds
+from core.format_utils import clamp_height_range, height_slider_bounds, dim_color
 from core.panel_metrics import catalog_source_metrics, catalog_tree_metrics, pool_metrics
 from core import project_store as ps
+from core import picking as pk
 from ui.left_panel import LeftPanel
 from ui.right_panel import RightPanel
 from ui.new_project_dialog import NewProjectDialog
@@ -143,6 +178,7 @@ POINT_SIZE = 1.5
 HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # ハイライト時の点群色（白）
 _EXPORT_CHUNK = 1_000_000  # エクスポート時にxyz.npyから拾うチャンクの点数
 _DUP_PREVIEW = 10  # 同名インポート警告ダイアログの本文に並べる最大件数
+_EMPTY_XYZ = np.empty((0, 3), dtype=np.float32)  # Height Clip Edit中、空レイヤをset_layerへ渡す用
 
 
 class MistApp(QMainWindow):
@@ -163,6 +199,9 @@ class MistApp(QMainWindow):
         self._draw_cache: dict[str, tuple] = {}
         self.project_folder: Path | None = None
         self._clip_xy_bounds: tuple[float, float, float, float] | None = None  # Edit開始時に確定する、表示中点群のXY範囲
+        # Edit中の帯 (z_min, z_max)。Noneなら非Edit（_redrawの分岐に使う、
+        # docs/height_clip_bottom_bar_plan.md §4.4）
+        self._height_edit_range: tuple[float, float] | None = None
         self._highlighted_source_id: int | None = None
         self._highlighted_tree_id: int | None = None
         self._identify_active = False  # Identify由来のハイライト中か（Escで戻す対象）
@@ -184,7 +223,7 @@ class MistApp(QMainWindow):
 
     def _show_busy(self, message: str) -> QProgressDialog:
         dlg = QProgressDialog(message, None, 0, 0, self._dialog_parent())
-        dlg.setWindowTitle("処理中")
+        dlg.setWindowTitle("Working")
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setMinimumDuration(0)
         dlg.setCancelButton(None)
@@ -225,6 +264,7 @@ class MistApp(QMainWindow):
             on_identify_pick=self._on_identify_pick,
         )
         splitter.addWidget(self.scene.canvas.native)
+        self.scene.attach_bottom_overlay(self.panel.height_clip_bar)
 
         self.right_panel = RightPanel()
         splitter.addWidget(self.right_panel)
@@ -278,7 +318,9 @@ class MistApp(QMainWindow):
         p.sig_height_range_changed.connect(self._on_height_range_changed)
         p.sig_height_range_reset.connect(self._on_height_range_reset)
         p.sig_height_range_preview.connect(self._on_height_range_preview)
+        p.sig_height_range_committed.connect(self._on_height_range_committed)
         p.sig_height_edit_toggled.connect(self._on_height_edit_toggled)
+        p.sig_height_interaction_toggled.connect(self._on_height_interaction_toggled)
 
         rp = self.right_panel
         rp.sig_source_visibility.connect(self._on_source_visibility)
@@ -291,6 +333,7 @@ class MistApp(QMainWindow):
         rp.sig_tree_highlighted.connect(self._on_tree_highlighted)
         rp.sig_tree_renamed.connect(self._on_tree_renamed)
         rp.sig_tree_unassign_requested.connect(self._on_tree_unassign_requested)
+        rp.sig_source_delete_requested.connect(self._on_source_delete_requested)
         rp.sig_all_visible.connect(self._on_all_visible)
         rp.sig_source_load_requested.connect(self._on_source_load_requested)
         rp.sig_tree_load_requested.connect(self._on_tree_load_requested)
@@ -315,15 +358,15 @@ class MistApp(QMainWindow):
         未オープンの状態からしか来ない。末尾の `_close_current_project()` は
         `_open_project` を呼ぶ他の経路に対する防御として残してある。
         """
-        folder = QFileDialog.getExistingDirectory(self, "プロジェクトフォルダを選択")
+        folder = QFileDialog.getExistingDirectory(self, "Select a project folder")
         if not folder:
             return
         folder = Path(folder)
         if not ps.looks_like_project(folder):
             QMessageBox.warning(
-                self, "プロジェクトではありません",
-                f"{folder.name} に project.json も revs/ の目録もありません。\n\n"
-                "新しいプロジェクトを作るには「New Project」を使ってください。"
+                self, "Not a project",
+                f"{folder.name} has no project.json and no catalog under revs/.\n\n"
+                "Use New Project to create one."
             )
             return
         if not self._close_current_project():
@@ -356,9 +399,9 @@ class MistApp(QMainWindow):
 
         if ps.looks_like_project(folder):
             QMessageBox.warning(
-                self, "既にプロジェクトです",
-                f"{folder.name} は既に MIST のプロジェクトフォルダです。\n\n"
-                "開くには「Open Project」を使ってください。"
+                self, "Already a project",
+                f"{folder.name} is already a MIST project folder.\n\n"
+                "Use Open Project to open it."
             )
             return
 
@@ -369,10 +412,10 @@ class MistApp(QMainWindow):
                 not_empty = True   # 読めないフォルダは「空ではない」側に寄せて確認を出す（§3.2）
             if not_empty:
                 answer = QMessageBox.question(
-                    self, "空でないフォルダです",
-                    f"{folder.name} は空ではありません。\n"
-                    "このフォルダを新しいプロジェクトにしますか？\n\n"
-                    "project.json と revs/ が作られます。既存のファイルは消しません。",
+                    self, "Folder is not empty",
+                    f"{folder.name} is not empty.\n"
+                    "Make this folder a new project?\n\n"
+                    "project.json and revs/ will be created. Existing files are left alone.",
                     QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
                 )
                 if answer != QMessageBox.Yes:
@@ -382,7 +425,7 @@ class MistApp(QMainWindow):
                 folder.mkdir(parents=True)
             except OSError as e:
                 QMessageBox.critical(
-                    self, "フォルダを作成できませんでした", f"{folder}\n\n{e}"
+                    self, "Could not create the folder", f"{folder}\n\n{e}"
                 )
                 return
 
@@ -397,7 +440,7 @@ class MistApp(QMainWindow):
             return                      # ボタンは無効なので通常は来ない
         name = self.project_folder.name
         if self._close_current_project():
-            self.panel.set_status(f"{name} を閉じました")
+            self.panel.set_status(f"Closed {name}")
 
     def _close_current_project(self) -> bool:
         """開いているプロジェクトを閉じ、閉じたか（＝呼び出し元が先へ進んでよいか）を返す。
@@ -424,23 +467,23 @@ class MistApp(QMainWindow):
         if self.store.has_loaded_pools():
             n = len(self.store.loaded_sources) + len(self.store.loaded_trees)
             answer = QMessageBox.question(
-                self, "プロジェクトを閉じる",
-                f"ロード済みの {n} 件を降ろしてプロジェクトを閉じます。よろしいですか？\n"
-                "開き直したときは、もう一度ロードが必要です。",
+                self, "Close project",
+                f"Closing the project will unload {n} loaded item(s). Continue?\n"
+                "You will have to load them again next time.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
             )
             if answer != QMessageBox.Yes:
                 return False
 
         if self.store.has_unsaved_changes():
-            dlg = self._show_busy("保存中...")
+            dlg = self._show_busy("Saving...")
             try:
                 self.store.save()
             except Exception as e:
                 dlg.close()
                 QMessageBox.critical(
-                    self, "エラー",
-                    f"保存に失敗したため閉じませんでした:\n{e}"
+                    self, "Error",
+                    f"Not closed — saving failed:\n{e}"
                 )
                 return False
             dlg.close()
@@ -472,8 +515,10 @@ class MistApp(QMainWindow):
         self.right_panel.set_highlight(None, None)
         self.panel.set_hide_button_enabled(False)
         self.panel.set_project_open(False)
-        self._refresh_source_panel()
-        self._refresh_tree_panel()
+        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        self._refresh_project_source_panel()
+        self._refresh_project_tree_panel()
+        self._refresh_loaded_panel()
         self._refresh_view_bounds()
         self._redraw()
         self._update_window_title()
@@ -503,7 +548,7 @@ class MistApp(QMainWindow):
         try:
             store = TreeStore.open(folder, rev)
         except ps.UnsupportedProjectVersionError as e:
-            QMessageBox.critical(self, "対応していないプロジェクト形式", str(e))
+            QMessageBox.critical(self, "Unsupported project format", str(e))
             return
         except ProjectPointerMissingError as e:
             self._regenerate_pointer(folder, e.latest_rev)
@@ -512,7 +557,7 @@ class MistApp(QMainWindow):
             self._open_with_prev_generation(folder, e)
             return
         except Exception as e:
-            QMessageBox.critical(self, "エラー", str(e))
+            QMessageBox.critical(self, "Error", str(e))
             return
 
         self.store = store
@@ -524,21 +569,23 @@ class MistApp(QMainWindow):
         self.right_panel.set_highlight(None, None)
 
         self._redraw()
-        self._refresh_source_panel()
-        self._refresh_tree_panel()
+        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        self._refresh_project_source_panel()
+        self._refresh_project_tree_panel()
+        self._refresh_loaded_panel()
         self.panel.set_hide_button_enabled(False)
         self._refresh_view_bounds(reset_camera=True)
         self._update_window_title()
         self.panel.set_project_open(True)
         if created:
             self.panel.set_status(
-                f"新規プロジェクトを作成しました: {folder.name}"
-                "（「Import LAS」でLASファイルを追加してください）"
+                f"Created project {folder.name}"
+                " — use Import LAS to add LAS files"
             )
         else:
             self.panel.set_status(
-                f"プロジェクトを開きました: {len(self.store.meta.sources)} ソース / "
-                f"{len(self.store.meta.trees)} 個体（未ロード）{self._orphan_raw_note()}"
+                f"Opened {len(self.store.meta.sources)} source(s) / "
+                f"{len(self.store.meta.trees)} tree(s) (not loaded){self._orphan_raw_note()}"
             )
 
     def _orphan_raw_note(self) -> str:
@@ -551,8 +598,8 @@ class MistApp(QMainWindow):
         orphans = self.store.orphan_raw_source_ids
         if not orphans:
             return ""
-        ids = "、".join(f"{sid:04d}" for sid in orphans)
-        return f"（raw/ に目録が参照しないソース {ids} が残っています）"
+        ids = ", ".join(f"{sid:04d}" for sid in orphans)
+        return f" (raw/ still holds source(s) {ids} that the catalog does not reference)"
 
     def _open_with_prev_generation(self, folder: Path, err: "ProjectRefsMissingError"):
         """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（§6.1 手順4）。
@@ -563,20 +610,20 @@ class MistApp(QMainWindow):
         """
         detail = "\n".join(err.missing[:10])
         if len(err.missing) > 10:
-            detail += f"\n...ほか {len(err.missing) - 10} 件"
+            detail += f"\n...and {len(err.missing) - 10} more"
 
         if err.prev_rev is None:
             QMessageBox.critical(
-                self, "プロジェクトを開けません",
-                f"{err}\n\n{detail}\n\n1つ前の世代がないため復旧できません。"
+                self, "Cannot open project",
+                f"{err}\n\n{detail}\n\nThere is no previous revision to fall back to."
             )
             return
 
         answer = QMessageBox.question(
-            self, "プロジェクトを開けません",
+            self, "Cannot open project",
             f"{err}\n\n{detail}\n\n"
-            f"1つ前の世代（{err.prev_rev}）で開きますか？\n"
-            "開いた場合、project.json はその世代を指すように書き換えられます。",
+            f"Open the previous revision ({err.prev_rev}) instead?\n"
+            "project.json will be rewritten to point at that revision.",
             QMessageBox.Open | QMessageBox.Cancel, QMessageBox.Cancel,
         )
         if answer != QMessageBox.Open:
@@ -590,14 +637,14 @@ class MistApp(QMainWindow):
             still_missing = ps.check_refs(folder, prev_cat)
         except Exception as e:
             QMessageBox.critical(
-                self, "プロジェクトを開けません",
-                f"1つ前の世代の目録が読めませんでした: {e}"
+                self, "Cannot open project",
+                f"Could not read the previous revision's catalog: {e}"
             )
             return
         if still_missing:
             QMessageBox.critical(
-                self, "プロジェクトを開けません",
-                "1つ前の世代でも参照先のファイルが欠けています。"
+                self, "Cannot open project",
+                "The previous revision is missing files too."
             )
             return
 
@@ -611,10 +658,10 @@ class MistApp(QMainWindow):
         **自動では書き込まず、再生成の可否をユーザーに確認する。**
         """
         answer = QMessageBox.question(
-            self, "project.json が見つかりません",
-            f"project.json がありません。目録から現在の世代を推定できます。\n\n"
-            f"現在の世代とみなす目録: {latest_rev}\n\n"
-            "project.json を再生成して開きますか？",
+            self, "project.json not found",
+            "project.json is missing. The current revision can be inferred from the catalog.\n\n"
+            f"Revision to use: {latest_rev}\n\n"
+            "Rebuild project.json and open?",
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         )
         if answer != QMessageBox.Yes:
@@ -624,7 +671,7 @@ class MistApp(QMainWindow):
             cat = ps.load_catalog(folder, latest_rev)
             ps.write_pointer(folder, cat.rev, cat.parent)
         except Exception as e:
-            QMessageBox.critical(self, "再生成に失敗しました", str(e))
+            QMessageBox.critical(self, "Rebuild failed", str(e))
             return
         self._open_project(folder)
 
@@ -646,7 +693,13 @@ class MistApp(QMainWindow):
         bbox は目録のキャッシュから合成するので npy を読む必要がない（§11.4）。
         高さクリップのスライダー範囲は「ロード済みソース＋ロード済み個体」のZ範囲にする。
         呼び出しはロード/アンロード/インポート直後のみ（eyeトグルでは呼ばない）。
+
+        先頭でEditを畳む（`cancel_height_edit()`）。下部バーの板のXYとZ範囲はEdit開始時の
+        実測に固定されているため（`height_clip_edit_plan.md` §1.2）、ロード構成が変わると
+        前提が崩れる（docs/height_clip_bottom_bar_plan.md §1.1）。
         """
+        self.panel.cancel_height_edit()
+
         bounds = self.store.project_bbox()
         loaded_bounds = self.store.loaded_bbox()
 
@@ -690,11 +743,11 @@ class MistApp(QMainWindow):
         プロジェクトパネルに行が増えるだけである。
         """
         if self.project_folder is None:
-            QMessageBox.warning(self, "警告", "先にプロジェクトを開いてください")
+            QMessageBox.warning(self, "Warning", "Open a project first.")
             return
 
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "LASファイルを選択", "", "LAS files (*.las *.laz)"
+            self, "Select LAS files", "", "LAS files (*.las *.laz)"
         )
         if not paths:
             return
@@ -707,8 +760,8 @@ class MistApp(QMainWindow):
             self._warn_duplicate_sources(duplicates)
             return
 
-        progress = QProgressDialog("LASファイルを読み込み中...", None, 0, len(paths), self)
-        progress.setWindowTitle("読み込み中")
+        progress = QProgressDialog("Reading LAS files...", None, 0, len(paths), self)
+        progress.setWindowTitle("Reading")
         progress.setWindowModality(Qt.WindowModal)
         progress.setMinimumDuration(0)
         progress.setCancelButton(None)
@@ -724,7 +777,7 @@ class MistApp(QMainWindow):
         def _on_progress(done, total):
             pct = int(done / total * 100) if total else 0
             progress.setLabelText(
-                f"読み込み中: {current_name}\n{done:,} / {total:,} pts  ({pct}%)"
+                f"Reading: {current_name}\n{done:,} / {total:,} pts  ({pct}%)"
             )
             QApplication.processEvents()
 
@@ -734,7 +787,7 @@ class MistApp(QMainWindow):
             progress.setValue(len(paths))
         except Exception as e:
             progress.close()
-            QMessageBox.critical(self, "エラー", str(e))
+            QMessageBox.critical(self, "Error", str(e))
             # コミット点の前で失敗しているのでディスクは元のまま。メモリも
             # import_las_files が巻き戻すので、開き直す必要はない
             return
@@ -745,24 +798,24 @@ class MistApp(QMainWindow):
         self._refresh_view_bounds(reset_camera=not self.store.has_loaded_pools())
         self._update_window_title()
         self.panel.set_status(
-            f"{len(added)} ファイルをインポートしました（未ロード。右クリックでロード）"
+            f"Imported {len(added)} file(s) — not loaded; right-click to load"
             + self._orphan_raw_note()
         )
 
     def _warn_duplicate_sources(self, duplicates):
         """同名のためインポートを中止したことを伝える（docs/duplicate_source_plan.md §4.2）。"""
         lines = [
-            f"・{d.path.name} … 既にプロジェクトにあります（{d.conflict}）"
+            f"• {d.path.name} — already in the project ({d.conflict})"
             if d.in_catalog else
-            f"・{d.path.name} … 今回選択した {d.conflict} と同名です"
+            f"• {d.path.name} — same name as {d.conflict} in this selection"
             for d in duplicates
         ]
         body = "\n".join(lines[:_DUP_PREVIEW])
         if len(lines) > _DUP_PREVIEW:
-            body += f"\n… ほか {len(lines) - _DUP_PREVIEW} 件"
-        box = QMessageBox(QMessageBox.Warning, "インポートを中止しました",
-                          "同名のソースがあるため、1 ファイルもインポートしていません。\n"
-                          "ファイル名を変えてから選び直してください。\n\n" + body,
+            body += f"\n… and {len(lines) - _DUP_PREVIEW} more"
+        box = QMessageBox(QMessageBox.Warning, "Import cancelled",
+                          "No files were imported because some names clash with existing sources.\n"
+                          "Rename the files and select them again.\n\n" + body,
                           QMessageBox.Ok, self)
         if len(lines) > _DUP_PREVIEW:
             box.setDetailedText("\n".join(lines))
@@ -777,10 +830,10 @@ class MistApp(QMainWindow):
         パス解決が目録（`self.store.meta`）経由になった点だけである。
         """
         if not self.store.meta.sources and not self.store.meta.trees:
-            QMessageBox.warning(self, "警告", "出力可能な点群がありません")
+            QMessageBox.warning(self, "Warning", "No clouds available to export.")
             return
         if self.project_folder is None:
-            QMessageBox.warning(self, "警告", "先にプロジェクトを開いてください")
+            QMessageBox.warning(self, "Warning", "Open a project first.")
             return
 
         selection = ExportSelectionDialog.get_selected_ids(
@@ -791,15 +844,15 @@ class MistApp(QMainWindow):
             return
         selected_source_ids, selected_tree_ids = selection
         if not selected_source_ids and not selected_tree_ids:
-            QMessageBox.warning(self, "警告", "出力対象が選択されていません")
+            QMessageBox.warning(self, "Warning", "Nothing selected to export.")
             return
 
-        out_folder = QFileDialog.getExistingDirectory(self, "出力先フォルダを選択")
+        out_folder = QFileDialog.getExistingDirectory(self, "Select the output folder")
         if not out_folder:
             return
         out_folder = Path(out_folder)
 
-        dlg = self._show_busy("LASを書き出し中...")
+        dlg = self._show_busy("Writing LAS...")
         try:
             n_sources = 0
             if selected_source_ids:
@@ -836,12 +889,12 @@ class MistApp(QMainWindow):
                     n_trees += 1
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self, "エラー", str(e))
+            QMessageBox.critical(self, "Error", str(e))
             return
         dlg.close()
 
         self.panel.set_status(
-            f"{n_sources} ソース・{n_trees} 個体をLAS出力しました: {out_folder}"
+            f"Exported {n_sources} source(s) and {n_trees} tree(s) to LAS: {out_folder}"
         )
 
     # ──────────────────────────────────────
@@ -862,7 +915,14 @@ class MistApp(QMainWindow):
         `indices`/`sel_mask` のオブジェクト同一性でgatherコピーの再実行を避ける
         （不変条件V、docs/visibility_toggle_perf_plan.md §4.4(2)）。クリップも高さ絞りも
         無ければ `pts` は `xyz` そのもの（コピー無し）。
+
+        Height ClipのEdit中（`_height_edit_range is not None`）は`_redraw_height_edit`へ
+        分岐する（範囲外の点も暗く描く、docs/height_clip_bottom_bar_plan.md §4.4）。
         """
+        if self._height_edit_range is not None:
+            self._redraw_height_edit()
+            return
+
         candidates = self.store.view_state["visible_indices"]
         live = {layer_id(k) for k in candidates}
         for lid in list(self._draw_cache):
@@ -914,6 +974,110 @@ class MistApp(QMainWindow):
         # （docs/load_progress_plan.md §1.1）
         self.scene.flush_to_screen()
 
+    def _redraw_height_edit(self):
+        """Height ClipのEdit中の描画。帯の内側は通常どおり、外側は暗い色の別レイヤで描く
+        （docs/height_clip_bottom_bar_plan.md §4.1/§4.4）。
+
+        `height_range`を無視した候補（`visible_indices_ignoring_height`）を使うので、
+        Hide・ポリゴンクリップ・eyeは従来どおり効いたまま、帯の外だけが暗く見える。
+
+        `_draw_cache`は使わない（Edit開始/終了時にclearされる）。帯が動いても`indices`/
+        `sel_mask`自体はオブジェクトとして変わらないため、素通しで使うと`is`判定の
+        キャッシュが誤ってヒットし、古い分割のまま描き続けてしまう（§4.4）。
+
+        帯がそのプールの点を**全部含む**（n_in == 全体）か**1点も含まない**（n_in == 0）
+        ときは、空側のgatherとset_layerをまるごと省く（`clear_all_layers()`が先頭で
+        全レイヤを非表示にしているので、呼ばないレイヤは自動的に非表示のまま、
+        docs/height_clip_slider_perf_plan.md §4.4.2）。全内かつclip/選択も無いプールは
+        `xyz`をそのまま渡す（`_redraw`と同じゼロコピー）ので、`commit_layers`の
+        `cached[0] is xyz`短絡が効いてGPUアップロードすら起きない。
+
+        全内/全外の判定自体も`TreeStore.visible_pool_z_bounds()`の実測Z範囲で先に行い、
+        帯がプールを丸ごと含む/丸ごと外すときは`xyz[idx,2]`のgatherと内外マスクの生成を
+        まるごと省く（docs/height_clip_edit_polish_plan.md §3.3/§4.4）。比較は
+        `xyz.dtype.type()`へキャストした値で行う——float64のまま比べると通常経路との
+        境界1点がずれうる（§4.3）。
+
+        末尾は`flush_to_screen()`（同期repaint）ではなく`request_update()`（非同期）——
+        Edit中のコミットにダイアログは無く、UIスレッドを止める理由が無いため（§4.4.3）。
+        """
+        z_min, z_max = self._height_edit_range
+        candidates = self.store.visible_indices_ignoring_height()
+        pool_z = self.store.visible_pool_z_bounds()
+        self.scene.clear_all_layers()
+        sel_in: list[np.ndarray] = []
+        sel_out: list[np.ndarray] = []
+
+        for key, idx in candidates.items():
+            kind, ident = key
+            xyz = self.store.pool_xyz(key)
+            n_total = len(idx)
+
+            # 帯がこのプールを丸ごと含む/丸ごと外すなら、zのgatherも内外マスクも作らない。
+            zb = pool_z.get(key)
+            zlo = xyz.dtype.type(z_min)
+            zhi = xyz.dtype.type(z_max)
+            if zb is not None and zlo <= zb[0] and zb[1] <= zhi:
+                inside, n_in = None, n_total          # 全内
+            elif zb is not None and (zb[1] < zlo or zb[0] > zhi):
+                inside, n_in = None, 0                # 全外
+            else:
+                z = xyz[idx, 2]
+                inside = (z >= z_min) & (z <= z_max)
+                n_in = int(np.count_nonzero(inside))
+            sel_mask = self._selected.get(key)
+            hit = None if sel_mask is None else sel_mask[idx]
+
+            if kind == POOL_SOURCE:
+                color = (HIGHLIGHT_COLOR if ident == self._highlighted_source_id
+                         else self.store.source_colors[ident])
+            else:
+                color = (HIGHLIGHT_COLOR if ident == self._highlighted_tree_id
+                         else self.store.tree_colors[ident])
+
+            lid = layer_id(key)
+
+            if n_in:  # 内側があるときだけ本体側を作る
+                if n_in == n_total:
+                    in_rows, in_hit = idx, hit  # 全内: 帯でのふるい分けは不要
+                else:
+                    in_rows = idx[inside]
+                    in_hit = None if hit is None else hit[inside]
+                if in_hit is None:
+                    pts = xyz if len(in_rows) == len(xyz) else xyz[in_rows]
+                else:
+                    rows = in_rows[~in_hit]
+                    sel_rows = in_rows[in_hit]
+                    if len(sel_rows):
+                        sel_in.append(xyz[sel_rows])
+                    pts = xyz[rows]
+                self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
+
+            if n_in != n_total:  # 外側があるときだけ（全内なら丸ごと省略）
+                if n_in == 0:
+                    out_rows, out_hit = idx, hit  # 全外: 帯でのふるい分けは不要
+                else:
+                    out_rows = idx[~inside]
+                    out_hit = None if hit is None else hit[~inside]
+                if out_hit is None:
+                    pts = xyz if len(out_rows) == len(xyz) else xyz[out_rows]
+                else:
+                    rows = out_rows[~out_hit]
+                    sel_rows = out_rows[out_hit]
+                    if len(sel_rows):
+                        sel_out.append(xyz[sel_rows])
+                    pts = xyz[rows]
+                self.scene.set_layer(lid + ":dim", pts, dim_color(color), point_size=POINT_SIZE)
+
+        self.scene.set_layer(
+            "sel", np.vstack(sel_in) if sel_in else _EMPTY_XYZ, SELECTED_COLOR, point_size=POINT_SIZE)
+        self.scene.set_layer(
+            "sel:dim", np.vstack(sel_out) if sel_out else _EMPTY_XYZ, dim_color(SELECTED_COLOR),
+            point_size=POINT_SIZE)
+
+        self.scene.commit_layers()
+        self.scene.request_update()
+
     def _visible_point_count(self) -> int:
         return sum(len(v) for v in self.store.view_state["visible_indices"].values())
 
@@ -928,7 +1092,7 @@ class MistApp(QMainWindow):
         （個体作成の直後に必ず保存されるため）。
         """
         was_empty = not self.store.has_loaded_pools()
-        dlg = self._show_busy("ロード中..." if load else "アンロード中...")
+        dlg = self._show_busy("Loading..." if load else "Unloading...")
         try:
             if load:
                 self.store.load_source(source_id)
@@ -936,17 +1100,17 @@ class MistApp(QMainWindow):
                 self.store.unload_source(source_id)
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self._dialog_parent(), "エラー", str(e))
+            QMessageBox.critical(self._dialog_parent(), "Error", str(e))
             return
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
         # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
-        dlg.setLabelText("表示を更新中...")
+        dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
         dlg.close()
         name = self.store.meta.sources[source_id].name
         self.panel.set_status(
-            f"ソースを{'ロード' if load else 'アンロード'}しました: {name}"
+            f"{'Loaded' if load else 'Unloaded'} source: {name}"
         )
 
     def _on_tree_load_requested(self, tree_id: int, load: bool):
@@ -956,7 +1120,7 @@ class MistApp(QMainWindow):
         TreeStore側で拒否される（§11.5）。
         """
         was_empty = not self.store.has_loaded_pools()
-        dlg = self._show_busy("ロード中..." if load else "アンロード中...")
+        dlg = self._show_busy("Loading..." if load else "Unloading...")
         try:
             if load:
                 self.store.load_tree(tree_id)
@@ -964,21 +1128,21 @@ class MistApp(QMainWindow):
                 self.store.unload_tree(tree_id)
         except ValueError as e:
             dlg.close()
-            QMessageBox.warning(self._dialog_parent(), "未保存の変更があります", str(e))
+            QMessageBox.warning(self._dialog_parent(), "Unsaved changes", str(e))
             return
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self._dialog_parent(), "エラー", str(e))
+            QMessageBox.critical(self._dialog_parent(), "Error", str(e))
             return
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
         # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
-        dlg.setLabelText("表示を更新中...")
+        dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
         dlg.close()
         name = self.store.meta.trees[tree_id].name
         self.panel.set_status(
-            f"個体を{'ロード' if load else 'アンロード'}しました: {name}"
+            f"{'Loaded' if load else 'Unloaded'} tree: {name}"
         )
 
     def _on_adjacent_load_requested(self, kind: str, ident: int):
@@ -997,12 +1161,12 @@ class MistApp(QMainWindow):
 
         was_empty = not self.store.has_loaded_pools()
         total = len(source_ids) + len(tree_ids)
-        dlg = self._show_busy(f"ロード中... (0/{total})")
+        dlg = self._show_busy(f"Loading... (0/{total})")
         failed: list[str] = []
         done = 0
         for source_id in source_ids:
             done += 1
-            dlg.setLabelText(f"ロード中... ({done}/{total}) {self.store.meta.sources[source_id].name}")
+            dlg.setLabelText(f"Loading... ({done}/{total}) {self.store.meta.sources[source_id].name}")
             QApplication.processEvents()
             try:
                 self.store.load_source(source_id)
@@ -1010,7 +1174,7 @@ class MistApp(QMainWindow):
                 failed.append(f"{self.store.meta.sources[source_id].name}: {e}")
         for tree_id in tree_ids:
             done += 1
-            dlg.setLabelText(f"ロード中... ({done}/{total}) {self.store.meta.trees[tree_id].name}")
+            dlg.setLabelText(f"Loading... ({done}/{total}) {self.store.meta.trees[tree_id].name}")
             QApplication.processEvents()
             try:
                 self.store.load_tree(tree_id)
@@ -1018,13 +1182,13 @@ class MistApp(QMainWindow):
                 failed.append(f"{self.store.meta.trees[tree_id].name}: {e}")
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
         # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
-        dlg.setLabelText("表示を更新中...")
+        dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
         dlg.close()
         if failed:
-            QMessageBox.warning(self._dialog_parent(), "一部をロードできませんでした", "\n".join(failed))
-        self.panel.set_status(f"{total - len(failed)} 件をロードしました")
+            QMessageBox.warning(self._dialog_parent(), "Some items could not be loaded", "\n".join(failed))
+        self.panel.set_status(f"Loaded {total - len(failed)} item(s)")
 
     def _on_unload_all_requested(self):
         """ロード済みパネル下部の「Unload All」から呼ばれる。
@@ -1040,20 +1204,20 @@ class MistApp(QMainWindow):
 
         parts = []
         if source_ids:
-            parts.append(f"ソース {len(source_ids)} 件")
+            parts.append(f"{len(source_ids)} source(s)")
         if tree_ids:
-            parts.append(f"個体 {len(tree_ids)} 件")
+            parts.append(f"{len(tree_ids)} tree(s)")
         answer = QMessageBox.question(
             self, "Unload All",
-            f"{'・'.join(parts)}をアンロードします。よろしいですか？\n"
-            "ロードし直すには再度ロードが必要です。",
+            f"Unload {' and '.join(parts)}?\n"
+            "You will have to load them again.",
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         )
         if answer != QMessageBox.Yes:
             return
 
         was_empty = not self.store.has_loaded_pools()      # 常に False だが規約どおり渡す
-        dlg = self._show_busy("アンロード中...")
+        dlg = self._show_busy("Unloading...")
         failed: list[str] = []
         for source_id in source_ids:
             self.store.unload_source(source_id)
@@ -1064,16 +1228,16 @@ class MistApp(QMainWindow):
                 failed.append(str(e))
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
         # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
-        dlg.setLabelText("表示を更新中...")
+        dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
         dlg.close()
         if failed:
-            QMessageBox.warning(self, "一部をアンロードできませんでした", "\n".join(failed))
+            QMessageBox.warning(self, "Some items could not be unloaded", "\n".join(failed))
         done = total - len(failed)
         self.panel.set_status(
-            f"{done} 件をアンロードしました"
-            + (f"（{len(failed)} 件は未保存のため残しました）" if failed else "")
+            f"Unloaded {done} item(s)"
+            + (f" ({len(failed)} kept — unsaved changes)" if failed else "")
         )
 
     def _on_advance_requested(self):
@@ -1087,7 +1251,7 @@ class MistApp(QMainWindow):
         docs/advance_open_speed_plan.md §2.3）。`_on_loaded_advance_requested` と同じく
         組み終えるまで busy を被せ、押してから何も起きない時間を作らない。
         """
-        busy = self._show_busy("集計中...")
+        busy = self._show_busy("Collecting...")
         try:
             dlg = AdvanceTableDialog(self, self.store)
         finally:
@@ -1103,6 +1267,24 @@ class MistApp(QMainWindow):
         else:
             self._on_tree_load_requested(ident, load)
 
+    def _on_loaded_unload_requested(self, kind: str, ident: int) -> bool:
+        """ロード済みAdvanceテーブルの操作列のアンロードボタンから呼ばれる
+        （docs/loaded_advance_unload_button_plan.md §4.5）。
+
+        シグナルではなくコールバックなのは、**降りたかどうかを返す必要がある**ため
+        （未保存の個体は `TreeStore` に拒否されるので、押しても降りないことがある。
+        `_compute_c2c_distances` が返り値のためにコールバックなのと同じ事情）。
+
+        実処理は既存の `_on_object_load_requested` に丸ごと委ねる ―
+        busy ダイアログ・未保存個体の警告・`_after_load_change`
+        （選択破棄・C2C破棄・両パネル再構築・再描画・タイトル更新）・
+        ステータス表示はすべてその先で起きる。直結の同期呼び出しなので、
+        戻った時点で `store` は最終状態になっている。
+        """
+        self._on_object_load_requested(kind, ident, False)
+        return not (self.store.is_source_loaded(ident) if kind == "source"
+                    else self.store.is_tree_loaded(ident))
+
     def _on_loaded_advance_requested(self):
         """ロード済みパネル見出しの「Advance」から呼ばれる
         （docs/loaded_advance_table_plan.md §4.4）。
@@ -1110,7 +1292,7 @@ class MistApp(QMainWindow):
         行の算出はプールのmin/maxなので500万点で約230ms要る（同 §3.2）。
         テーブルを開く前にbusyを出し、組み終えてから閉じる。
         """
-        busy = self._show_busy("集計中...")
+        busy = self._show_busy("Collecting...")
         try:
             source_rows = build_loaded_rows(
                 {sid: pool.xyz for sid, pool in self.store.loaded_sources.items()},
@@ -1124,14 +1306,17 @@ class MistApp(QMainWindow):
         dlg = LoadedTableDialog(self, source_rows, tree_rows,
                                  self.store.view_state["source_visible"],
                                  self.store.view_state["tree_visible"],
+                                 self._on_loaded_unload_requested,
                                  distance_fn=self._compute_c2c_distances)
         dlg.sig_visibility_requested.connect(self._on_object_visibility_requested)
         dlg.exec_()
         if self._c2c_results is not None:      # ダイアログ内で計算した距離をパネルへ出す
                                                 # （モーダルの裏では反映しない、
                                                 # docs/c2c_panel_metric_plan.md §4.3）
-            self._refresh_source_panel()
-            self._refresh_tree_panel()
+            # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+            self._refresh_project_source_panel()
+            self._refresh_project_tree_panel()
+            self._refresh_loaded_panel()
 
     def _compute_c2c_distances(self, kind: str, ident: int) -> dict[tuple[str, int], float | None]:
         """ロード済みAdvanceテーブルのC2C計算（docs/c2c_distance_plan.md §5.4）。
@@ -1158,10 +1343,10 @@ class MistApp(QMainWindow):
                 others[("tree", tid)] = pool.xyz
 
         total = len(others)
-        busy = self._show_busy(f"点群間距離を計算中... (0/{total})")   # KD木構築の前に出す（§3.6）
+        busy = self._show_busy(f"Computing C2C... (0/{total})")   # KD木構築の前に出す（§3.6）
         try:
             def on_progress(done: int, tot: int):
-                busy.setLabelText(f"点群間距離を計算中... ({done}/{tot})")
+                busy.setLabelText(f"Computing C2C... ({done}/{tot})")
                 QApplication.processEvents()
             results = min_distance_to_many(target, others, on_progress=on_progress,
                                             step=DEFAULT_DOWNSAMPLE_STEP)
@@ -1174,9 +1359,10 @@ class MistApp(QMainWindow):
     def _on_object_visibility_requested(self, kind: str, ident: int, visible: bool):
         """(kind, ident) を既存の表示切替ハンドラへ振り分け、パネルのeyeも合わせる。
 
-        パネル自身のeyeから来る経路（_on_source_visibility）はパネルを作り直さないが、
-        テーブルから来た場合はパネルの行のeyeが古いままになるため、ここだけ再構築する
-        （ヘッダの全表示eyeと同じ事情、docs/loaded_advance_table_plan.md §2.2）。
+        パネル自身のeyeから来る経路（_on_source_visibility / _on_all_visible）はパネルを
+        作り直さないが、テーブルから来た場合はパネルの行のeyeが古いままになるため、
+        ここだけ再構築する（docs/loaded_advance_table_plan.md §2.2。モーダルの裏なので
+        作り直しのチラつきは見えない、docs/loaded_all_eye_refresh_plan.md §10）。
         """
         if kind == "source":
             self._on_source_visibility(ident, visible)
@@ -1204,8 +1390,10 @@ class MistApp(QMainWindow):
         self._invalidate_c2c()
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
-        self._refresh_source_panel()
-        self._refresh_tree_panel()
+        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        self._refresh_project_source_panel()
+        self._refresh_project_tree_panel()
+        self._refresh_loaded_panel()
         self._refresh_view_bounds(reset_camera=was_empty and self.store.has_loaded_pools())
         self._redraw()
         self._update_window_title()
@@ -1227,15 +1415,18 @@ class MistApp(QMainWindow):
 
         対象は**ロード済みプールだけ**。eyeが効くのはロード済みプールに限られるうえ、
         未ロードのidへ書くとアンロード時にpopしたフラグが復活してしまう
-        （docs/unload_visibility_reset_plan.md §2.3）。"""
+        （docs/unload_visibility_reset_plan.md §2.3）。
+
+        **パネルは作り直さない**。行のeyeは`LoadedTreeView.set_all_visible`が
+        シグナルを出す前に書き換えており、行ごとのeye（_on_source_visibility）と
+        同じ経路になっている（docs/loaded_all_eye_refresh_plan.md §1.1）。
+        """
         for source_id in self.store.loaded_sources:
             self.store.set_source_visible(source_id, visible)
         for tree_id in self.store.loaded_trees:
             self.store.set_tree_visible(tree_id, visible)
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
-        self._refresh_source_panel()
-        self._refresh_tree_panel()
         self._redraw()
 
     def _loaded_distances(self, kind: str) -> tuple[dict[int, float | None] | None, int | None]:
@@ -1251,58 +1442,110 @@ class MistApp(QMainWindow):
         target = self._c2c_target[1] if self._c2c_target[0] == kind else None
         return dists, target
 
+    def _refresh_project_source_panel(self):
+        """プロジェクトパネル側のSourceフォルダだけを再構築する（全件、未ロードも含む）。
+        ロード済みパネル側は触らない ―― 両方まとめて更新したい呼び出し元は
+        `_refresh_source_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと
+        （docs/loaded_panel_stale_args_plan.md §5.3）。"""
+        pct = self.store.unclassified_percent()
+        self.right_panel.update_project_sources(
+            self.store.source_names,
+            catalog_source_metrics(self.store.meta, pct),
+            {sid: self.store.is_source_loaded(sid) for sid in self.store.meta.sources},
+        )
+        self.right_panel.set_advance_enabled(bool(self.store.meta.sources))
+
+    def _refresh_project_tree_panel(self):
+        """プロジェクトパネル側のTreeフォルダだけを再構築する（全件、未ロードも含む）。
+        ロード済みパネル側は触らない ―― 両方まとめて更新したい呼び出し元は
+        `_refresh_tree_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと
+        （docs/loaded_panel_stale_args_plan.md §5.3）。"""
+        self.right_panel.update_project_trees(
+            self.store.tree_names,
+            catalog_tree_metrics(self.store.meta),
+            {tid: self.store.is_tree_loaded(tid) for tid in self.store.meta.trees},
+        )
+
+    def _refresh_loaded_panel(self):
+        """ロード済みパネル（Source/Tree共通の1つのQTreeView）を`refresh()`1回でまとめて
+        再構築する。行の右端に出す値（既定Prog.、見出しの⇅で切替可）はプールの実測点数
+        len(pool.xyz)から組む（docs/panel_metric_column_plan.md §4.5）。直近のC2C結果が
+        あれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+
+        Source/Tree両方の5つ組を先に作ってから`RightPanel.update_loaded`を1回だけ呼ぶ ――
+        `update_loaded_sources`→`update_loaded_trees`と2回呼ぶとモデルの全再構築が2回
+        走ってしまう（`LoadedTreeView.refresh()`は毎回両フォルダを組み直すため）。
+        （docs/loaded_panel_stale_args_plan.md §5.3）
+        """
+        self.right_panel.set_loaded_distance_available(self._c2c_results is not None)
+
+        # ロード済みパネルへ渡す5つの辞書は、必ず loaded_names のキー集合から作る。
+        # TreeStore の辞書（source_colors/tree_colors・view_state）をそのまま渡すと、
+        # 渡した後の pop がビューの保持している引数に遅れて効き、名前辞書とずれる
+        # （docs/loaded_panel_stale_args_plan.md §2）。
+        pct = self.store.unclassified_percent()          # 現行は同じものを2回呼んでいる
+        src_loaded_ids = set(self.store.loaded_sources)
+        src_dists, src_target = self._loaded_distances("source")
+        src_loaded_names = {sid: name for sid, name in self.store.source_names.items()
+                            if sid in src_loaded_ids}
+        source_args = (
+            src_loaded_names,
+            {sid: self.store.source_colors[sid] for sid in src_loaded_names},
+            pool_metrics({sid: len(p.xyz) for sid, p in self.store.loaded_sources.items()}, pct,
+                         distances=src_dists, target_ident=src_target),
+            {sid: self.store.view_state["source_locked"].get(sid, False) for sid in src_loaded_names},
+            {sid: self.store.view_state["source_visible"].get(sid, True) for sid in src_loaded_names},
+        )
+
+        tree_loaded_ids = set(self.store.loaded_trees)
+        tree_dists, tree_target = self._loaded_distances("tree")
+        tree_loaded_names = {tid: name for tid, name in self.store.tree_names.items()
+                             if tid in tree_loaded_ids}
+        tree_args = (
+            tree_loaded_names,
+            {tid: self.store.tree_colors[tid] for tid in tree_loaded_names},
+            pool_metrics({tid: len(p.xyz) for tid, p in self.store.loaded_trees.items()},
+                         distances=tree_dists, target_ident=tree_target),
+            {tid: self.store.view_state["tree_locked"].get(tid, False) for tid in tree_loaded_names},
+            {tid: self.store.view_state["tree_visible"].get(tid, True) for tid in tree_loaded_names},
+        )
+
+        self.right_panel.update_loaded(source_args, tree_args)
+
     def _refresh_source_panel(self):
         """右パネルのソース一覧を再構築する（プロジェクトパネル=全件、ロード済みパネル=ロード分のみ）。
         行の右端に出す値（既定Prog.、見出しの⇅で切替可）は core.panel_metrics で組む ―
         プロジェクト側は目録（TreeStore.meta）とunclassified_percent()から、ロード済み側は
         プールの実測点数len(pool.xyz)から（docs/panel_metric_column_plan.md §4.5）。
         ロード済み側には直近のC2C結果があれば「距離」も渡す
-        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。"""
-        pct = self.store.unclassified_percent()          # 現行は同じものを2回呼んでいる
-        self.right_panel.update_project_sources(
-            self.store.source_names,
-            catalog_source_metrics(self.store.meta, pct),
-            {sid: self.store.is_source_loaded(sid) for sid in self.store.meta.sources},
-        )
-        self.right_panel.set_loaded_distance_available(self._c2c_results is not None)
-        loaded_ids = set(self.store.loaded_sources)
-        dists, target = self._loaded_distances("source")
-        self.right_panel.update_loaded_sources(
-            {sid: name for sid, name in self.store.source_names.items() if sid in loaded_ids},
-            self.store.source_colors,
-            pool_metrics({sid: len(p.xyz) for sid, p in self.store.loaded_sources.items()}, pct,
-                         distances=dists, target_ident=target),
-            self.store.view_state["source_locked"],
-            self.store.view_state["source_visible"],
-        )
-        self.right_panel.set_advance_enabled(bool(self.store.meta.sources))
+        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。
+
+        プロジェクト側の更新＋ロード済みパネルの更新（Source/Treeまとめて1回）の組み合わせ。
+        Source/Tree両方を続けて更新したい場合は、この2メソッドを両方呼ぶより
+        `_refresh_project_source_panel()`＋`_refresh_project_tree_panel()`＋
+        `_refresh_loaded_panel()` の順で呼ぶ方がロード済みパネルの再構築が1回で済む
+        （docs/loaded_panel_stale_args_plan.md §5.3）。
+        """
+        self._refresh_project_source_panel()
+        self._refresh_loaded_panel()
 
     def _refresh_tree_panel(self):
         """右パネルの個体一覧を再構築する（プロジェクトパネル=全件、ロード済みパネル=ロード分のみ）。
         個体はProg.を持たないので、pool_metricsにunclassified_pctは渡さない
         （docs/panel_metric_column_plan.md §4.5）。
         ロード済み側には直近のC2C結果があれば「距離」も渡す
-        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。"""
-        self.right_panel.update_project_trees(
-            self.store.tree_names,
-            catalog_tree_metrics(self.store.meta),
-            {tid: self.store.is_tree_loaded(tid) for tid in self.store.meta.trees},
-        )
-        self.right_panel.set_loaded_distance_available(self._c2c_results is not None)
-        loaded_ids = set(self.store.loaded_trees)
-        dists, target = self._loaded_distances("tree")
-        self.right_panel.update_loaded_trees(
-            {tid: name for tid, name in self.store.tree_names.items() if tid in loaded_ids},
-            self.store.tree_colors,
-            pool_metrics({tid: len(p.xyz) for tid, p in self.store.loaded_trees.items()},
-                         distances=dists, target_ident=target),
-            self.store.view_state["tree_locked"],
-            self.store.view_state["tree_visible"],
-        )
+        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。
+
+        `_refresh_source_panel`と同様、Source/Tree両方を続けて更新する場合は
+        `_refresh_project_source_panel()`＋`_refresh_project_tree_panel()`＋
+        `_refresh_loaded_panel()` を使うこと（§5.3）。
+        """
+        self._refresh_project_tree_panel()
+        self._refresh_loaded_panel()
 
     def _on_start_polygon(self):
         if not self.store.has_loaded_pools():
-            QMessageBox.warning(self, "警告", "先にソースまたは個体をロードしてください")
+            QMessageBox.warning(self, "Warning", "Load a source or a tree first.")
             self.panel.reset_polygon_button()
             return
         self.scene.start_polygon_selection()
@@ -1322,7 +1565,7 @@ class MistApp(QMainWindow):
         不一致ならエラー表示のうえ選択を中止する（黙って別実装へ切り替えない）。
         """
         self.panel.reset_polygon_button()
-        dlg = self._show_busy("選択範囲を計算中...")
+        dlg = self._show_busy("Computing selection...")
 
         candidates = self.store.view_state["selectable_indices"]
         screen_pts = np.asarray(screen_pts, dtype=np.float64)
@@ -1334,8 +1577,8 @@ class MistApp(QMainWindow):
                 if not self.scene.verify_projection_matrix(M, sample):
                     dlg.close()
                     QMessageBox.critical(
-                        self, "エラー",
-                        "投影行列がvispyのチェーン変換と一致しません。選択を中止しました。"
+                        self, "Error",
+                        "The projection matrix does not match vispy's chained transform. Selection cancelled."
                     )
                     return
                 break
@@ -1360,29 +1603,66 @@ class MistApp(QMainWindow):
         self._redraw()
         dlg.close()
 
-        self.panel.set_status(f"選択: {n_sel:,} pts → 非表示ボタンで隠す")
+        self.panel.set_status(f"Selected: {n_sel:,} pts — press Hide to hide them")
         self.panel.set_hide_button_enabled(len(self._selected) > 0)
 
     def _on_selection_cancelled(self):
         self.panel.reset_polygon_button()
 
+    def _confirm_selection_visible(self, action: str) -> bool:
+        """選択点が全部見えているか確かめる（Hide / Create Tree の前）。
+
+        高さクリップを変えても選択は残るので、範囲外（見えていない）選択点が
+        あり得る。あれば警告して止め、高さクリップの解除だけを勧める。解除しても
+        操作は実行しない——全体の選択を目で確かめてから押し直してもらうため。
+        """
+        n_out = _count_selected_outside(self._selected, self.store.view_state["visible_indices"])
+        if n_out == 0:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Selection outside height clip")
+        box.setText(
+            f"{n_out:,} pts of the selection are outside the height clip and not shown.\n"
+            f"Reset the height clip to review the whole selection before {action}."
+        )
+        btn_reset = box.addButton("Reset Height Clip", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setDefaultButton(btn_reset)
+        box.exec_()
+        if box.clickedButton() is btn_reset:
+            self.panel.reset_height_clip()
+        return False
+
+    def _selection_status_suffix(self) -> str:
+        """高さクリップ変更時のステータスに添える選択の状況（選択が無ければ空）。"""
+        if not self._selected:
+            return ""
+        n_out = _count_selected_outside(self._selected, self.store.view_state["visible_indices"])
+        s = f" — Selected: {self._selection_count():,} pts"
+        return s + (f" ({n_out:,} outside the height clip)" if n_out else "")
+
     def _on_hide_selected(self):
         if not self._selected:
             return
-        dlg = self._show_busy("クリップ中...")
+        if not self._confirm_selection_visible("hiding"):
+            return
+        dlg = self._show_busy("Clipping...")
         self.store.clip_by_indices_exclude(self._selected_as_indices())
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
         self._redraw()
         dlg.close()
-        self.panel.set_status(f"非表示にしました: 残り {self._visible_point_count():,} pts")
+        self.panel.set_status(f"Hidden — {self._visible_point_count():,} pts left")
 
     def _on_invert_selection(self):
-        """選択範囲を反転する。selectable_indices（選択可能な点）を母集合とし、
+        """選択範囲を反転する。高さクリップを無視した選択可能な点を母集合とし、
         現在の選択を差し引いた残りを新しい選択にする。ロック点・非表示点・既選択点は
-        母集合に含まれないため自動的に反転対象外になる。"""
-        dlg = self._show_busy("処理中...")
-        candidates = self.store.view_state["selectable_indices"]
+        母集合に含まれないため自動的に反転対象外になる。
+
+        高さクリップは一時的な表示窓なので、窓の外の点も反転の対象にする。"""
+        dlg = self._show_busy("Working...")
+        candidates = self.store.selectable_indices_ignoring_height()
         new_sel = {}
         for key, sel_idx in candidates.items():
             m = np.zeros(self.store.pool_len(key), dtype=bool)
@@ -1397,7 +1677,7 @@ class MistApp(QMainWindow):
         self.panel.set_hide_button_enabled(len(self._selected) > 0)
         self._redraw()
         dlg.close()
-        self.panel.set_status(f"選択を反転: {n:,} pts")
+        self.panel.set_status(f"Selection inverted: {n:,} pts")
 
     def _on_create_tree(self):
         """選択点を新しい個体へ移す。
@@ -1407,33 +1687,37 @@ class MistApp(QMainWindow):
         """
         if not self._selected:
             return
+        if not self._confirm_selection_visible("creating a tree"):
+            return
         default_name = f"tree_{self.store.meta.next_tree_id:03d}"
-        name, ok = QInputDialog.getText(self, "個体を作成", "個体名:", text=default_name)
+        name, ok = QInputDialog.getText(self, "Create Tree", "Tree name:", text=default_name)
         if not ok:
             return
         name = name.strip() or default_name
 
-        dlg = self._show_busy("個体を作成中...")
+        dlg = self._show_busy("Creating tree...")
         self.store.create_tree(name, self._selected_as_indices())
         self._invalidate_c2c()   # 未分類プールから点が抜けるので距離も捨てる（§2.5）
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
         self._redraw()
-        self._refresh_tree_panel()
-        self._refresh_source_panel()
+        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        self._refresh_project_tree_panel()
+        self._refresh_project_source_panel()
+        self._refresh_loaded_panel()
         self._update_window_title()
 
-        dlg.setLabelText("保存中...")
+        dlg.setLabelText("Saving...")
         QApplication.processEvents()
         try:
             self.store.save()
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self, "エラー", f"自動保存に失敗しました:\n{e}")
+            QMessageBox.critical(self, "Error", f"Auto-save failed:\n{e}")
             return
         dlg.close()
         self.panel.set_status(
-            f"{name} を作成しました（計{len(self.store.meta.trees)}個体 / 世代 {self.store.meta.rev}）"
+            f"Created {name} ({len(self.store.meta.trees)} tree(s) total / revision {self.store.meta.rev})"
         )
 
     def _on_clear_selection(self):
@@ -1442,7 +1726,7 @@ class MistApp(QMainWindow):
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
         self._redraw()
-        self.panel.set_status("選択を解除しました")
+        self.panel.set_status("Selection cleared")
 
     def _on_tree_visibility(self, tree_id: int, visible: bool):
         self.store.set_tree_visible(tree_id, visible)
@@ -1501,8 +1785,8 @@ class MistApp(QMainWindow):
         """
         if self._tree_name_taken(new_name, exclude_id=tree_id):
             QMessageBox.warning(
-                self, "名前を変更できません",
-                f"「{new_name}」という個体が既にあります。\n別の名前を付けてください。",
+                self, "Cannot rename",
+                f'A tree named "{new_name}" already exists.\nChoose a different name.',
             )
             self._refresh_tree_panel()
             return
@@ -1524,58 +1808,111 @@ class MistApp(QMainWindow):
                      if not self.store.is_source_loaded(sid))
 
         answer = QMessageBox.question(
-            self, "未分類に戻す",
-            f"{name}（{n_points:,} pts）を未分類に戻します。個体は削除されます。\n"
-            "元に戻せるのは次の保存までです。よろしいですか？",
+            self, "Return to Unassigned",
+            f"Return {name} ({n_points:,} pts) to unassigned? The tree will be deleted.\n"
+            "This can only be undone until the next save.",
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
         )
         if answer != QMessageBox.Yes:
             return
 
-        dlg = self._show_busy("未分類に戻しています...")
+        dlg = self._show_busy("Returning to unassigned...")
         try:
             self.store.unassign_tree(tree_id)
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self, "エラー", str(e))
+            QMessageBox.critical(self, "Error", str(e))
             return
 
         if self._highlighted_tree_id == tree_id:
             self._highlighted_tree_id = None  # 消えた個体をハイライト対象にしたままにしない
         self._after_load_change(was_empty=False)
 
-        dlg.setLabelText("保存中...")
+        dlg.setLabelText("Saving...")
         QApplication.processEvents()
         try:
             self.store.save()
         except Exception as e:
             dlg.close()
-            QMessageBox.critical(self, "エラー", f"自動保存に失敗しました:\n{e}")
+            QMessageBox.critical(self, "Error", f"Auto-save failed:\n{e}")
             return
         dlg.close()
         self.panel.set_status(
-            f"{name} を未分類に戻しました（{n_points:,} pts / 世代 {self.store.meta.rev}）"
-            + (f"（うち {hidden:,} pts は未ロードのソース由来のため表示されません）"
+            f"Returned {name} to unassigned ({n_points:,} pts / revision {self.store.meta.rev})"
+            + (f" ({hidden:,} pts are not shown — they come from sources that are not loaded)"
                if hidden else "")
         )
 
+    def _on_source_delete_requested(self, source_id: int):
+        """ソース行の右クリック「Delete Source」から呼ばれる（v3 §5.8）。
+
+        削除できるのは全点が未分類のソースだけ。判定は目録の`n_assigned`で行うので、
+        ロードしていないソースでもその場で答えられる。条件を満たさなければ理由を
+        案内して何もしない（TreeStore.delete_source も同じ条件で ValueError を出す）。
+        """
+        entry = self.store.meta.sources.get(source_id)
+        if entry is None:
+            return
+        name = entry.name
+        if entry.n_assigned > 0:
+            QMessageBox.information(
+                self, "Delete Source",
+                f"{name} cannot be deleted: {entry.n_assigned:,} pts are assigned to trees.\n"
+                "Only sources whose points are all unassigned can be deleted.",
+            )
+            return
+        if self.store.has_unsaved_changes():
+            QMessageBox.information(
+                self, "Delete Source",
+                "There are unsaved changes. Save before deleting a source.",
+            )
+            return
+
+        answer = QMessageBox.question(
+            self, "Delete Source",
+            f"Delete {name} ({entry.n_points:,} pts) from the project?\n"
+            "Its imported data will be removed. This can only be undone until the next save.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
+        )
+        if answer != QMessageBox.Yes:
+            return
+
+        dlg = self._show_busy("Deleting source...")
+        try:
+            self.store.delete_source(source_id)
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        dlg.close()
+
+        if self._highlighted_source_id == source_id:
+            self._highlighted_source_id = None  # 消えたソースをハイライト対象にしたままにしない
+        self._after_load_change(was_empty=False)
+        self.panel.set_status(
+            f"Deleted source {name} (revision {self.store.meta.rev})"
+            + self._orphan_raw_note()
+        )
+
     def _on_height_range_changed(self, z_min: float, z_max: float):
+        """高さクリップを適用する。選択は消さない（範囲外の選択点は見えないまま残る。
+        Hide / Create Tree の前に `_confirm_selection_visible` が検査する）。"""
         self.store.set_height_range((z_min, z_max))
-        self._selected = {}
-        self.panel.set_hide_button_enabled(False)
+        self._height_edit_range = None  # 通常、toggled(False)経由で既にNoneだが順序に依存させない
         self.scene.hide_height_clip_preview()
         self._redraw()
         n = self._visible_point_count()
-        self.panel.set_status(f"高さクリップを適用: Z={z_min:.2f}〜{z_max:.2f} ({n:,} pts)")
+        self.panel.set_status(f"Height clip applied: Z={z_min:.2f}–{z_max:.2f} ({n:,} pts)"
+                              + self._selection_status_suffix())
 
     def _on_height_range_reset(self):
+        """高さクリップを解除する。選択は消さない（_on_height_range_changedと同じ）。"""
         self.store.set_height_range(None)
-        self._selected = {}
-        self.panel.set_hide_button_enabled(False)
+        self._height_edit_range = None  # 通常、toggled(False)経由で既にNoneだが順序に依存させない
         self.scene.hide_height_clip_preview()
         self._redraw()
         n = self._visible_point_count()
-        self.panel.set_status(f"高さクリップを解除しました: {n:,} pts")
+        self.panel.set_status(f"Height clip cleared: {n:,} pts" + self._selection_status_suffix())
 
     def _on_height_edit_toggled(self, active: bool):
         """Height Clip の Edit モード開始/終了（docs/height_clip_edit_plan.md §3.2）。
@@ -1591,14 +1928,18 @@ class MistApp(QMainWindow):
         「暴れる」ように見えるのと、`_redraw()` の最短経路に点走査を足さないため（§1.2）。
         """
         if not active:
+            self.scene.end_overlay_interaction()  # 保険（冪等）。降ろし忘れるとLODが解けなくなる
             self._clip_xy_bounds = None
+            self._height_edit_range = None
             self.scene.hide_height_clip_preview()
+            self._draw_cache.clear()
+            self._redraw()
             return
 
         b = self.store.visible_xyz_bounds()   # eye + clip_mask 実測。height_rangeは無視（§1.1）
         if b is None:
             self.panel.cancel_height_edit()   # 表示中0点ならEditに入らない（フォールバックしない）
-            self.panel.set_status("表示中の点群がありません")
+            self.panel.set_status("No points are visible")
             return
 
         self._clip_xy_bounds = b[:4]
@@ -1609,71 +1950,148 @@ class MistApp(QMainWindow):
         z_lo, z_hi = height_slider_bounds((b[4], b[5]), applied)
         self.panel.set_height_bounds(z_lo, z_hi, applied)
 
+        # Edit中の描画（範囲外を暗く出す）へ切り替える。まずは適用中の帯があればそれを、
+        # 無ければ実測の全域を初期の帯にする（docs/height_clip_bottom_bar_plan.md §4.4）
+        self._height_edit_range = applied if applied is not None else (z_lo, z_hi)
+        self._draw_cache.clear()
+        self._redraw()
+        self.scene.place_bottom_overlay()
+
+    def _on_height_interaction_toggled(self, active: bool):
+        """下部バーの連続操作中はLOD（間引き）表示にする
+        （docs/height_clip_slider_perf_plan.md §4.1）。
+
+        バーはcanvas.nativeの子ウィジェットなので、その操作はvispyのmouse_pressに
+        届かず、カメラ操作用のLODには入らない。ここが唯一の入口になる。
+        """
+        if active:
+            self.scene.begin_overlay_interaction()
+        else:
+            self.scene.end_overlay_interaction()
+
     def _on_height_range_preview(self, z_min: float, z_max: float):
+        self._height_edit_range = (z_min, z_max)
         if self._clip_xy_bounds is None:
             return
         self.scene.set_height_clip_preview(z_min, z_max, self._clip_xy_bounds)
 
+    def _on_height_range_committed(self, z_min: float, z_max: float):
+        """スライダーから手が離れた（または値が止まった）ときだけ、帯の内外を描き分け直す
+        （docs/height_clip_bottom_bar_plan.md §4.2）。"""
+        if self._height_edit_range is None:
+            return
+        self._height_edit_range = (z_min, z_max)
+        self._redraw()
+
     def _on_clip_undo(self):
-        dlg = self._show_busy("処理中...")
+        dlg = self._show_busy("Working...")
         ok = self.store.undo_clip()
         if ok:
             self._redraw()
             dlg.close()
-            self.panel.set_status("Undo しました")
+            self.panel.set_status("Undone")
         else:
             dlg.close()
-            self.panel.set_status("履歴がありません")
+            self.panel.set_status("Nothing to undo")
 
     def _on_clip_reset(self):
-        dlg = self._show_busy("処理中...")
+        dlg = self._show_busy("Working...")
         self.store.reset_clip()
         self._redraw()
         dlg.close()
-        self.panel.set_status(f"全表示に戻しました: {self._visible_point_count():,} pts")
+        self.panel.set_status(f"All points shown again: {self._visible_point_count():,} pts")
 
     def _on_start_center_pick(self):
         if not self.store.has_loaded_pools():
-            QMessageBox.warning(self, "警告", "先にソースまたは個体をロードしてください")
+            QMessageBox.warning(self, "Warning", "Load a source or a tree first.")
             self.panel.reset_center_pick_button()
             return
         self.scene.start_center_pick_mode()
 
-    def _on_center_pick(self, screen_pt: list[float]):
-        self.panel.reset_center_pick_button()
-        screen_pt = np.array(screen_pt)
+    def _pick_nearest_visible(self, screen_pt) -> tuple[PoolKey, np.ndarray, float] | None:
+        """クリック位置から CENTER_PICK_RADIUS_PX 以内で最も近い可視点を返す。
 
+        戻り値は (key, xyz(3,), 距離²) か、近くに点が無ければ None。
+        Identify（所属表示）と Set Center（回転中心）で共有する
+        （docs/identify_speed_plan.md §4）。
+
+        候補集合は`visible_indices`＝ポリゴン選択と同じ、eye・clip・高さ絞りを
+        通った点だけ。投影行列はクリックごとに1回だけ取って全プールで使い回す
+        （プールごとに取り直すと、途中でカメラが動いたとき別々の行列で投影される）。
+
+        Raises
+        ------
+        ProjectionMismatchError
+            合成行列がvispyのチェーン変換と一致しなかった場合。呼び出し側で
+            エラー表示のうえピックを中止すること。
+        """
+        screen_pt = np.asarray(screen_pt, dtype=np.float64)
+        candidates = self.store.view_state["visible_indices"]
+
+        M = self.scene.screen_projection_matrix()
+        for key, indices in candidates.items():          # 先頭の非空プールで1回だけ検証
+            if len(indices) > 0:
+                sample = self.store.pool_xyz(key)[indices[:1024]]
+                if not self.scene.verify_projection_matrix(M, sample):
+                    raise ProjectionMismatchError(
+                        "The projection matrix does not match vispy's chained transform "
+                        "(a non-linear transform may have entered the camera chain)."
+                    )
+                break
+
+        a, c = pk.pick_planes(M, screen_pt, CENTER_PICK_RADIUS_PX)
+        buf = np.empty((4, pk.PICK_CHUNK), dtype=np.float64)
+
+        best_key = None
         best_xyz = None
-        best_dist2 = None
-        for key, indices in self.store.view_state["visible_indices"].items():
+        best_d2 = np.inf
+        for key, indices in candidates.items():
             if len(indices) == 0:
                 continue
-            xyz = self.store.pool_xyz(key)[indices]
-            try:
-                projected, valid = self.scene.world_to_screen(xyz)
-            except ProjectionMismatchError as e:
-                QMessageBox.critical(self, "エラー", str(e))
-                return
-            if not valid.any():
-                continue
-            d2 = np.where(valid, np.sum((projected - screen_pt) ** 2, axis=1), np.inf)
-            i = np.argmin(d2)
-            if best_dist2 is None or d2[i] < best_dist2:
-                best_dist2 = d2[i]
-                best_xyz = xyz[i]
+            bbox = self.store.pool_bbox(key)
+            if bbox is not None and pk.box_rejects(a, c, bbox):
+                continue                                  # 1点も触らずに飛ばす（§4.4）
+            xyz = self.store.pool_xyz(key)
+            row, d2 = pk.nearest_on_screen(xyz, indices, M, a, c, screen_pt, buf=buf)
+            if row is not None and d2 < best_d2:
+                best_d2 = d2
+                best_xyz = xyz[row]
+                best_key = key
 
-        if best_xyz is None or best_dist2 > CENTER_PICK_RADIUS_PX ** 2:
-            self.panel.set_status("回転中心: 近くに点が見つかりませんでした")
+        if best_xyz is None or best_d2 > CENTER_PICK_RADIUS_PX ** 2:
+            return None                                   # 正方形の角は半径より遠い（§4.2）
+        return best_key, best_xyz, best_d2
+
+    def _on_center_pick(self, screen_pt: list[float]):
+        """クリック位置に最も近い可視点へ回転中心を移す。
+
+        探索は`_on_identify_pick`と同じ`_pick_nearest_visible`
+        （docs/identify_speed_plan.md §4）。
+        """
+        self.panel.reset_center_pick_button()
+        dlg = self._show_busy("Searching...")
+        try:
+            hit = self._pick_nearest_visible(screen_pt)
+        except ProjectionMismatchError as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
             return
 
+        if hit is None:
+            dlg.close()
+            self.panel.set_status("Pivot: no point found nearby")
+            return
+
+        _key, best_xyz, _d2 = hit
+        dlg.close()
         self.scene.set_camera_center(best_xyz)
         self.panel.set_status(
-            f"回転中心を移動: ({best_xyz[0]:.2f}, {best_xyz[1]:.2f}, {best_xyz[2]:.2f})"
+            f"Pivot moved to ({best_xyz[0]:.2f}, {best_xyz[1]:.2f}, {best_xyz[2]:.2f})"
         )
 
     def _on_start_identify(self):
         if not self.store.has_loaded_pools():
-            QMessageBox.warning(self, "警告", "先にソースまたは個体をロードしてください")
+            QMessageBox.warning(self, "Warning", "Load a source or a tree first.")
             self.panel.reset_identify_button()
             return
         self.scene.start_identify_mode()
@@ -1682,36 +2100,27 @@ class MistApp(QMainWindow):
         """クリック位置に最も近い可視点の所属を表示する。
 
         点がどのプールにあるかが所属そのものなので、assignmentを引く必要はない（§6.1）。
+        探索は`_pick_nearest_visible`（docs/identify_speed_plan.md §4）。
+        可視点が多いと待たされるのでビジーダイアログを出す。閉じるのは`_redraw()`の後
+        ——ハイライト色の変更は、そのプールのレイヤーをGPUへ積み直させるので、
+        大きいソースを当てたときはそちらも待ち時間のうち（§5.4）。
         """
         self.panel.reset_identify_button()
-        screen_pt = np.array(screen_pt)
+        dlg = self._show_busy("Searching...")
+        try:
+            hit = self._pick_nearest_visible(screen_pt)
+        except ProjectionMismatchError as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
+            return
 
-        best_xyz = None
-        best_dist2 = None
-        best_key = None
-        for key, indices in self.store.view_state["visible_indices"].items():
-            if len(indices) == 0:
-                continue
-            xyz = self.store.pool_xyz(key)[indices]
-            try:
-                projected, valid = self.scene.world_to_screen(xyz)
-            except ProjectionMismatchError as e:
-                QMessageBox.critical(self, "エラー", str(e))
-                return
-            if not valid.any():
-                continue
-            d2 = np.where(valid, np.sum((projected - screen_pt) ** 2, axis=1), np.inf)
-            i = np.argmin(d2)
-            if best_dist2 is None or d2[i] < best_dist2:
-                best_dist2 = d2[i]
-                best_xyz = xyz[i]
-                best_key = key
-
-        if best_xyz is None or best_dist2 > CENTER_PICK_RADIUS_PX ** 2:
+        if hit is None:
+            dlg.close()
             self.scene.hide_pick_label()
             self.panel.set_status("No point near the click")
             return
 
+        best_key, _best_xyz, _d2 = hit
         kind, ident = best_key
         if kind == POOL_SOURCE:
             text = f"source / {self.store.meta.sources[ident].name}"
@@ -1724,9 +2133,10 @@ class MistApp(QMainWindow):
 
         self._identify_active = True
         self.right_panel.set_highlight(self._highlighted_source_id, self._highlighted_tree_id)
+        self._redraw()
+        dlg.close()
         self.scene.show_pick_label(text)
         self.panel.set_status(text)
-        self._redraw()
 
     def _on_view_preset(self, name: str):
         """ビュープリセット切替。向きだけを変える（距離は変えない、§3）。
@@ -1863,7 +2273,7 @@ def _select_in_polygon(src_xyz: np.ndarray, indices: np.ndarray,
         idx = indices[s:s + _PROJECT_CHUNK]
         h = src_xyz[idx] @ A + b  # (C, 4) 同次canvas座標
         w = h[:, 3]
-        valid = w > 0  # カメラ後方の点を除外（world_to_screenと同じセマンティクス）
+        valid = w > 0  # カメラ後方の点を除外（w<=0をW除算すると符号反転して画面内に写るため）
         xy = h[:, :2] / np.where(valid, w, 1.0)[:, None]
         cand = valid & (xy[:, 0] >= bx0) & (xy[:, 0] <= bx1) \
                      & (xy[:, 1] >= by0) & (xy[:, 1] <= by1)
@@ -1872,6 +2282,19 @@ def _select_in_polygon(src_xyz: np.ndarray, indices: np.ndarray,
             sub[cand] = _points_in_polygon(xy[cand], polygon)
             inside[s:s + len(idx)] = sub
     return inside
+
+
+def _count_selected_outside(selected: dict, visible: dict) -> int:
+    """選択点のうち `visible`（プールキー -> 可視行の配列）に含まれない点の数。
+
+    高さクリップの範囲外に残った選択点を数えるのに使う。
+    """
+    n = 0
+    for key, mask in selected.items():
+        idx = visible.get(key)
+        n_in = 0 if idx is None else int(np.count_nonzero(mask[idx]))
+        n += int(np.count_nonzero(mask)) - n_in
+    return n
 
 
 def main():
@@ -1897,9 +2320,9 @@ def main():
             # UIと同じ規則にする。引数で渡したフォルダが黙ってプロジェクトになる経路を
             # 残すと、New/Openを分けた意味が無い（docs/project_open_close_plan.md §1）
             QMessageBox.warning(
-                window, "プロジェクトではありません",
-                f"{folder} は MIST のプロジェクトフォルダではありません。\n\n"
-                "新しいプロジェクトを作るには「New Project」を使ってください。"
+                window, "Not a project",
+                f"{folder} is not a MIST project folder.\n\n"
+                "Use New Project to create one."
             )
 
     sys.exit(app.exec_())

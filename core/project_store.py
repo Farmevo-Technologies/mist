@@ -12,15 +12,19 @@ project_store.py
 <project_folder>/
 ├── project.json              - {json_version:3, rev, prev_rev} だけを持つポインタ。唯一の可変ファイル
 ├── raw/
-│   └── Sources/<sid>/xyz.npy         - (N,3) float64  不変・版を持たない
+│   └── sources/<sid>/xyz.npy         - (N,3) float64  不変・版を持たない
 ├── revs/
 │   └── <rev>.json                    - 世代の目録。書いたら不変
 └── data/
-    ├── Sources/<sid>/<ref>/assignment.npy          - (N,) int32
-    └── Trees/<tid>/<ref>/{xyz,source_id,local_id}.npy
+    ├── sources/<sid>/<ref>/assignment.npy          - (N,) int32
+    └── trees/<tid>/<ref>/{xyz,source_id,local_id}.npy
 
 `raw/` と `revs/<rev>.json`・`data/` 配下のオブジェクト版は書いたら不変。
 `project.json` の置換 1 回だけがコミット点（§5.2 手順5）。
+
+ディレクトリ名は小文字（`raw/sources`・`data/sources`・`data/trees`）。それ以前に
+作られたプロジェクトは大文字（`Sources` / `Trees`）で、そちらは改名せずそのまま
+読み書きを続ける（`_pool_dir`）。新しく作るのは常に小文字。
 
 関数一覧：
 ──────────────────────────────────────
@@ -30,9 +34,9 @@ utc_now_iso             ：　目録のcreated_at用のUTCタイムスタンプ�
 empty_catalog           ：　ソースも個体も無い最初の世代の目録を作る
 
 [パス解決（§4.3）]
-raw_xyz_path            ：　raw/Sources/<sid>/xyz.npy
-assignment_path         ：　目録cat経由でdata/Sources/<sid>/<ref>/assignment.npyを解決する
-tree_dir                ：　目録cat経由でdata/Trees/<tid>/<ref>/を解決する
+raw_xyz_path            ：　raw/sources/<sid>/xyz.npy
+assignment_path         ：　目録cat経由でdata/sources/<sid>/<ref>/assignment.npyを解決する
+tree_dir                ：　目録cat経由でdata/trees/<tid>/<ref>/を解決する
 
 [読み込み]
 load_pointer            ：　project.jsonを読みProjectPointerを返す。json_versionが3以外ならエラー（§8）
@@ -62,7 +66,8 @@ check_refs              ：　目録が参照するファイルが実在する�
 
 [ゴミ回収（§5.4）]
 collect_garbage         ：　rev/prev_revの2世代から参照されないrevs/*.json・data/配下の版を削除する。
-                          raw/の孤児は削除せず、報告のみ（戻り値のsid一覧）。削除の失敗は無視する
+                          raw/の孤児は削除済みソース（sid < next_source_id、§5.8）だけ削除し、
+                          中断したインポートの残骸は報告のみ（戻り値のsid一覧）。削除の失敗は無視する
 """
 
 from __future__ import annotations
@@ -85,8 +90,16 @@ PROJECT_JSON_NAME = "project.json"
 RAW_DIRNAME = "raw"
 DATA_DIRNAME = "data"
 REVS_DIRNAME = "revs"
-SOURCES_DIRNAME = "Sources"
-TREES_DIRNAME = "Trees"
+SOURCES_DIRNAME = "sources"
+TREES_DIRNAME = "trees"
+LEGACY_SOURCES_DIRNAME = "Sources"
+LEGACY_TREES_DIRNAME = "Trees"
+"""json_version:3 の途中まで使っていた大文字の綴り。既存プロジェクトを読むためだけに残す。
+
+新しく作るディレクトリは必ず小文字。大文字のディレクトリを小文字へ改名することは
+**しない**（既存プロジェクトのディスク上の中身はこの変更で1バイトも変わらない）。
+綴りの解決は`_pool_dir`に閉じている。
+"""
 ID_DIR_WIDTH = 4  # ゼロ埋め幅（表示上の都合。IDがこれを超えれば自然に桁が増える。§2.3）
 
 CHUNK_SIZE = 500_000  # LASインポートのチャンクサイズ
@@ -197,27 +210,74 @@ def _tree_id_dirname(tree_id: int) -> str:
     return f"{tree_id:0{ID_DIR_WIDTH}d}"
 
 
+def _pool_dir(parent: Path, name: str, legacy: str) -> Path:
+    """`parent/name` を返す。ただしそれが無く `parent/legacy` があればそちらを返す。
+
+    ディレクトリ名は小文字（`sources` / `trees`）が正だが、それ以前に作られた
+    プロジェクトは大文字（`Sources` / `Trees`）で作られている。既存プロジェクトを
+    改名せずに読み書きし続けるための唯一の分岐点であり、**読み・書き・ゴミ回収が
+    同じ答えを得る**ことがこの関数を1つにしてある理由である。
+    読みだけ大文字を見ると、保存した瞬間に1つのプロジェクトが2つの綴りへ
+    分裂し、目録の`ref`が指す版をゴミ回収が見落とす。
+
+    判定はこのディレクトリ自身の存在だけで閉じており、プロジェクト全体で
+    綴りを1つに揃えることはしない（個体をまだ保存していない既存プロジェクトでは
+    `data/Sources`と`data/trees`が並び得る。どちらも正しく解決される）。
+
+    大小を区別しないFS（Windowsの既定のNTFS）では、既存プロジェクトでも
+    `parent/name`の`exists()`がTrueになるため小文字の綴りが返るが、
+    その`Path`は既存の大文字ディレクトリを指す。動作は同じで、
+    表示上の綴りだけが実体と食い違う。
+
+    `legacy`側だけ`is_dir()`なのは、`Sources`という名前のファイルを
+    ディレクトリとして掴まないため。`name`側を`exists()`にしてあるのは、
+    `sources`がファイルだった場合に現行どおり`mkdir`で失敗させるため
+    （壊れたフォルダを静かに別の場所へ迂回させない）。
+    """
+    path = parent / name
+    if not path.exists():
+        legacy_path = parent / legacy
+        if legacy_path.is_dir():
+            return legacy_path
+    return path
+
+
+def _raw_sources_dir(folder: str | Path) -> Path:
+    """raw/sources/（無ければraw/Sources/）。"""
+    return _pool_dir(Path(folder) / RAW_DIRNAME, SOURCES_DIRNAME, LEGACY_SOURCES_DIRNAME)
+
+
+def _data_sources_dir(folder: str | Path) -> Path:
+    """data/sources/（無ければdata/Sources/）。"""
+    return _pool_dir(Path(folder) / DATA_DIRNAME, SOURCES_DIRNAME, LEGACY_SOURCES_DIRNAME)
+
+
+def _data_trees_dir(folder: str | Path) -> Path:
+    """data/trees/（無ければdata/Trees/）。"""
+    return _pool_dir(Path(folder) / DATA_DIRNAME, TREES_DIRNAME, LEGACY_TREES_DIRNAME)
+
+
 def raw_xyz_path(folder: str | Path, source_id: int) -> Path:
-    """raw/Sources/<sid>/xyz.npy （不変・版を持たない）。"""
-    return Path(folder) / RAW_DIRNAME / SOURCES_DIRNAME / _source_id_dirname(source_id) / "xyz.npy"
+    """raw/sources/<sid>/xyz.npy （不変・版を持たない）。既存プロジェクトではraw/Sources/。"""
+    return _raw_sources_dir(folder) / _source_id_dirname(source_id) / "xyz.npy"
 
 
 def _source_data_dir(folder: str | Path, source_id: int, rev: str) -> Path:
-    return Path(folder) / DATA_DIRNAME / SOURCES_DIRNAME / _source_id_dirname(source_id) / rev
+    return _data_sources_dir(folder) / _source_id_dirname(source_id) / rev
 
 
 def _tree_data_dir(folder: str | Path, tree_id: int, rev: str) -> Path:
-    return Path(folder) / DATA_DIRNAME / TREES_DIRNAME / _tree_id_dirname(tree_id) / rev
+    return _data_trees_dir(folder) / _tree_id_dirname(tree_id) / rev
 
 
 def assignment_path(folder: str | Path, cat: Catalog, source_id: int) -> Path:
-    """data/Sources/<sid>/<cat.sources[sid].ref>/assignment.npy。"""
+    """data/sources/<sid>/<cat.sources[sid].ref>/assignment.npy。"""
     ref = cat.sources[source_id].ref
     return _source_data_dir(folder, source_id, ref) / "assignment.npy"
 
 
 def tree_dir(folder: str | Path, cat: Catalog, tree_id: int) -> Path:
-    """data/Trees/<tid>/<cat.trees[tid].ref>/。"""
+    """data/trees/<tid>/<cat.trees[tid].ref>/。"""
     ref = cat.trees[tree_id].ref
     return _tree_data_dir(folder, tree_id, ref)
 
@@ -258,7 +318,7 @@ def _write_new_npy(path: Path, array: np.ndarray):
     目録に載らないゴミが残るだけ。既存ファイルへの上書きは不変条件違反として拒否する。
     """
     if path.exists():
-        raise FileExistsError(f"既存のファイルを上書きすることはできません: {path}")
+        raise FileExistsError(f"Refusing to overwrite an existing file: {path}")
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
         np.save(f, array)
@@ -283,8 +343,8 @@ def load_pointer(folder: str | Path) -> ProjectPointer:
     version = data.get("json_version")
     if version != PROJECT_JSON_VERSION:
         raise UnsupportedProjectVersionError(
-            f"このプロジェクトは対応していない形式です（json_version={version!r}）。"
-            "元のLASファイルから新規プロジェクトを作成してください。"
+            f"This project has an unsupported format (json_version={version!r}). "
+            "Create a new project from the original LAS files."
         )
     return ProjectPointer(
         json_version=version,
@@ -533,7 +593,7 @@ def write_tree_arrays(folder: str | Path, tree_id: int, rev: str,
     n = len(xyz)
     if len(source_id) != n or len(local_id) != n:
         raise ValueError(
-            f"tree {tree_id}: xyz/source_id/local_id の長さが揃っていない "
+            f"tree {tree_id}: xyz/source_id/local_id lengths do not match "
             f"({n}, {len(source_id)}, {len(local_id)})"
         )
     order = np.argsort(np.asarray(source_id), kind="stable")
@@ -588,7 +648,7 @@ def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
     if source_id in cat.sources:
         # 目録に載っているソースのraw/は、いかなる場合も触らない（§10.1）
         if xyz_path.exists():
-            raise FileExistsError(f"既存のファイルを上書きすることはできません: {xyz_path}")
+            raise FileExistsError(f"Refusing to overwrite an existing file: {xyz_path}")
     elif xyz_path.parent.exists():
         # 目録に無いsid＝中断したインポートの残骸。これから使うIDとして明示的に回収する
         shutil.rmtree(xyz_path.parent)
@@ -684,9 +744,11 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
     """`cat`（現在の世代）と`prev_cat`（1つ前、無ければNone）から参照されない
     `revs/*.json`・`data/`配下の版を削除する（§5.4）。
 
-    `raw/`の孤児（どちらの目録にも現れないsource_id）だけは自動削除しない
-    （元LASからの再インポートが必要な、唯一失うと復旧できないデータのため）。
-    削除せずに、そのsource_idの一覧を返す（報告のみ）。
+    `raw/`の孤児（どちらの目録にも現れないsource_id）は、`sid < cat.next_source_id`
+    なら一度コミットされた後に削除されたソース（§5.8）なので削除する。
+    `sid >= next_source_id`は中断したインポートの残骸で、元LASからの再インポートが
+    必要な唯一失うと復旧できないデータのため自動削除しない。削除せずに、その
+    source_idの一覧を返す（報告のみ）。
 
     削除の失敗はすべて無視する。呼び出し側から見て、この関数は例外を送出しない。
     """
@@ -719,8 +781,8 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
             if entry.suffix == ".json" and entry.stem not in referenced_revs:
                 _unlink_ignore_errors(entry)
 
-    # data/Sources/<sid>/ ： 対象外のsidはディレクトリごと、対象内でも未参照の版だけ削除
-    sources_data_dir = folder / DATA_DIRNAME / SOURCES_DIRNAME
+    # data/sources/<sid>/ ： 対象外のsidはディレクトリごと、対象内でも未参照の版だけ削除
+    sources_data_dir = _data_sources_dir(folder)
     if sources_data_dir.is_dir():
         for sid_dir in sources_data_dir.iterdir():
             if not sid_dir.is_dir():
@@ -737,8 +799,8 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                 if ver_dir.is_dir() and ver_dir.name not in keep:
                     _rmtree_ignore_errors(ver_dir)
 
-    # data/Trees/<tid>/ ： 同様
-    trees_data_dir = folder / DATA_DIRNAME / TREES_DIRNAME
+    # data/trees/<tid>/ ： 同様
+    trees_data_dir = _data_trees_dir(folder)
     if trees_data_dir.is_dir():
         for tid_dir in trees_data_dir.iterdir():
             if not tid_dir.is_dir():
@@ -755,9 +817,10 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                 if ver_dir.is_dir() and ver_dir.name not in keep:
                     _rmtree_ignore_errors(ver_dir)
 
-    # raw/Sources/<sid>/ の孤児は削除せず、報告のみ
+    # raw/sources/<sid>/ ： 削除済みソース（sid < next_source_id）だけ削除し、
+    # 中断したインポートの残骸（sid >= next_source_id）は報告のみ（§5.4, §5.8）
     orphan_raw_source_ids: list[int] = []
-    raw_sources_dir = folder / RAW_DIRNAME / SOURCES_DIRNAME
+    raw_sources_dir = _raw_sources_dir(folder)
     if raw_sources_dir.is_dir():
         for sid_dir in raw_sources_dir.iterdir():
             if not sid_dir.is_dir():
@@ -766,7 +829,11 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                 sid = int(sid_dir.name)
             except ValueError:
                 continue
-            if sid not in referenced_source_ids:
+            if sid in referenced_source_ids:
+                continue
+            if sid < cat.next_source_id:
+                _rmtree_ignore_errors(sid_dir)
+            else:
                 orphan_raw_source_ids.append(sid)
 
     return sorted(orphan_raw_source_ids)

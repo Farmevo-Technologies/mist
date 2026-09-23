@@ -101,9 +101,11 @@ docs/loaded_panel_treeview_plan.md §4.2）。
 
 [モジュール関数]
 _section_label                     ：　セクション見出し用ウィジェット。両パネルの本体からの
-                                      呼び出しは無くなったが、ui/adjacent_load_dialog.py・
-                                      ui/export_dialog.py が引き続きここから import している
-                                      （削除不可）
+                                      呼び出しは無くなったが、ui/adjacent_load_dialog.py が
+                                      引き続きここから import している（削除不可）。`leading`
+                                      を渡すと左端にウィジェットを置き、左余白を0にする
+                                      （同ダイアログのグループ一括チェック用、
+                                      docs/adjacent_select_header_plan.md §3.4）
 
 [シグナル]
 sig_source_visibility   ：　（ロード済み）ソースの表示/非表示切り替え (source_id, visible)
@@ -117,7 +119,9 @@ sig_tree_renamed        ：　個体のリネーム確定 (tree_id, new_name)。
                           （ダブルクリックまたは右クリックメニューの「名前を変更」から、docs/rename_tree_plan.md §3.1）
 sig_tree_unassign_requested：　個体を未分類に戻す要求 (tree_id)。個体行の右クリックメニュー「未分類に戻す」から
                           （プロジェクト/ロード済み両方の行から発火しうる、docs/unassign_tree_plan.md §4.2）
-sig_tree_highlighted    ：　（ロード済み）個体のハイライト対象 (tree_id | None)
+sig_source_delete_requested：　ソースの削除要求 (source_id)。ソース行の右クリックメニュー「Delete Source」から
+                          （プロジェクト/ロード済み両方の行から発火しうる。可否の判定はMistApp側、v3 §5.8）
+sig_tree_highlighted   ：　（ロード済み）個体のハイライト対象 (tree_id | None)
 sig_all_visible         ：　（ロード済み）共通ヘッダーのeyeで全ソース・全個体をまとめて表示/非表示
                           （旧sig_source_all_visible/sig_tree_all_visibleを統合、
                           docs/loaded_panel_folder_plan.md §4.7）
@@ -158,6 +162,11 @@ RightPanel.update_loaded_trees   ：　ロード済みパネルのTreeフォル�
                                     （docs/loaded_panel_folder_plan.md §4.6・§5.1、
                                     docs/panel_metric_column_plan.md §4.5、
                                     docs/loaded_panel_treeview_plan.md §4.3）
+RightPanel.update_loaded         ：　ロード済みパネルのSource/Tree両フォルダを1回で再構築する。
+                                    実体は`LoadedTreeView.set_pools`に委譲する（全再構築が1回で
+                                    済む、docs/loaded_panel_stale_args_plan.md §5.3）。
+                                    `update_loaded_sources`/`update_loaded_trees`は片方だけ
+                                    更新する呼び出し元のために残す
 RightPanel.set_highlight         ：　外部（Identify）からハイライト対象を設定する。
                                     実体は`LoadedTreeView.set_highlight`に委譲する
                                     （シグナルは出さない、docs/identify_scroll_plan.md、
@@ -197,14 +206,24 @@ from ui.loaded_tree import LoadedTreeView
 from core.panel_metrics import METRIC_PROG, PROJECT_METRICS, metric_spec
 
 
-def _section_label(text: str, icon_filename: str | None = None) -> QWidget:
+def _section_label(text: str, icon_filename: str | None = None,
+                   leading: QWidget | None = None) -> QWidget:
     """セクション見出し用のウィジェット。アイコン（任意）＋テキストを横並びにし、
-    背景色を付けて本文行と視覚的に区別する。"""
+    背景色を付けて本文行と視覚的に区別する。
+
+    `leading` を渡すと、アイコン・テキストより前（左端）にそのウィジェットを置き、
+    **左の余白を 0 にする**。`ui/adjacent_load_dialog.py` がグループ一括選択の
+    チェックボックスを、下の行のチェックボックス（行の左余白は 0）と縦にそろえて
+    置くために使う（docs/adjacent_select_header_plan.md §3.4）。既定は None で、
+    そのときは従来どおり左余白 6px。
+    """
     container = QWidget()
     container.setStyleSheet("background-color: #333;")
     h = QHBoxLayout(container)
-    h.setContentsMargins(6, 4, 6, 4)
+    h.setContentsMargins(0 if leading is not None else 6, 4, 6, 4)
     h.setSpacing(4)
+    if leading is not None:
+        h.addWidget(leading)
     if icon_filename is not None:
         icon_lbl = QLabel()
         icon_lbl.setPixmap(_load_svg_icon(icon_filename, QColor("#ccc"), size=14).pixmap(14, 14))
@@ -260,6 +279,7 @@ class RightPanel(QWidget):
     sig_tree_lock_changed     = pyqtSignal(int, bool)  # (tree_id, locked)
     sig_tree_renamed          = pyqtSignal(int, str)   # (tree_id, new_name)
     sig_tree_unassign_requested = pyqtSignal(int)      # tree_id を未分類に戻す要求
+    sig_source_delete_requested = pyqtSignal(int)      # source_id を削除する要求
     sig_tree_highlighted      = pyqtSignal(object)     # tree_id(int) | None
     sig_all_visible           = pyqtSignal(bool)       # True=全表示, False=全非表示（旧2本を統合）
     # シグナル（プロジェクトパネル: ロード/アンロード）
@@ -308,7 +328,7 @@ class RightPanel(QWidget):
         v = QVBoxLayout(container)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        self._btn_project_metric = self._make_icon_button("ti-arrows-sort.svg", "行に表示する値を選ぶ")
+        self._btn_project_metric = self._make_icon_button("ti-arrows-sort.svg", "Choose the value shown on each row")
         self._btn_project_metric.setEnabled(False)    # プロジェクトを開くまで無効（Advanceと同条件）
         self._btn_project_metric.clicked.connect(
             lambda: self._show_metric_menu(self._btn_project_metric, PROJECT_METRICS,
@@ -316,11 +336,11 @@ class RightPanel(QWidget):
         # Advanceは一覧表を開くのでテーブルアイコン。ラベルが消えるぶん機能名は
         # ツールチップの先頭に残す
         self._btn_advance = self._make_icon_button(
-            "ti-table.svg", "Advance: ソース・個体の詳細を一覧する")
+            "ti-table.svg", "Advance: list details for every source and tree")
         self._btn_advance.setEnabled(False)           # プロジェクトを開くまで無効
         self._btn_advance.clicked.connect(self.sig_advance_requested.emit)
         self._project_header = _GroupHeader(
-            "プロジェクト", right_widgets=[self._btn_project_metric, self._btn_advance])
+            "Project", right_widgets=[self._btn_project_metric, self._btn_advance])
         self._project_header.clicked.connect(self._toggle_project_group)
         v.addWidget(self._project_header)
 
@@ -382,14 +402,16 @@ class RightPanel(QWidget):
             lambda tid=obj_id: self._project_view.edit_tree_name(tid))
         on_unassign = None if is_source else (
             lambda i=obj_id: self.sig_tree_unassign_requested.emit(i))
+        on_delete = None if not is_source else (
+            lambda i=obj_id: self.sig_source_delete_requested.emit(i))
         self._show_load_menu(
             row_widget, pos, loaded,
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
-            on_rename, on_unassign)
+            on_rename, on_unassign, on_delete)
 
     def _show_load_menu(self, row: QWidget, pos, loaded: bool, on_chosen, on_adjacent,
-                         on_rename=None, on_unassign=None):
+                         on_rename=None, on_unassign=None, on_delete=None):
         """行の右クリックメニュー（ロード / アンロード、§11.2 ＋ 隣接一括ロード、
         docs/adjacent_load_plan.md §3.3 ＋ 個体の改名、docs/rename_tree_plan.md §3.1 ＋
         個体を未分類に戻す、docs/unassign_tree_plan.md §3.1）。
@@ -397,21 +419,27 @@ class RightPanel(QWidget):
         常に出す。「名前を変更」は on_rename が渡されたときだけ（＝個体行だけ）出す。
         `on_unassign` を渡した行（個体行のみ）には区切り線と「未分類に戻す」を足す
         （docs/unassign_tree_plan.md §3.1）。破壊的な操作なので最後に置く。
+        `on_delete` を渡した行（ソース行のみ）も同様に「Delete Source」を足す（v3 §5.8）。
+        全点未分類かどうかはここでは見ない（判定はMistApp側）。
         プロジェクトパネルとロード済みパネルの両方から呼ばれる（docs/unload_plan.md §4.3）。
         `row`はどちらのパネルでも`mapToGlobal`が使えれば良く、`QTreeView`のビューポートを
         渡しても動く（docs/loaded_panel_treeview_plan.md §4.3）。
         """
         menu = QMenu(self)
-        act_load = menu.addAction("アンロード" if loaded else "ロード")
-        act_adjacent = menu.addAction("隣接ソース・個体もロード...")
+        act_load = menu.addAction("Unload" if loaded else "Load")
+        act_adjacent = menu.addAction("Load Neighbors")
         act_rename = None
         if on_rename is not None:
             menu.addSeparator()
-            act_rename = menu.addAction("名前を変更")
+            act_rename = menu.addAction("Rename")
         act_unassign = None
         if on_unassign is not None:
             menu.addSeparator()
-            act_unassign = menu.addAction("未分類に戻す")
+            act_unassign = menu.addAction("Return to Unassigned")
+        act_delete = None
+        if on_delete is not None:
+            menu.addSeparator()
+            act_delete = menu.addAction("Delete Source")
         chosen = menu.exec_(row.mapToGlobal(pos))
         if chosen is act_load:
             on_chosen(not loaded)
@@ -421,6 +449,8 @@ class RightPanel(QWidget):
             on_rename()
         elif act_unassign is not None and chosen is act_unassign:
             on_unassign()
+        elif act_delete is not None and chosen is act_delete:
+            on_delete()
 
     # ──────────────────────────────────────
     # ロード済みパネル（§11.2: eye/lock/色/リネーム/ハイライト）
@@ -431,17 +461,17 @@ class RightPanel(QWidget):
         v = QVBoxLayout(container)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
-        self._btn_loaded_metric = self._make_icon_button("ti-arrows-sort.svg", "行に表示する値を選ぶ")
+        self._btn_loaded_metric = self._make_icon_button("ti-arrows-sort.svg", "Choose the value shown on each row")
         self._btn_loaded_metric.setEnabled(False)     # ロード済み0件では無効（Advanceと同条件）
         self._btn_loaded_metric.clicked.connect(
             lambda: self._show_metric_menu(self._btn_loaded_metric, self._loaded_view.metric_specs,
                                             self._loaded_view.metric_key, self._on_loaded_metric_picked))
         self._btn_loaded_advance = self._make_icon_button(
-            "ti-table.svg", "Advance: ロード済みのソース・個体の実測値を一覧する")
+            "ti-table.svg", "Advance: list measured values for loaded sources and trees")
         self._btn_loaded_advance.setEnabled(False)           # ロード済み0件では無効
         self._btn_loaded_advance.clicked.connect(self.sig_loaded_advance_requested.emit)
         self._loaded_header = _GroupHeader(
-            "ロード済み", right_widgets=[self._btn_loaded_metric, self._btn_loaded_advance])
+            "Loaded", right_widgets=[self._btn_loaded_metric, self._btn_loaded_advance])
         self._loaded_header.clicked.connect(self._toggle_loaded_group)
         v.addWidget(self._loaded_header)
 
@@ -564,7 +594,7 @@ class RightPanel(QWidget):
         """ロード済み⇅ボタンのツールチップを、`LoadedTreeView`が持つキー・候補から更新する
         （キー・候補の持ち主をビューへ移したことに伴う、docs/loaded_panel_treeview_plan.md §4.4）。"""
         spec = metric_spec(self._loaded_view.metric_specs, self._loaded_view.metric_key)
-        self._btn_loaded_metric.setToolTip(f"行に表示する値を選ぶ（いま: {spec.label}）")
+        self._btn_loaded_metric.setToolTip(f"Choose the value shown on each row (now: {spec.label})")
 
     def _on_loaded_metric_picked(self, key: str):
         """見出しの⇅メニューでロード済みパネルの表示プロパティを切り替える
@@ -604,6 +634,18 @@ class RightPanel(QWidget):
         self._loaded_view.set_trees(tree_names, tree_colors, metrics, tree_locked, tree_visible)
         self._update_loaded_buttons_enabled()
 
+    def update_loaded(self, source_args: tuple, tree_args: tuple):
+        """ロード済みパネルのSource/Tree両フォルダを1回の`refresh()`でまとめて再構築する。
+
+        `source_args`/`tree_args`はそれぞれ`update_loaded_sources`/`update_loaded_trees`と
+        同じ5つ組（names, colors, metrics, locked, visible）。`update_loaded_sources`→
+        `update_loaded_trees`と2回呼ぶとモデルの全再構築が2回走るため、両方を続けて更新する
+        呼び出し元はこちらを使う（実体は`LoadedTreeView.set_pools`、
+        docs/loaded_panel_stale_args_plan.md §5.3）。
+        """
+        self._loaded_view.set_pools(source_args, tree_args)
+        self._update_loaded_buttons_enabled()
+
     def set_highlight(self, source_id: int | None, tree_id: int | None):
         """外部（Identify）からハイライト対象を設定する。実体は`LoadedTreeView.set_highlight`
         に委譲する ―― シグナルは出さず、選択の変更として同期する
@@ -640,9 +682,11 @@ class RightPanel(QWidget):
             lambda tid=obj_id: self._loaded_view.edit_tree_name(tid))
         on_unassign = None if is_source else (
             lambda i=obj_id: self.sig_tree_unassign_requested.emit(i))
+        on_delete = None if not is_source else (
+            lambda i=obj_id: self.sig_source_delete_requested.emit(i))
         self._show_load_menu(
             viewport, pos, True,
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
-            on_rename, on_unassign,
+            on_rename, on_unassign, on_delete,
         )

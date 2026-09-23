@@ -5,7 +5,8 @@ left_panel.py
 - New Project / Open Project / Close Project / Import LAS / Export LAS
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
-- Height Clip: Edit toggle + Z min/max sliders with Apply/Reset
+- Height Clip: 見出し / 現在の有効範囲ラベル / Edit / Reset の4つだけ（docs/height_clip_bottom_bar_plan.md
+  §3.1）。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
 
 ソースファイル一覧・個体一覧・個体出力は ui/right_panel.py の RightPanel に分離されている。
 
@@ -17,7 +18,11 @@ LeftPanel._make_clip_group  ：　ポリゴン選択・クリップ操作のグ�
 LeftPanel._make_view_group  ：　ビュー操作（プリセット・Fit・回転中心設定・所属表示）のグループ作成
 LeftPanel._make_view_preset_grid：　ビュープリセット7個+Fitボタンを2行×4列で並べる（§5.4）
 _view_icon（モジュール関数）：　assets/view-<name>.svg をUI色で塗ったQIconを返す（ビュープリセット用の自作アイコン）
-LeftPanel._make_height_clip_group：　高さクリップ（Z範囲指定）のグループ作成
+LeftPanel._make_height_clip_group：　高さクリップの常設パネル（見出し/Rangeラベル/Edit/Reset）を作成。
+                          見出し行右端に● Active/Inactive（_apply_height_edit_stateで更新）。
+                          スライダー本体（HeightClipBar）はここでは作るだけでレイアウトには入れない
+                          （main.pyがscene.attach_bottom_overlayで3Dビュー側へ載せる、
+                          docs/height_clip_bottom_bar_plan.md §5.3）
 
 [シグナル]
 sig_new_project         ：　プロジェクトを新規作成
@@ -28,14 +33,23 @@ sig_view_preset         ：　ビュープリセット切替 ("top"/"bottom"/"fr
 sig_zoom_fit            ：　Zoom to Fit（表示中の点群に合わせてカメラを調整）
 sig_height_range_changed：　高さクリップを適用 (z_min, z_max)
 sig_height_range_reset  ：　高さクリップを解除
-sig_height_range_preview：　高さクリップスライダー操作中のプレビュー (z_min, z_max)
+sig_height_range_preview：　高さクリップバー操作中のプレビュー (z_min, z_max)。毎ティック発火
+sig_height_range_committed：　範囲外ダークアウトの組み直しタイミング (z_min, z_max)。ハンドルを
+                          離したとき／値が止まって150ms後だけ発火（docs/height_clip_bottom_bar_plan.md §4.2）
 sig_height_edit_toggled ：　Height ClipのEditモード開始/終了 (bool)
+sig_height_interaction_toggled：　下部バーの連続操作（ドラッグ/キー操作）中か (bool)。
+                          HeightClipBar.sig_interaction_started/finishedの中継
+                          （main.pyがscene.begin_overlay_interaction/end_overlay_interactionへ
+                          つなぐ、docs/height_clip_slider_perf_plan.md §4.1）
 
 [公開API（MistAppから呼ばれる、状態更新用）]
+LeftPanel.height_clip_bar          ：　HeightClipBarインスタンス（property）。main.pyの_setup_uiが
+                          scene.attach_bottom_overlayへ渡して3Dビューへ載せる
 LeftPanel.set_project_open         ：　プロジェクトを開いているかを反映（Close Projectを有効化し、New/Open Projectを無効化）
-LeftPanel.set_height_bounds        ：　高さクリップのスライダーの範囲をデータのZ範囲に合わせる（currentで現在値を指定可）
+LeftPanel.set_height_bounds        ：　高さクリップバーの範囲をデータのZ範囲に合わせる（currentで現在値を指定可）
 LeftPanel.set_height_clip_enabled ：　Height Clipグループの有効/無効を切替（ロード済みプールが無ければFalse、§11.4）
 LeftPanel.cancel_height_edit      ：　Edit中なら取り消して抜ける（Esc・Close Projectからmain.pyが呼ぶ）
+LeftPanel.reset_height_clip       ：　Resetボタンと同じく高さクリップを解除（範囲外選択の警告から呼ぶ）
 LeftPanel.set_status              ：　ステータスラベルを更新
 LeftPanel.set_hide_button_enabled ：　非表示/選択範囲外を非表示/個体作成/選択解除ボタンの有効・無効を切替
 LeftPanel.reset_polygon_button    ：　ポリゴン選択ボタンを通常表示に戻す
@@ -47,8 +61,10 @@ LeftPanel._on_polygon_clicked    ：　ポリゴン選択ボタン押下時の�
 LeftPanel._on_center_pick_clicked：　回転中心設定ボタン押下時の見た目変更＋シグナル発火
 LeftPanel._on_identify_clicked   ：　所属表示ピックボタン押下時の見た目変更＋シグナル発火
 
-[内部処理：Height Clip Editモード（docs/height_clip_edit_plan.md）]
-LeftPanel._apply_height_edit_state：　_height_editをウィジェットの見た目・有効状態へ反映する（唯一の反映点）
+[内部処理：Height Clip Editモード（docs/height_clip_edit_plan.md、
+docs/height_clip_bottom_bar_plan.md §3.3）]
+LeftPanel._apply_height_edit_state：　_height_editをウィジェットの見た目・有効状態へ反映する（唯一の反映点）。
+                          下部バーの表示/非表示もここで切り替える
 LeftPanel._on_height_edit_clicked ：　Editボタン押下時の分岐（開始/cancel_height_edit）
 LeftPanel._begin_height_edit      ：　Editモード開始。sig_height_edit_toggled(True)を発火
 LeftPanel._end_height_edit        ：　Editモードを抜ける唯一の出口。sig_height_edit_toggled(False)を発火
@@ -61,15 +77,14 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-    QPushButton, QToolButton, QSlider, QSizePolicy,
+    QPushButton, QToolButton, QSizePolicy,
 )
 from PyQt5.QtCore import Qt, QSize, pyqtSignal
 from PyQt5.QtGui import QIcon, QColor
 
 from ui.widgets import _make_separator, _load_svg_icon
-
-# 高さクリップスライダーの整数値変換係数（小数点2桁相当）
-HEIGHT_SLIDER_SCALE = 100
+from ui.height_clip_bar import HeightClipBar
+from core.format_utils import format_height_range
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _ICON_COLOR = QColor("#ddd")  # Tabler SVG アイコン用のUI基調色
@@ -123,8 +138,10 @@ class LeftPanel(QWidget):
     sig_zoom_fit          = pyqtSignal()            # Zoom to Fit
     sig_height_range_changed = pyqtSignal(float, float)  # 高さクリップを適用 (z_min, z_max)
     sig_height_range_reset   = pyqtSignal()              # 高さクリップを解除
-    sig_height_range_preview = pyqtSignal(float, float)  # スライダー操作中のプレビュー (z_min, z_max)
+    sig_height_range_preview = pyqtSignal(float, float)  # バー操作中のプレビュー (z_min, z_max)
+    sig_height_range_committed = pyqtSignal(float, float)  # 範囲外ダークアウトの組み直しタイミング
     sig_height_edit_toggled  = pyqtSignal(bool)          # Height ClipのEditモード開始/終了
+    sig_height_interaction_toggled = pyqtSignal(bool)    # 下部バーの連続操作中か
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -162,12 +179,12 @@ class LeftPanel(QWidget):
         # New / Open はプロジェクトを開いている間は無効になる（set_project_open）。
         # 乗り換えは必ず Close Project を経由させるため、理由をツールチップに書く。
         self._btn_new_project = _project_btn("New Project", "folder-plus")
-        self._btn_new_project.setToolTip("プロジェクトを閉じてから使えます")
+        self._btn_new_project.setToolTip("Available after the current project is closed")
         self._btn_new_project.clicked.connect(self.sig_new_project.emit)
         layout.addWidget(self._btn_new_project)
 
         self._btn_open_project = _project_btn("Open Project", "folder-open")
-        self._btn_open_project.setToolTip("プロジェクトを閉じてから使えます")
+        self._btn_open_project.setToolTip("Available after the current project is closed")
         self._btn_open_project.clicked.connect(self.sig_open_project.emit)
         layout.addWidget(self._btn_open_project)
 
@@ -233,7 +250,7 @@ class LeftPanel(QWidget):
 
         self._btn_polygon = _clip_tool_btn()
         self._btn_polygon.setText("Start (Space)")
-        self._btn_polygon.setToolTip("選択開始 (Space)")
+        self._btn_polygon.setToolTip("Start selection (Space)")
         self._btn_polygon.setIcon(_png_icon("start_selection"))
         self._btn_polygon.setStyleSheet(
             "QToolButton { background-color: #1e4d1e; }" + _DISABLED_QSS
@@ -242,7 +259,7 @@ class LeftPanel(QWidget):
 
         self._btn_clear_selection = _clip_tool_btn()
         self._btn_clear_selection.setText("Deselect (D)")
-        self._btn_clear_selection.setToolTip("選択解除 (D)")
+        self._btn_clear_selection.setToolTip("Clear selection (D)")
         self._btn_clear_selection.setIcon(_png_icon("cancel_selection"))
         self._btn_clear_selection.setEnabled(False)
         self._btn_clear_selection.clicked.connect(self.sig_clear_selection.emit)
@@ -256,14 +273,14 @@ class LeftPanel(QWidget):
         # 「選択範囲だけ残す」は Invert→Hide の2手で行う。
         self._btn_hide = _clip_tool_btn()
         self._btn_hide.setText("Hide (H)")
-        self._btn_hide.setToolTip("選択点を非表示 (H)")
+        self._btn_hide.setToolTip("Hide selection (H)")
         self._btn_hide.setIcon(_png_icon("hide"))
         self._btn_hide.setEnabled(False)
         self._btn_hide.clicked.connect(self.sig_hide_selected.emit)
 
         self._btn_invert = _clip_tool_btn()
         self._btn_invert.setText("Invert (I)")
-        self._btn_invert.setToolTip("選択範囲を反転 (I)")
+        self._btn_invert.setToolTip("Invert selection (I)")
         self._btn_invert.setIcon(_png_icon("invert"))
         self._btn_invert.setEnabled(False)
         self._btn_invert.clicked.connect(self.sig_invert_selection.emit)
@@ -275,13 +292,13 @@ class LeftPanel(QWidget):
 
         btn_undo = _clip_tool_btn()
         btn_undo.setText("Undo (Ctrl+Z)")
-        btn_undo.setToolTip("クリップを1手戻す (Ctrl+Z)")
+        btn_undo.setToolTip("Undo one clip step (Ctrl+Z)")
         btn_undo.setIcon(_svg_icon("arrow-back-up"))
         btn_undo.clicked.connect(self.sig_clip_undo.emit)
 
         btn_reset = _clip_tool_btn()
         btn_reset.setText("Reset (R)")
-        btn_reset.setToolTip("クリップを全て戻す (R)")
+        btn_reset.setToolTip("Reset all clips (R)")
         btn_reset.setIcon(_svg_icon("refresh"))
         btn_reset.clicked.connect(self.sig_clip_reset.emit)
 
@@ -316,13 +333,13 @@ class LeftPanel(QWidget):
     # 表示名 / ツールチップ(軸併記) / グリッド上の位置(row, col)。LiDAR座標系に絶対的な
     # 「正面」は無いため、ツールチップに視線の軸を併記する（docs/view_preset_plan.md §3）。
     _VIEW_PRESET_BUTTONS = [
-        ("top",    "Top",    "Top (−Z → 中心)",    0, 0),
-        ("bottom", "Bottom", "Bottom (+Z → 中心)", 0, 1),
+        ("top",    "Top",    "Top (−Z → center)",    0, 0),
+        ("bottom", "Bottom", "Bottom (+Z → center)", 0, 1),
         ("front",  "Front",  "Front (−Y → +Y)",    0, 2),
         ("back",   "Back",   "Back (+Y → −Y)",     0, 3),
         ("left",   "Left",   "Left (+X → −X)",      1, 0),
         ("right",  "Right",  "Right (−X → +X)",     1, 1),
-        ("iso",    "Iso",    "Iso（等角）",          1, 2),
+        ("iso",    "Iso",    "Iso (isometric)",      1, 2),
     ]
 
     def _make_view_preset_grid(self) -> QGridLayout:
@@ -346,7 +363,7 @@ class LeftPanel(QWidget):
             btn.clicked.connect(lambda _checked=False, n=name: self.sig_view_preset.emit(n))
             grid.addWidget(btn, row, col)
 
-        btn_fit = _preset_btn("fit", "Fit", "Zoom to Fit（表示中の点群に合わせる）")
+        btn_fit = _preset_btn("fit", "Fit", "Zoom to Fit (fit the visible points)")
         btn_fit.clicked.connect(self.sig_zoom_fit.emit)
         grid.addWidget(btn_fit, 1, 3)
 
@@ -388,10 +405,23 @@ class LeftPanel(QWidget):
 
         return group
 
-    _HEIGHT_EDIT_QSS_OFF = "QPushButton { background-color: #1e3a4d; font-size: 8pt; }"
-    _HEIGHT_EDIT_QSS_ON  = "QPushButton { background-color: #4d1e1e; font-size: 8pt; }"
+    _HEIGHT_EDIT_QSS_OFF = "QPushButton { background-color: #1e3a4d; font-size: 8pt; }" + _DISABLED_QSS
+    _HEIGHT_EDIT_QSS_ON  = "QPushButton { background-color: #4d1e1e; font-size: 8pt; }" + _DISABLED_QSS
+    # 見出し行右端の適用状態表示（緑● Active / 灰● Inactive）
+    _HEIGHT_DOT_QSS_ACTIVE     = "color: #4caf50; font-size: 9pt;"
+    _HEIGHT_DOT_QSS_INACTIVE   = "color: #666; font-size: 9pt;"
+    _HEIGHT_STATE_QSS_ACTIVE   = "color: #ddd; font-size: 8pt;"
+    _HEIGHT_STATE_QSS_INACTIVE = "color: #888; font-size: 8pt;"
 
     def _make_height_clip_group(self) -> QWidget:
+        """常設パネルは見出し/Rangeラベル/Edit/Resetの4つだけ（§3.1）。
+
+        Edit と Reset は Range ラベルの下に横並び・等幅で置く。見出し行の右端には
+        適用中かどうか（`_applied_range is not None`）を緑●Active / 灰●Inactive で出す。
+        スライダーとApplyは`HeightClipBar`（`self._bar`）へ移ったが、ここでは作るだけで
+        このレイアウトには入れない（`setVisible(False)`）。`main.py`の`_setup_ui`が
+        `scene.attach_bottom_overlay(panel.height_clip_bar)`で3Dビュー側へ載せる。
+        """
         group = QWidget()
         self._height_clip_group = group
         layout = QVBoxLayout(group)
@@ -402,58 +432,80 @@ class LeftPanel(QWidget):
         self._applied_range: tuple[float, float] | None = None
         self._z_bounds = (0.0, 0.0)
 
+        # 見出し行：左に "Height Clip"、右端に適用中かどうか（● Active / ● Inactive）
         header = QHBoxLayout()
-        header.setSpacing(6)
+        header.setSpacing(4)
         lbl = QLabel("Height Clip")
         lbl.setStyleSheet("font-weight: bold; color: #aaa; font-size: 8pt;")
         header.addWidget(lbl)
         header.addStretch()
-        self._btn_height_edit = QPushButton("Edit")
-        self._btn_height_edit.setFocusPolicy(Qt.NoFocus)
-        self._btn_height_edit.setFixedSize(56, 20)
-        self._btn_height_edit.setToolTip("高さクリップを編集（上下のレイヤを表示）")
-        self._btn_height_edit.clicked.connect(self._on_height_edit_clicked)
-        header.addWidget(self._btn_height_edit)
+        self._lbl_height_dot = QLabel("●")
+        header.addWidget(self._lbl_height_dot)
+        self._lbl_height_active = QLabel()
+        header.addWidget(self._lbl_height_active)
         layout.addLayout(header)
 
-        self._lbl_z_min = QLabel("Z min: -")
-        self._slider_z_min = QSlider(Qt.Horizontal)
-        layout.addWidget(self._lbl_z_min)
-        layout.addWidget(self._slider_z_min)
-
-        self._lbl_z_max = QLabel("Z max: -")
-        self._slider_z_max = QSlider(Qt.Horizontal)
-        layout.addWidget(self._lbl_z_max)
-        layout.addWidget(self._slider_z_max)
-
-        self._slider_z_min.valueChanged.connect(self._on_z_min_slider_changed)
-        self._slider_z_max.valueChanged.connect(self._on_z_max_slider_changed)
+        self._lbl_height_range = QLabel(format_height_range(None))
+        self._lbl_height_range.setStyleSheet("color: #aaa; font-size: 8pt;")
+        layout.addWidget(self._lbl_height_range)
 
         btn_row = QHBoxLayout()
-        self._btn_height_apply = QPushButton("Apply")
-        self._btn_height_apply.setFocusPolicy(Qt.NoFocus)
-        self._btn_height_apply.clicked.connect(self._on_height_apply_clicked)
+        btn_row.setSpacing(6)
+        self._btn_height_edit = QPushButton("Edit")
+        self._btn_height_edit.setFocusPolicy(Qt.NoFocus)
+        self._btn_height_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._btn_height_edit.clicked.connect(self._on_height_edit_clicked)
+        btn_row.addWidget(self._btn_height_edit, 1)
+
         self._btn_height_reset = QPushButton("Reset")
         self._btn_height_reset.setFocusPolicy(Qt.NoFocus)
+        self._btn_height_reset.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self._btn_height_reset.clicked.connect(self._on_height_reset_clicked)
-        btn_row.addWidget(self._btn_height_apply)
-        btn_row.addWidget(self._btn_height_reset)
+        btn_row.addWidget(self._btn_height_reset, 1)
         layout.addLayout(btn_row)
+
+        self._bar = HeightClipBar()
+        self._bar.setVisible(False)
+        self._bar.sig_preview.connect(self.sig_height_range_preview.emit)
+        self._bar.sig_committed.connect(self.sig_height_range_committed.emit)
+        self._bar.sig_apply.connect(self._on_height_apply_clicked)
+        self._bar.sig_cancel.connect(self.cancel_height_edit)
+        self._bar.sig_interaction_started.connect(
+            lambda: self.sig_height_interaction_toggled.emit(True))
+        self._bar.sig_interaction_finished.connect(
+            lambda: self.sig_height_interaction_toggled.emit(False))
 
         self._apply_height_edit_state()
 
         return group
 
+    @property
+    def height_clip_bar(self) -> HeightClipBar:
+        """main.pyがscene.attach_bottom_overlayへ渡すためのHeightClipBar。"""
+        return self._bar
+
     def _apply_height_edit_state(self):
-        """_height_edit をウィジェットの見た目・有効状態へ反映する（唯一の反映点）。"""
+        """_height_edit をウィジェットの見た目・有効状態へ反映する（唯一の反映点）。
+
+        下部バーの表示/非表示もここで切り替える（§3.3の不変条件）。
+        """
         on = self._height_edit
-        self._slider_z_min.setEnabled(on)
-        self._slider_z_max.setEnabled(on)
-        self._btn_height_apply.setEnabled(on)
-        self._btn_height_reset.setEnabled(on)
+        self._bar.setVisible(on)
+        self._btn_height_edit.setEnabled(True)
         self._btn_height_edit.setText("Cancel" if on else "Edit")
+        self._btn_height_edit.setToolTip(
+            "Cancel editing (same as the bar's Cancel / Esc)" if on
+            else "Edit the height clip (shows the layers above and below)")
         self._btn_height_edit.setStyleSheet(
             self._HEIGHT_EDIT_QSS_ON if on else self._HEIGHT_EDIT_QSS_OFF)
+        self._btn_height_reset.setEnabled(self._applied_range is not None)
+        self._lbl_height_range.setText(format_height_range(self._applied_range))
+        active = self._applied_range is not None
+        self._lbl_height_dot.setStyleSheet(
+            self._HEIGHT_DOT_QSS_ACTIVE if active else self._HEIGHT_DOT_QSS_INACTIVE)
+        self._lbl_height_active.setText("Active" if active else "Inactive")
+        self._lbl_height_active.setStyleSheet(
+            self._HEIGHT_STATE_QSS_ACTIVE if active else self._HEIGHT_STATE_QSS_INACTIVE)
 
     def _on_height_edit_clicked(self):
         if self._height_edit:
@@ -467,13 +519,10 @@ class LeftPanel(QWidget):
         # 先に toggled を出す。main側がここでXY範囲を確定してからpreviewを受ける
         self.sig_height_edit_toggled.emit(True)
         if self._height_edit:        # mainが範囲を取れずにcancelした場合に備える
-            self.sig_height_range_preview.emit(
-                self._slider_z_min.value() / HEIGHT_SLIDER_SCALE,
-                self._slider_z_max.value() / HEIGHT_SLIDER_SCALE,
-            )
+            self.sig_height_range_preview.emit(*self._bar.values())
 
     def _end_height_edit(self, restore: bool):
-        """Editを抜ける唯一の出口。restore=Trueなら適用中の値へスライダーを戻す。"""
+        """Editを抜ける唯一の出口。restore=Trueなら適用中の値へバーを戻す。"""
         if not self._height_edit:
             return
         self._height_edit = False
@@ -486,35 +535,13 @@ class LeftPanel(QWidget):
         """Edit中なら取り消して抜ける（Esc・Close Projectからmain.pyが呼ぶ公開API）。"""
         self._end_height_edit(restore=True)
 
-    def _on_z_min_slider_changed(self, value: int):
-        if value > self._slider_z_max.value():
-            self._slider_z_max.blockSignals(True)
-            self._slider_z_max.setValue(value)
-            self._slider_z_max.blockSignals(False)
-            self._lbl_z_max.setText(f"Z max: {value / HEIGHT_SLIDER_SCALE:.2f}")
-        self._lbl_z_min.setText(f"Z min: {value / HEIGHT_SLIDER_SCALE:.2f}")
-        if self._height_edit:
-            self.sig_height_range_preview.emit(
-                self._slider_z_min.value() / HEIGHT_SLIDER_SCALE,
-                self._slider_z_max.value() / HEIGHT_SLIDER_SCALE,
-            )
-
-    def _on_z_max_slider_changed(self, value: int):
-        if value < self._slider_z_min.value():
-            self._slider_z_min.blockSignals(True)
-            self._slider_z_min.setValue(value)
-            self._slider_z_min.blockSignals(False)
-            self._lbl_z_min.setText(f"Z min: {value / HEIGHT_SLIDER_SCALE:.2f}")
-        self._lbl_z_max.setText(f"Z max: {value / HEIGHT_SLIDER_SCALE:.2f}")
-        if self._height_edit:
-            self.sig_height_range_preview.emit(
-                self._slider_z_min.value() / HEIGHT_SLIDER_SCALE,
-                self._slider_z_max.value() / HEIGHT_SLIDER_SCALE,
-            )
+    def reset_height_clip(self):
+        """Resetボタンと同じく高さクリップを解除する（範囲外選択の警告からmain.pyが呼ぶ公開API）。
+        Edit中ならEditも抜ける。"""
+        self._on_height_reset_clicked()
 
     def _on_height_apply_clicked(self):
-        z_min = self._slider_z_min.value() / HEIGHT_SLIDER_SCALE
-        z_max = self._slider_z_max.value() / HEIGHT_SLIDER_SCALE
+        z_min, z_max = self._bar.values()
         self._applied_range = (z_min, z_max)
         self._end_height_edit(restore=False)     # 値は確定済みなので戻さない
         self.sig_height_range_changed.emit(z_min, z_max)
@@ -523,32 +550,21 @@ class LeftPanel(QWidget):
         self._applied_range = None
         self._end_height_edit(restore=False)
         self.sig_height_range_reset.emit()
-        self.set_height_bounds(*self._z_bounds)  # スライダーを全開に戻す（従来どおり）
+        self.set_height_bounds(*self._z_bounds)  # バーを全開に戻す（従来どおり）
 
     def set_height_bounds(self, z_min: float, z_max: float,
                            current: tuple[float, float] | None = None):
-        """高さクリップのスライダーの範囲をデータのZ範囲(z_min, z_max)に合わせる（§11.4）。
+        """高さクリップバーの範囲をデータのZ範囲(z_min, z_max)に合わせる（§11.4）。
 
-        current を渡すと、スライダーの現在値をその範囲に設定する（クランプ後のheight_range適用中の
+        current を渡すと、バーの現在値をその範囲に設定する（クランプ後のheight_range適用中の
         値を渡す想定）。Noneなら現在値も全範囲(z_min, z_max)にする（フィルタ未適用のとき）。
-        Cancelの戻し先として使う _applied_range もここで更新する。
+        Cancelの戻し先として使う _applied_range もここで更新し、Resetの有効状態と
+        Rangeラベルも合わせて更新する。
         """
         self._applied_range = current
         self._z_bounds = (z_min, z_max)
-        lo = round(z_min * HEIGHT_SLIDER_SCALE)
-        hi = round(z_max * HEIGHT_SLIDER_SCALE)
-        val_min, val_max = current if current is not None else (z_min, z_max)
-        val_lo = round(val_min * HEIGHT_SLIDER_SCALE)
-        val_hi = round(val_max * HEIGHT_SLIDER_SCALE)
-        for slider in (self._slider_z_min, self._slider_z_max):
-            slider.blockSignals(True)
-            slider.setRange(lo, hi)
-        self._slider_z_min.setValue(val_lo)
-        self._slider_z_max.setValue(val_hi)
-        for slider in (self._slider_z_min, self._slider_z_max):
-            slider.blockSignals(False)
-        self._lbl_z_min.setText(f"Z min: {val_lo / HEIGHT_SLIDER_SCALE:.2f}")
-        self._lbl_z_max.setText(f"Z max: {val_hi / HEIGHT_SLIDER_SCALE:.2f}")
+        self._bar.set_bounds(z_min, z_max, current)
+        self._apply_height_edit_state()
 
     def set_height_clip_enabled(self, enabled: bool):
         """Height Clipグループ全体の有効/無効を切り替える（§11.4: 何もロードされていない場合）。"""
@@ -556,7 +572,7 @@ class LeftPanel(QWidget):
             # 全アンロード等でグループが死ぬとき、Editを残すとレイヤが空中に残る（§2.1）
             self._end_height_edit(restore=False)
         self._height_clip_group.setEnabled(enabled)
-        self._apply_height_edit_state()   # 再有効化後もスライダーは非Editのまま無効に保つ
+        self._apply_height_edit_state()   # 再有効化後もバーは非Editのまま隠しておく
 
     def set_project_open(self, is_open: bool):
         """プロジェクトが開いているかをプロジェクト3ボタンに反映する
@@ -626,7 +642,7 @@ class LeftPanel(QWidget):
         self._btn_center_pick.setStyleSheet(
             f"QPushButton {{ background-color: #1e3a4d; {_VIEW_BTN_LAYOUT} }}" + _DISABLED_QSS
         )
-        self._btn_center_pick.setText("Set Pivot")
+        self._btn_center_pick.setText("Set Center")
         self._set_mode_buttons(None)
 
     def _on_identify_clicked(self):

@@ -67,6 +67,8 @@ unload_*がpopする。色（source_colors/tree_colors）は逆に**目録に紐
 ──────────────────────────────────────
 [モジュール関数]
 layer_id               ：　PoolKeyをシーンのレイヤ名（"src:1" / "tree:12"）へ変換する
+_xyz_minmax             ：　(N,3)の列ごとの最小・最大。`_bbox_of`/`_pool_xyz_bounds`が使う
+                          （axis=0より5〜7倍速い、docs/height_clip_edit_polish_plan.md §3.2）
 source_name_key        ：　ソース名の同一性キー（拡張子を落とし大文字小文字を無視、§3.1）
 find_duplicate_sources ：　目録・入力どうしで同名になるファイルを検出する（§3.2）
 
@@ -82,6 +84,14 @@ TreeStore.visible_xyz_bounds：　表示中の点の実測XYZ範囲（Height Cli
                           範囲用、npyは読まない）。visible_bboxと違い目録bboxではなくxyzを実測する
                           （docs/height_clip_z_bounds_plan.md）
 TreeStore.visible_xy_bounds：　visible_xyz_boundsのXYだけを返す薄いラッパ
+TreeStore.visible_indices_ignoring_height：　height_rangeを無視したvisible_indices（Height Clip
+                          のEdit中、範囲外を暗く描くための読み取り専用API。view_stateは変更しない、
+                          docs/height_clip_bottom_bar_plan.md §4.3）
+TreeStore.selectable_indices_ignoring_height：　height_rangeを無視したselectable_indices（Invertの
+                          母集合）
+TreeStore.visible_pool_z_bounds：　visible_indices_ignoring_heightと同じプールの実測Z範囲。
+                          Edit中の全内/全外の短絡判定に使う読み取り専用API。view_stateは変更しない、
+                          _pool_xyz_boundsの_xyz_cacheに相乗りする（docs/height_clip_edit_polish_plan.md §4.4）
 TreeStore.add_source   ：　インポート済みソースをmetaに登録しsource_idを発行する（ロードはしない）
 TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §10.1）。
                           同名は弾く（`find_duplicate_sources`、docs/duplicate_source_plan.md）
@@ -89,10 +99,11 @@ TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」�
 [ロード / アンロード（§6.2）]
 TreeStore.load_source  ：　assignment==0 の点だけを未分類プールへ載せる
 TreeStore.unload_source：　未分類プールを破棄する
-TreeStore.load_tree    ：　Trees/<tid>/の3ファイルを個体プールへ載せる
+TreeStore.load_tree    ：　data/trees/<tid>/<ref>/の3ファイルを個体プールへ載せる
 TreeStore.unload_tree  ：　個体プールを破棄する（未保存の変更があれば拒否）
 TreeStore.is_source_loaded / is_tree_loaded / is_tree_dirty / has_loaded_pools
 TreeStore.pool_xyz     ：　PoolKeyからそのプールのxyzを取り出す
+TreeStore.pool_bbox    ：　プール1つ分の目録bbox（ピックの棄却用。実体より広い、docs/identify_speed_plan.md §4.4）
 TreeStore.pool_len     ：　PoolKeyからそのプールの点数を取り出す
 TreeStore._reset_source_view_flags / _reset_tree_view_flags：　ロード時にeye/lockを
                           初期値へ明示代入する（setdefaultではない、docs/unload_visibility_reset_plan.md §2.3）
@@ -107,6 +118,7 @@ TreeStore.undo_clip / reset_clip
 TreeStore.create_tree  ：　選択点を両プールから抜き取り、新しい個体プールへ移す
 TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない、§7.5）
 TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（docs/unassign_tree_plan.md, v3 §5.7）
+TreeStore.delete_source：　全点が未分類のソースを目録から取り除く（v3 §5.8）
 TreeStore.set_source_color / set_tree_color
 
 [保存（v3 §5）]
@@ -126,9 +138,12 @@ TreeStore._shrink_clip_mask：　行削除に伴いclip_maskを新しい行番�
 TreeStore._update_visible_indices：　プール単位でvisible_indices/selectable_indicesを再計算する
 TreeStore._vis_cache   ：　visible_indicesのflatnonzero結果のキャッシュ（`is`判定、§4.4(1)）
 TreeStore._visible_masks：　_update_visible_indicesのeye+clip_mask絞り込みをheight_range抜きで再現する
-                          （visible_xyz_bounds用、docs/height_clip_visible_extent_plan.md §3.2）
+                          （visible_xyz_bounds / visible_indices_ignoring_height用、
+                          docs/height_clip_visible_extent_plan.md §3.2）
 TreeStore._pool_xyz_bounds：　プール1つ分の実測XYZ範囲。`is`判定の`_xyz_cache`で当たる
 TreeStore._xyz_cache   ：　visible_xyz_boundsの実測結果のキャッシュ（`is`判定）
+TreeStore._novh_cache  ：　visible_indices_ignoring_heightのflatnonzero結果のキャッシュ（`is`判定、
+                          _vis_cacheと同じ規約。docs/height_clip_bottom_bar_plan.md §4.3）
 """
 
 from __future__ import annotations
@@ -154,7 +169,7 @@ class ProjectPointerMissingError(Exception):
 
     def __init__(self, latest_rev: str):
         super().__init__(
-            f"project.json が見つかりません。目録 {latest_rev} から再生成できます。"
+            f"project.json not found. It can be rebuilt from catalog {latest_rev}."
         )
         self.latest_rev = latest_rev
 
@@ -168,7 +183,7 @@ class ProjectRefsMissingError(Exception):
 
     def __init__(self, rev: str, missing: list[str], prev_rev: str | None):
         super().__init__(
-            f"世代 {rev} が参照するファイルが {len(missing)} 件見つかりません。"
+            f"Revision {rev} references {len(missing)} file(s) that are missing."
         )
         self.rev = rev
         self.missing = missing
@@ -186,7 +201,7 @@ class DuplicateSourceNameError(ValueError):
 
     def __init__(self, duplicates: list["DuplicateSource"]):
         super().__init__(
-            f"同名のソースがあるためインポートを中止しました（{len(duplicates)} 件）。"
+            f"Import cancelled: {len(duplicates)} source name(s) already exist."
         )
         self.duplicates = duplicates
 
@@ -275,11 +290,23 @@ def find_duplicate_sources(
     return duplicates
 
 
+def _xyz_minmax(pts: np.ndarray) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """(N,3) の列ごとの最小・最大を返す。
+
+    `pts.min(axis=0)` を使わないのは**速いから**である。C連続な (N,3) に対する axis=0 の
+    縮約は内側次元が3しかなく、numpyの縮約ループが効かない。列ごと（ストライド付き1次元
+    縮約）に6回回すほうが、このコンテナの実測で5〜7倍速い
+    （docs/height_clip_edit_polish_plan.md §3.2）。**axis=0 へ戻さないこと。**
+    """
+    lo = tuple(float(pts[:, i].min()) for i in range(3))
+    hi = tuple(float(pts[:, i].max()) for i in range(3))
+    return lo, hi
+
+
 def _bbox_of(xyz: np.ndarray) -> ps.BBox:
     if len(xyz) == 0:
         return ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
-    return (tuple(float(v) for v in xyz.min(axis=0)),
-            tuple(float(v) for v in xyz.max(axis=0)))
+    return _xyz_minmax(xyz)
 
 
 def _combine_bboxes(bboxes: list[ps.BBox]) -> tuple[np.ndarray, np.ndarray] | None:
@@ -299,7 +326,7 @@ class SourcePool:
 
 @dataclass
 class TreePool:
-    """個体プール（§6.1）。Trees/<tid>/ の3ファイルをそのまま載せたもの。"""
+    """個体プール（§6.1）。data/trees/<tid>/<ref>/ の3ファイルをそのまま載せたもの。"""
     xyz: np.ndarray        # (K,3) float64
     source_id: np.ndarray  # (K,)  uint16
     local_id: np.ndarray   # (K,)  int32
@@ -335,6 +362,11 @@ class TreeStore:
         # _vis_cache と同じく `is` 判定のみで当たる（不変条件V）。アンロード時にpopすること
         # （docs/height_clip_z_bounds_plan.md §3.1）。
         self._xyz_cache: dict[PoolKey, tuple] = {}
+
+        # visible_indices_ignoring_height のプールごとのflatnonzero結果のキャッシュ
+        # （key -> (xyz, mask, idx)）。_vis_cache と同じく `is` 判定のみで当たる（不変条件V）。
+        # アンロード時にpopすること（docs/height_clip_bottom_bar_plan.md §4.3）。
+        self._novh_cache: dict[PoolKey, tuple] = {}
 
         self.source_colors: dict[int, list[float]] = {}
         self.tree_colors: dict[int, list[float]] = {}
@@ -409,7 +441,7 @@ class TreeStore:
             latest = ps.find_latest_rev(folder) if from_pointer else None
             if latest is None:
                 raise FileNotFoundError(
-                    f"目録が読めません（rev={rev}）。revs/ に目録が残っていません。"
+                    f"Cannot read the catalog (rev={rev}). No catalog is left under revs/."
                 )
             raise ProjectPointerMissingError(latest)
 
@@ -556,10 +588,55 @@ class TreeStore:
         b = self.visible_xyz_bounds()
         return None if b is None else b[:4]
 
+    def visible_indices_ignoring_height(self) -> dict[PoolKey, np.ndarray]:
+        """height_range を無視した visible_indices（Height Clip の Edit 中の描画用）。
+
+        絞り込みは _visible_masks() と同じ（eye + clip_mask まで）。view_state は
+        一切変更しない。_novh_cache が `is` 判定で当たる（_vis_cache と同じ規約）。
+        """
+        out: dict[PoolKey, np.ndarray] = {}
+        for key, mask in self._visible_masks():
+            xyz = self.pool_xyz(key)
+            c = self._novh_cache.get(key)
+            if c is not None and c[0] is xyz and c[1] is mask:
+                idx = c[2]
+            else:
+                idx = np.flatnonzero(mask)
+                self._novh_cache[key] = (xyz, mask, idx)
+            if len(idx):
+                out[key] = idx
+        return out
+
+    def selectable_indices_ignoring_height(self) -> dict[PoolKey, np.ndarray]:
+        """height_range を無視した selectable_indices（Invert の母集合）。
+
+        visible_indices_ignoring_height() からロック中のプールを除いたもの。
+        view_state は一切変更しない。
+        """
+        locked = {POOL_SOURCE: self.view_state["source_locked"],
+                  POOL_TREE: self.view_state["tree_locked"]}
+        return {key: idx for key, idx in self.visible_indices_ignoring_height().items()
+                if not locked[key[0]].get(key[1], False)}
+
+    def visible_pool_z_bounds(self) -> dict[PoolKey, tuple[float, float]]:
+        """visible_indices_ignoring_height() と同じプールについて、実測Z範囲 (z_min, z_max) を返す。
+
+        絞り込みは _visible_masks() と同じ（eye + clip_mask まで、height_range は無視）。
+        view_state は一切変更しない。_pool_xyz_bounds の _xyz_cache（`is` 判定）に乗るだけなので、
+        Edit開始時の visible_xyz_bounds() が同じ (xyz, mask) で既に測っていれば
+        追加の走査は1回も起きない（docs/height_clip_edit_polish_plan.md §4.4）。
+        """
+        out: dict[PoolKey, tuple[float, float]] = {}
+        for key, mask in self._visible_masks():
+            b = self._pool_xyz_bounds(key, mask)
+            if b is not None:
+                out[key] = (b[4], b[5])
+        return out
+
     def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str) -> int:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
 
-        xyzは受け取らない。インポートの出口は raw/Sources/NNNN/xyz.npy であり、
+        xyzは受け取らない。インポートの出口は raw/sources/NNNN/xyz.npy であり、
         インポートは常にアンロード状態で完了する（§11.3 / v3 §10.1）。
         `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §4.3）。
         """
@@ -580,7 +657,7 @@ class TreeStore:
         """複数のLASを**まとめて1つの世代**としてインポートする（v3 §10.1）。
 
         手順は §10.1 のとおり: rev IDを1つ採番 → 各LASを
-        `raw/Sources/<sid>/xyz.npy` と `data/Sources/<sid>/<rev>/assignment.npy` へ書く
+        `raw/sources/<sid>/xyz.npy` と `data/sources/<sid>/<rev>/assignment.npy` へ書く
         → 目録に全ソースを足して `revs/<rev>.json` を書く → `project.json` を置換
         （★コミット点）→ ゴミ回収。**インポートは常にアンロード状態で完了する**ので、
         3Dビューには何も出ず、目録に行が増えるだけである。
@@ -612,7 +689,7 @@ class TreeStore:
         folder = self._require_folder()
         if self.has_unsaved_changes():
             raise ValueError(
-                "未保存の変更があります。LASのインポートの前に保存してください。"
+                "There are unsaved changes. Save before importing LAS files."
             )
 
         duplicates = find_duplicate_sources(paths, self.source_names)
@@ -655,7 +732,7 @@ class TreeStore:
 
     def _require_folder(self) -> Path:
         if self.folder is None:
-            raise RuntimeError("プロジェクトフォルダが開かれていません")
+            raise RuntimeError("No project folder is open")
         return self.folder
 
     def is_source_loaded(self, source_id: int) -> bool:
@@ -674,6 +751,21 @@ class TreeStore:
         kind, ident = key
         pool = self.loaded_sources[ident] if kind == POOL_SOURCE else self.loaded_trees[ident]
         return pool.xyz
+
+    def pool_bbox(self, key: PoolKey) -> ps.BBox | None:
+        """プールの目録bbox。npyもxyzも読まない（§11.4）。
+
+        未分類プールにはソース**全体**の箱（プールはその部分集合）、個体プールには
+        その個体そのものの箱（`_refresh_tree_meta`が編集のたびに測り直す）を返す。
+        clip_maskもheight_rangeも反映していないので、**実際に見えている点より広い**。
+        ピックのプール単位の棄却（docs/identify_speed_plan.md §4.4）専用で、
+        「この箱の外なら1点も無い」という向きにだけ使うこと。
+        実測の箱が要るときは`_pool_xyz_bounds`（そちらは1パス測りに行く）。
+        """
+        kind, ident = key
+        entry = (self.meta.sources.get(ident) if kind == POOL_SOURCE
+                 else self.meta.trees.get(ident))
+        return None if entry is None else entry.bbox
 
     def pool_len(self, key: PoolKey) -> int:
         return len(self.pool_xyz(key))
@@ -724,6 +816,7 @@ class TreeStore:
         self.view_state["clip_mask"].pop((POOL_SOURCE, source_id), None)
         self._vis_cache.pop((POOL_SOURCE, source_id), None)
         self._xyz_cache.pop((POOL_SOURCE, source_id), None)
+        self._novh_cache.pop((POOL_SOURCE, source_id), None)
         # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
         self.view_state["source_visible"].pop(source_id, None)
         self.view_state["source_locked"].pop(source_id, None)
@@ -731,7 +824,7 @@ class TreeStore:
         self._update_visible_indices()
 
     def load_tree(self, tree_id: int):
-        """Trees/<tid>/ の3ファイルをそのまま個体プールへ載せる（§6.2）。"""
+        """data/trees/<tid>/<ref>/ の3ファイルをそのまま個体プールへ載せる（§6.2）。"""
         if tree_id in self.loaded_trees:
             return
         folder = self._require_folder()
@@ -758,13 +851,14 @@ class TreeStore:
             return
         if tree_id in self.dirty_trees:
             raise ValueError(
-                f"個体 {self.meta.trees[tree_id].name} には未保存の変更があります。"
-                "先に保存してください。"
+                f"Tree {self.meta.trees[tree_id].name} has unsaved changes. "
+                "Save first."
             )
         del self.loaded_trees[tree_id]
         self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
         self._vis_cache.pop((POOL_TREE, tree_id), None)
         self._xyz_cache.pop((POOL_TREE, tree_id), None)
+        self._novh_cache.pop((POOL_TREE, tree_id), None)
         # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
         self.view_state["tree_visible"].pop(tree_id, None)
         self.view_state["tree_locked"].pop(tree_id, None)
@@ -846,8 +940,10 @@ class TreeStore:
         """eye ONかつロード済みのプールについて (key, clip_mask) を順に返す。
 
         _update_visible_indices の _add と同じ絞り込み条件（height_range を除く）。
-        条件を変えるときは両方を必ず一緒に直すこと
-        （docs/height_clip_visible_extent_plan.md §3.2）。
+        条件を変えるときは4か所（_update_visible_indices / visible_xyz_bounds /
+        visible_indices_ignoring_height / visible_pool_z_bounds）を必ず一緒に直すこと
+        （docs/height_clip_visible_extent_plan.md §3.2、docs/height_clip_bottom_bar_plan.md §2.6、
+        docs/height_clip_edit_polish_plan.md §4.4.1）。
         """
         clip_mask = self.view_state["clip_mask"]
         for source_id in self.loaded_sources:
@@ -870,8 +966,9 @@ class TreeStore:
         `_xyz_cache` が `is` 判定で当たる。不変条件V（配列は差し替える、in-placeで書き換えない）
         の上に乗っているので、clip_mask/xyzが差し替われば自動的に外れる。
 
-        min/maxは `axis=0` で3列まとめて取る。列ごとに6回reduceするより配列を1往復で済む
-        （C-contiguousな(N,3)前提、docs/height_clip_z_bounds_plan.md §3.4）。
+        min/maxは列ごと（`pts[:,i].min()`）に取る。`axis=0` でまとめて取るより**5〜7倍速い**
+        （C連続な(N,3)は内側次元が3しかなく、numpyの縮約ループが効かないため、
+        docs/height_clip_edit_polish_plan.md §3.2）。**axis=0 へ戻さないこと。**
         """
         xyz = self.pool_xyz(key)
         c = self._xyz_cache.get(key)
@@ -882,11 +979,8 @@ class TreeStore:
         if len(pts) == 0:
             bounds = None
         else:
-            lo = pts.min(axis=0)
-            hi = pts.max(axis=0)
-            bounds = (float(lo[0]), float(hi[0]),
-                      float(lo[1]), float(hi[1]),
-                      float(lo[2]), float(hi[2]))
+            lo, hi = _xyz_minmax(pts)
+            bounds = (lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])
         self._xyz_cache[key] = (xyz, mask, bounds)
         return bounds
 
@@ -938,6 +1032,7 @@ class TreeStore:
         """ロード済みの全プールを表示に戻す。"""
         self.view_state["clip_history"].clear()
         self._vis_cache.clear()  # clip_maskを全部作り直すので明示的に捨てる（自動的にも外れる）
+        self._novh_cache.clear()
         for source_id, pool in self.loaded_sources.items():
             self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
                 np.ones(len(pool.xyz), dtype=bool)
@@ -1144,6 +1239,7 @@ class TreeStore:
         self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
         self._vis_cache.pop((POOL_TREE, tree_id), None)
         self._xyz_cache.pop((POOL_TREE, tree_id), None)
+        self._novh_cache.pop((POOL_TREE, tree_id), None)
         self.view_state["tree_visible"].pop(tree_id, None)
         self.view_state["tree_locked"].pop(tree_id, None)
         self.tree_colors.pop(tree_id, None)
@@ -1156,6 +1252,47 @@ class TreeStore:
         prev_cat = self._commit_generation(ps.new_rev_id(self.meta.rev))
         self._collect_garbage(prev_cat)
         return True
+
+    def delete_source(self, source_id: int):
+        """全点が未分類のソースを目録から取り除く（v3 §5.8）。
+
+        個体から1点も参照されていないソースに限るので、個体・assignmentの整合性
+        （不変条件4〜6）に影響しない。未保存の変更があると`n_assigned`がまだ保存値
+        ではなく判定が信用できないため、`import_las_files`と同じく拒否する。
+
+        削除は常に**その場で**目録だけの世代を作って確定させる。`self.meta`には
+        コミットが成功するまで触れず、ソースを抜いた`sources`を`_commit_generation`へ
+        渡すので、`prev_cat`（=コミット前の`self.meta`）はそのソースを参照したまま残る。
+        したがって`unassign_tree`のような退避は要らず、ゴミ回収は`data/sources/<sid>/`
+        と`raw/sources/<sid>/`を1世代のあいだ残す（戻せるのは1世代だけ）。
+        失敗した場合はディスクもメモリも呼び出し前のまま。
+
+        source_id は欠番のまま残す（next_source_id を戻さない、`unassign_tree`と同じ理由）。
+        ロード中なら、コミットの後でアンロードする。
+
+        Raises
+        ------
+        ValueError : 目録に無い / 未保存の変更がある / 分類済みの点がある
+        """
+        self._require_folder()
+        entry = self.meta.sources.get(source_id)
+        if entry is None:
+            raise ValueError(f"Source {source_id} is not in the catalog")
+        if self.has_unsaved_changes():
+            raise ValueError("There are unsaved changes. Save before deleting a source.")
+        if entry.n_assigned > 0 or any(
+                t.sources.get(source_id, 0) > 0 for t in self.meta.trees.values()):
+            raise ValueError(
+                f"Source {entry.name} has {entry.n_assigned:,} point(s) assigned to trees."
+            )
+
+        sources = {sid: s for sid, s in self.meta.sources.items() if sid != source_id}
+        prev_cat = self._commit_generation(ps.new_rev_id(self.meta.rev), sources=sources)
+
+        # 未分類プールは pending が無いので破棄して失うものは無い
+        self.unload_source(source_id)
+        self.source_colors.pop(source_id, None)
+        self._collect_garbage(prev_cat)
 
     def rename_tree(self, tree_id: int, new_name: str) -> bool:
         """個体名を変更する。npyには一切触れない（v3 §5.6）。
@@ -1197,10 +1334,10 @@ class TreeStore:
 
         手順:
           1. 新しいrev ID `R` を採番する
-          2. `dirty_trees` の各個体を `data/Trees/<tid>/R/` へ書く。個体はロード中にしか
+          2. `dirty_trees` の各個体を `data/trees/<tid>/R/` へ書く。個体はロード中にしか
              変更されず、ロード中は全点がメモリにあるので全書き換えでよい
           3. `pending` の各ソースについて、現在の版の `assignment.npy` を読んで
-             scatter writeし、`data/Sources/<sid>/R/assignment.npy` へ書く。
+             scatter writeし、`data/sources/<sid>/R/assignment.npy` へ書く。
              **対象ソースがロードされていなくても実行できる**（個体が source_id /
              local_id を持っているため）
           4. 触れなかったオブジェクトの `ref` はそのまま書き写して `revs/R.json` を書く
@@ -1230,7 +1367,7 @@ class TreeStore:
             pool = self.loaded_trees.get(tree_id)
             if pool is None:
                 # 個体はロード中にしか編集されないため、ここに来るのは実装バグ
-                raise RuntimeError(f"個体 {tree_id} に未保存の変更があるがロードされていない")
+                raise RuntimeError(f"Tree {tree_id} has unsaved changes but is not loaded")
             ps.write_tree_arrays(folder, tree_id, rev,
                                  pool.xyz, pool.source_id, pool.local_id)
             new_trees[tree_id] = replace(self.meta.trees[tree_id], ref=rev)
