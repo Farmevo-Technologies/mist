@@ -38,7 +38,8 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Height clip: `LeftPanel._begin_height_edit` → `MistApp._on_height_edit_toggled`.
   Drag → `_on_height_range_preview`; release → `_on_height_range_committed` → `_redraw_height_edit`.
   Apply: `LeftPanel._on_height_apply_clicked` → `MistApp._on_height_range_changed` →
-  `TreeStore.set_height_range`. Cancel/Esc: `LeftPanel.cancel_height_edit`.
+  `TreeStore.set_height_range`, then `_end_height_edit` (apply/reset draw first, so Edit exit
+  doesn't redraw the old range). Cancel/Esc: `LeftPanel.cancel_height_edit`.
 - Open/close: `_on_open_project` / `_on_new_project` → `_close_current_project` →
   `_open_project` → `TreeStore.open`. `_on_close_project` → `_close_current_project`.
 - Load: `_on_source_load_requested` / `_on_tree_load_requested` → `_after_load_change`.

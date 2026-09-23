@@ -543,13 +543,15 @@ class LeftPanel(QWidget):
     def _on_height_apply_clicked(self):
         z_min, z_max = self._bar.values()
         self._applied_range = (z_min, z_max)
-        self._end_height_edit(restore=False)     # 値は確定済みなので戻さない
+        # 先に適用させてからEditを畳む。逆順だとEdit終了の再描画が旧height_rangeで走り、
+        # 適用が終わるまで古い点群が残って見える
         self.sig_height_range_changed.emit(z_min, z_max)
+        self._end_height_edit(restore=False)     # 値は確定済みなので戻さない
 
     def _on_height_reset_clicked(self):
         self._applied_range = None
+        self.sig_height_range_reset.emit()       # Applyと同じく解除を先に（Edit中のReset）
         self._end_height_edit(restore=False)
-        self.sig_height_range_reset.emit()
         self.set_height_bounds(*self._z_bounds)  # バーを全開に戻す（従来どおり）
 
     def set_height_bounds(self, z_min: float, z_max: float,

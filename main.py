@@ -1898,7 +1898,7 @@ class MistApp(QMainWindow):
         """高さクリップを適用する。選択は消さない（範囲外の選択点は見えないまま残る。
         Hide / Create Tree の前に `_confirm_selection_visible` が検査する）。"""
         self.store.set_height_range((z_min, z_max))
-        self._height_edit_range = None  # 通常、toggled(False)経由で既にNoneだが順序に依存させない
+        self._height_edit_range = None  # Edit中なら通常描画へ戻す（Editはこの後toggled(False)で畳まれる）
         self.scene.hide_height_clip_preview()
         self._redraw()
         n = self._visible_point_count()
@@ -1908,7 +1908,7 @@ class MistApp(QMainWindow):
     def _on_height_range_reset(self):
         """高さクリップを解除する。選択は消さない（_on_height_range_changedと同じ）。"""
         self.store.set_height_range(None)
-        self._height_edit_range = None  # 通常、toggled(False)経由で既にNoneだが順序に依存させない
+        self._height_edit_range = None  # Edit中なら通常描画へ戻す（Editはこの後toggled(False)で畳まれる）
         self.scene.hide_height_clip_preview()
         self._redraw()
         n = self._visible_point_count()
@@ -1928,12 +1928,16 @@ class MistApp(QMainWindow):
         「暴れる」ように見えるのと、`_redraw()` の最短経路に点走査を足さないため（§1.2）。
         """
         if not active:
+            # Apply/Resetは先に_on_height_range_changed/_resetが通常描画まで済ませて
+            # _height_edit_rangeをNoneにしている。そのときは描き直さない（二重の全点gatherを省く）
+            was_editing = self._height_edit_range is not None
             self.scene.end_overlay_interaction()  # 保険（冪等）。降ろし忘れるとLODが解けなくなる
             self._clip_xy_bounds = None
             self._height_edit_range = None
             self.scene.hide_height_clip_preview()
-            self._draw_cache.clear()
-            self._redraw()
+            if was_editing:
+                self._draw_cache.clear()
+                self._redraw()
             return
 
         b = self.store.visible_xyz_bounds()   # eye + clip_mask 実測。height_rangeは無視（§1.1）
