@@ -2308,9 +2308,12 @@ def main():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
-    # 既定フォントのポイントサイズを底上げ（フォント種類は環境の既定を維持）。
+    # 既定フォント。Qt5の既定はWindowsのDEFAULT_GUI_FONTで、日本語環境ではMS UI Gothic
+    # になり古臭く見えるため、種類を明示する。英字はSegoe UI、日本語（ファイル名等）は
+    # Meiryo UIにフォールバック（Yu Gothic UIはQt5の小サイズで細くかすれやすい）。
     # px指定と違いptは論理DPI基準なので、環境間で物理サイズが揃う。
     _font = app.font()
+    _font.setFamilies(["Segoe UI", "Meiryo UI"])
     _font.setPointSize(10)   # 従来の既定(約9pt)より一段大きく
     app.setFont(_font)
     window = MistApp()
