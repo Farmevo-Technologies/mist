@@ -9,6 +9,9 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 ## Modules
 
 - `main.py` — `MistApp`: wires signals to `TreeStore`/scene; owns `_selected`, `_redraw`
+- `crash_log.py` — per-run log file, excepthook, faulthandler (installed at the top of `main.py`)
+- `version.py` — `__version__`, the single source of the release version
+- `packaging/` — PyInstaller spec, Inno Setup script, icon/license generators for `build.bat`
 - `core/tree_store.py` — `TreeStore`: two point pools, view_state, unsaved edits
 - `core/project_store.py` — the only code that reads/writes the project folder
 - `core/las_io.py` — `save_las` (export)
@@ -68,4 +71,6 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - No git operations (commit, push, branch, ...) unless explicitly asked.
 - Run: `python main.py [project_folder]`
 - Test: `.venv/Scripts/python.exe -m pytest tests/ -q`
+- Build release (setup.exe + zip): `build.bat`; see `docs/distribution.md`. New runtime deps or
+  data files must also work in the frozen exe (`packaging/mist.spec`).
 - Refer to code by name, never line number. Design history goes in `docs/`, not here.

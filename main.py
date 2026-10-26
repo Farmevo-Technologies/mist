@@ -141,13 +141,24 @@ main             ：　アプリ起動エントリポイント
 from __future__ import annotations
 import sys
 from pathlib import Path
+
+import crash_log
+from version import __version__
+
+if __name__ == "__main__":
+    # 配布版（exe）にはコンソールが無いので、print・例外・クラッシュをログファイルへ集める
+    # （crash_log.py, docs/distribution.md）。重いimport（vispy等）の失敗も残るよう、
+    # 他のimportより先に仕掛ける
+    crash_log.install(__version__)
+
 import numpy as np
 
 from PyQt5.QtWidgets import (
     QApplication, QMainWindow, QWidget, QHBoxLayout,
     QSplitter, QFileDialog, QMessageBox, QInputDialog, QProgressDialog,
 )
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtGui import QIcon
 
 from core.tree_store import (
     TreeStore, POOL_SOURCE, POOL_TREE, layer_id,
@@ -2302,6 +2313,8 @@ def _count_selected_outside(selected: dict, visible: dict) -> int:
 
 
 def main():
+    # crash_log.install() はモジュール先頭で済んでいる
+    crash_log.install_qt()
     # High-DPIスケーリングを有効化（QApplication生成前に設定する必要がある）。
     # 環境ごとのディスプレイ拡大率の違いによるフォントサイズのばらつきを揃える。
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
@@ -2316,8 +2329,12 @@ def main():
     _font.setFamilies(["Segoe UI", "Meiryo UI"])
     _font.setPointSize(10)   # 従来の既定(約9pt)より一段大きく
     app.setFont(_font)
+    # タイトルバー・タスクバーのアイコン（exe自体のアイコンは packaging/mist.spec が埋め込む）
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "icon.png")))
     window = MistApp()
     window.show()
+    # GLコンテキストは初回描画までに作られるので、イベントループに入ってから問い合わせる
+    QTimer.singleShot(0, lambda: crash_log.log_gl_info(window.scene.canvas))
 
     if len(sys.argv) > 1:
         folder = Path(sys.argv[1])

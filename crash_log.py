@@ -1,0 +1,214 @@
+"""
+crash_log.py
+============
+起動ごとのログファイルと、落ちたときの原因の記録。
+
+配布版（PyInstallerのexe）にはコンソールが無く、`sys.stdout`/`sys.stderr` が None に
+なるため、そのままでは print もトレースバックもどこにも残らない。起動直後に
+`install()` を呼ぶと、以下をすべて1つのログファイルへ集める（docs/distribution.md）。
+
+  - print / 標準エラー出力（開発時はコンソールにも従来どおり出す）
+  - 未処理例外のトレースバック（メインスレッド・別スレッド）
+  - ネイティブクラッシュ（OpenGLドライバ等）のPythonスタック（faulthandler）
+  - Qtの警告メッセージ
+
+ログは `%LOCALAPPDATA%\\MIST\\logs\\mist-YYYYmmdd-HHMMSS.log`（起動ごとに1つ、新しい順に
+LOG_KEEP 個だけ残す）。
+
+関数一覧：
+──────────────────────────────────────
+log_dir          ：　ログフォルダのパス
+install          ：　ログファイルを開き、出力の差し替えと各フックを仕掛ける。ログのパスを返す
+install_qt       ：　Qtの警告をログへ流す（PyQt5のimport後に呼ぶ）
+log_gl_info      ：　3Dビューの OpenGL の種類・版をログへ書く
+prune_logs       ：　古いログを消して新しい keep 個だけ残す
+"""
+
+from __future__ import annotations
+
+import faulthandler
+import os
+import platform
+import sys
+import threading
+import traceback
+from datetime import datetime
+from pathlib import Path
+
+LOG_KEEP = 10
+_LOG_PREFIX = "mist-"
+
+_log_file = None      # install() が開いたログファイル（閉じずにプロセス終了まで持つ）
+_log_path: Path | None = None
+_in_hook = False      # ダイアログ表示中に再び例外が出たときの再入防止
+
+
+def log_dir() -> Path:
+    """ログフォルダ。LOCALAPPDATA が無い環境（Windows以外）はホーム直下。"""
+    base = os.environ.get("LOCALAPPDATA")
+    root = Path(base) if base else Path.home() / ".local" / "share"
+    return root / "MIST" / "logs"
+
+
+def prune_logs(folder: Path, keep: int = LOG_KEEP) -> None:
+    """`mist-*.log` を名前（=起動時刻）の新しい順に keep 個だけ残す。"""
+    logs = sorted(folder.glob(f"{_LOG_PREFIX}*.log"), reverse=True)
+    for old in logs[keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass  # 別に起動中のMISTが開いているログは消せない。次回に回す
+
+
+class _Tee:
+    """書き込みを複数のストリームへ流す（開発時のコンソール＋ログファイル）。"""
+
+    def __init__(self, *streams):
+        self._streams = streams
+
+    def write(self, text):
+        for s in self._streams:
+            s.write(text)
+        return len(text)
+
+    def flush(self):
+        for s in self._streams:
+            s.flush()
+
+    def isatty(self):
+        return False
+
+
+def install(app_version: str, folder: Path | None = None) -> Path:
+    """ログファイルを開き、標準出力の差し替え・例外フック・faulthandler を仕掛ける。"""
+    global _log_file, _log_path
+    folder = folder or log_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{_LOG_PREFIX}{datetime.now():%Y%m%d-%H%M%S}.log"
+    # 行バッファリング：強制終了されても直前の行までは残る
+    _log_file = open(path, "a", encoding="utf-8", buffering=1, errors="backslashreplace")
+    _log_path = path
+    prune_logs(folder)
+
+    # exeでは None。開発時はコンソールにも出し続ける
+    sys.stdout = _Tee(sys.stdout, _log_file) if sys.stdout is not None else _log_file
+    sys.stderr = _Tee(sys.stderr, _log_file) if sys.stderr is not None else _log_file
+
+    faulthandler.enable(file=_log_file)
+    sys.excepthook = _excepthook
+    threading.excepthook = _thread_excepthook
+
+    _log_file.write(
+        f"MIST {app_version}  started {datetime.now():%Y-%m-%d %H:%M:%S}\n"
+        f"  OS: {platform.platform()}  ({platform.machine()})\n"
+        f"  Python: {sys.version.split()[0]}  frozen={getattr(sys, 'frozen', False)}\n"
+        f"  Executable: {sys.executable}\n"
+        f"  Args: {sys.argv[1:]}\n"
+    )
+    return path
+
+
+def install_qt() -> None:
+    """Qtの警告（qWarning等）をログへ流す。既定ではコンソールにしか出ない。"""
+    from PyQt5.QtCore import qInstallMessageHandler
+
+    def _handler(mode, context, message):
+        sys.stderr.write(f"[Qt] {message}\n")
+
+    qInstallMessageHandler(_handler)
+
+
+def log_gl_info(canvas) -> None:
+    """3Dビュー（vispy の canvas）の OpenGL の種類・版をログへ書く。
+
+    描画できない環境（リモートデスクトップ・VM・ドライバ未導入）の切り分けに使う。
+    取得に失敗しても起動は止めない。
+    """
+    try:
+        from vispy.gloo import gl
+        canvas.set_current()
+        info = {name: gl.glGetParameter(getattr(gl, name))
+                for name in ("GL_VENDOR", "GL_RENDERER", "GL_VERSION")}
+        print("[GL] " + "  ".join(f"{k[3:]}={v}" for k, v in info.items()))
+    except Exception as e:
+        print(f"[GL] failed to query OpenGL info: {e!r}")
+
+
+def _write_traceback(header: str, exc_type, exc, tb) -> None:
+    text = "".join(traceback.format_exception(exc_type, exc, tb))
+    out = _log_file or sys.__stderr__
+    if out is None:
+        return
+    out.write(f"\n===== {header} {datetime.now():%Y-%m-%d %H:%M:%S} =====\n{text}\n")
+    out.flush()
+
+
+def _excepthook(exc_type, exc, tb) -> None:
+    """未処理例外：ログに書き、ユーザーにログの場所を知らせる。
+
+    PyQt5はフックが既定のままだとスロット内の例外でプロセスを即終了させるが、
+    フックを差し替えるとここを呼んだあとイベントループを続ける。
+    """
+    global _in_hook
+    if issubclass(exc_type, KeyboardInterrupt):
+        sys.__excepthook__(exc_type, exc, tb)
+        return
+    _write_traceback("Unhandled exception", exc_type, exc, tb)
+    if _in_hook:
+        return
+    _in_hook = True
+    try:
+        _show_error(f"{exc_type.__name__}: {exc}")
+    except Exception:
+        pass  # ダイアログが出せなくてもログには残っている
+    finally:
+        _in_hook = False
+
+
+def _thread_excepthook(args) -> None:
+    # 別スレッドからはQtのダイアログを出せないのでログだけ
+    _write_traceback(f"Unhandled exception in thread {args.thread.name if args.thread else '?'}",
+                     args.exc_type, args.exc_value, args.exc_traceback)
+
+
+def _show_error(summary: str) -> None:
+    """ユーザーに要約とログの場所を見せる。起動途中の失敗ならそのままプロセスを終える。"""
+    folder = _log_path.parent if _log_path else log_dir()
+    try:
+        from PyQt5.QtWidgets import QApplication
+        has_app = QApplication.instance() is not None
+    except Exception:
+        has_app = False  # PyQt5 自体の import 失敗
+
+    if not has_app:
+        # QApplication生成前（起動直後のimport等）の失敗。Win32のメッセージボックスで知らせて
+        # 終わる。戻るとPyInstallerがログの場所を書かない2つ目のダイアログを出すため
+        message = (
+            "MIST could not start.\n\n"
+            f"{summary}\n\n"
+            "Please send this log file to the developer:\n"
+            f"{_log_path or folder}"
+        )
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, "MIST - Error", 0x10)
+        if _log_file is not None:
+            _log_file.flush()
+        os._exit(1)
+
+    message = (
+        "An unexpected error occurred.\n\n"
+        f"{summary}\n\n"
+        "MIST may not work correctly from here. If this keeps happening, "
+        "please send the log file to the developer:\n"
+        f"{_log_path or folder}"
+    )
+    from PyQt5.QtCore import QUrl
+    from PyQt5.QtGui import QDesktopServices
+    from PyQt5.QtWidgets import QMessageBox
+    box = QMessageBox(QMessageBox.Critical, "MIST - Error", message)
+    open_btn = box.addButton("Open Log Folder", QMessageBox.ActionRole)
+    box.addButton(QMessageBox.Close)
+    box.exec_()
+    if box.clickedButton() is open_btn:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))

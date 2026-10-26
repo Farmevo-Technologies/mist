@@ -2,7 +2,36 @@
   <img src="icon.png" width="200">
 </p>
 
-# セットアップ（Windows）
+MIST（Manual Individual tree Segmentation Tool）は、LiDAR 点群（LAS / LAZ）から樹木を
+1本ずつ手作業で切り出すための Windows デスクトップアプリです。
+
+# インストール（利用者向け）
+
+Python は不要です。Windows 10 / 11（64bit）で、管理者権限なしで入れられます。
+
+1. [Releases](https://github.com/junpei-kariyazono/mist/releases) の最新版から
+   `MIST-<バージョン>-setup.exe` をダウンロードして実行します。
+   - インストーラーを使えない場合は `MIST-<バージョン>-win64.zip` を展開し、中の `MIST\MIST.exe` を実行します。
+2. 初回に「Windows によって PC が保護されました」と出たら、「詳細情報」→「実行」を押します
+   （MIST にはコード署名が無いために出る表示です）。
+3. スタートメニュー（またはデスクトップ）の **MIST** から起動します。
+
+- LAS と LAZ（圧縮 LAS）のどちらも読み込めます。
+- 3D 表示には OpenGL 2.1 以上が必要です。リモートデスクトップや仮想マシンでは表示できない場合があります。
+- エラーが出たり落ちたりしたときは、`%LOCALAPPDATA%\MIST\logs` にあるログファイル
+  （新しいもの）を開発者に送ってください。エラーのダイアログの「Open Log Folder」からも開けます。
+- アンインストールは Windows の「設定」→「アプリ」から行います。
+
+# ライセンス
+
+MIST は [GNU General Public License v3](LICENSE) で配布しています。同梱しているライブラリの
+ライセンスは、インストール先の `_internal\THIRD_PARTY_LICENSES.txt` にあります。
+
+# 開発者向け
+
+配布物（setup.exe / zip）のビルドとリリースの手順は [docs/distribution.md](docs/distribution.md) を参照。
+
+# セットアップ（Windows、開発用）
 
 ## 1. 仮想環境(venv)を作成する
 
@@ -39,6 +68,7 @@ pip install -r requirements.txt
 - vispy
 - numpy
 - laspy
+- lazrs（LAZ の読み書き）
 - scipy
 
 # ディレクトリ構造

@@ -65,6 +65,21 @@ def test_import_writes_raw_xyz_and_zeroed_assignment(las_file, tmp_path, empty_c
     assert np.allclose(loaded_xyz, xyz, atol=1e-3)
 
 
+def test_import_laz(tmp_path, empty_cat):
+    """LAZ（圧縮LAS）も読める。laspyはLAZの読み書きにlazrsを使い、requirements.txtにある前提。"""
+    rng = np.random.default_rng(11)
+    xyz = rng.random((500, 3)) * 100
+    path = tmp_path / "in.laz"
+    _write_las(path, xyz)  # 拡張子.lazでlaspyが圧縮して書く
+    with laspy.open(str(path)) as reader:
+        assert reader.header.are_points_compressed
+
+    result, _ = _import(path, tmp_path / "project", empty_cat)
+
+    assert result["n_points"] == len(xyz)
+    assert np.allclose(np.load(ps.raw_xyz_path(tmp_path / "project", 1)), xyz, atol=1e-3)
+
+
 def test_import_bbox_matches_data(las_file, tmp_path, empty_cat):
     path, _ = las_file
     folder = tmp_path / "project"
