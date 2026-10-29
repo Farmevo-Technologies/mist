@@ -560,9 +560,12 @@ class MistApp(QMainWindow):
         `_close_current_project()` を通しているので、ここに来る時点で前のプロジェクトは
         閉じている。したがって**この関数が途中で失敗すると「何も開いていない」状態で
         止まる**（docs/project_open_close_plan.md §3.6）。`created` は
-        `New Project` から来たときだけ True で、ステータス行の文面が変わるだけである
-        （復旧経路の `_open_with_prev_generation` / `_regenerate_pointer` からの
-        呼び直しは False のまま、同 §3.7）。
+        `New Project` から来たときだけ True で、ステータス行と完了ダイアログの文面が
+        変わるだけである（復旧経路の `_open_with_prev_generation` / `_regenerate_pointer`
+        からの呼び直しは False のまま、同 §3.7）。
+
+        開けたときだけ最後に完了ダイアログ（OKのみ）を出す。ステータス行だけでは
+        読み込みが終わったことに気づきにくいため。
         """
         try:
             store = TreeStore.open(folder, rev)
@@ -601,10 +604,20 @@ class MistApp(QMainWindow):
                 f"Created project {folder.name}"
                 " — use Import LAS to add LAS files"
             )
+            QMessageBox.information(
+                self, "Project created",
+                f"Created {folder.name}.\n\nUse Import LAS to add LAS files.",
+            )
         else:
             self.panel.set_status(
                 f"Opened {len(self.store.meta.sources)} source(s) / "
                 f"{len(self.store.meta.trees)} tree(s) (not loaded){self._orphan_raw_note()}"
+            )
+            QMessageBox.information(
+                self, "Project opened",
+                f"Opened {folder.name}.\n\n"
+                f"{len(self.store.meta.sources)} source(s) / "
+                f"{len(self.store.meta.trees)} tree(s) (not loaded yet).",
             )
 
     def _orphan_raw_note(self) -> str:
