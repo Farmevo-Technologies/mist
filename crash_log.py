@@ -20,6 +20,7 @@ LOG_KEEP 個だけ残す）。
 log_dir          ：　ログフォルダのパス
 install          ：　ログファイルを開き、出力の差し替えと各フックを仕掛ける。ログのパスを返す
 install_qt       ：　Qtの警告をログへ流す（PyQt5のimport後に呼ぶ）
+mark_started     ：　メイン窓が出たことを記録する。以後の未処理例外は起動失敗として終了しない
 log_gl_info      ：　3Dビューの OpenGL の種類・版をログへ書く
 prune_logs       ：　古いログを消して新しい keep 個だけ残す
 """
@@ -41,6 +42,7 @@ _LOG_PREFIX = "mist-"
 _log_file = None      # install() が開いたログファイル（閉じずにプロセス終了まで持つ）
 _log_path: Path | None = None
 _in_hook = False      # ダイアログ表示中に再び例外が出たときの再入防止
+_started = False      # mark_started() 済み（メイン窓が出た）か。前なら起動失敗として終える
 
 
 def log_dir() -> Path:
@@ -118,6 +120,16 @@ def install_qt() -> None:
     qInstallMessageHandler(_handler)
 
 
+def mark_started() -> None:
+    """メイン窓が出たことを記録する。
+
+    QApplication はスプラッシュのため重いimportより前に作られる（ui/startup_splash.py）ので、
+    その有無では起動途中の失敗かを判定できない。
+    """
+    global _started
+    _started = True
+
+
 def log_gl_info(canvas) -> None:
     """3Dビュー（vispy の canvas）の OpenGL の種類・版をログへ書く。
 
@@ -171,18 +183,27 @@ def _thread_excepthook(args) -> None:
                      args.exc_type, args.exc_value, args.exc_traceback)
 
 
+def _hide_windows() -> None:
+    """QApplication があれば、出ているトップレベル窓（起動中スプラッシュ等）を隠す。"""
+    try:
+        from PyQt5.QtWidgets import QApplication
+        if QApplication.instance() is None:
+            return
+        for w in QApplication.topLevelWidgets():
+            w.hide()
+    except Exception:
+        pass  # PyQt5 自体の import 失敗など。隠せなくてもメッセージボックスは出す
+
+
 def _show_error(summary: str) -> None:
     """ユーザーに要約とログの場所を見せる。起動途中の失敗ならそのままプロセスを終える。"""
     folder = _log_path.parent if _log_path else log_dir()
-    try:
-        from PyQt5.QtWidgets import QApplication
-        has_app = QApplication.instance() is not None
-    except Exception:
-        has_app = False  # PyQt5 自体の import 失敗
 
-    if not has_app:
-        # QApplication生成前（起動直後のimport等）の失敗。Win32のメッセージボックスで知らせて
-        # 終わる。戻るとPyInstallerがログの場所を書かない2つ目のダイアログを出すため
+    if not _started:
+        # メイン窓が出る前（重いimport・MistApp構築等）の失敗。Win32のメッセージボックスで
+        # 知らせて終わる。戻るとPyInstallerがログの場所を書かない2つ目のダイアログを出すため。
+        # スプラッシュがメッセージボックスに被らないよう先に隠す
+        _hide_windows()
         message = (
             "MIST could not start.\n\n"
             f"{summary}\n\n"

@@ -92,3 +92,68 @@ def test_prune_logs_keeps_newest(tmp_path):
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         "mist-20260101-000003.log", "mist-20260101-000004.log", "other.txt",
     ]
+
+
+class _Exited(Exception):
+    """os._exit の代わりに投げる（テストのプロセスを終わらせない）。"""
+
+
+class _FakeMessageBox:
+    """QMessageBox の代わり。exec_ で止まらず、出した本文を記録する。"""
+    Critical = ActionRole = Close = 0
+    shown: list[str] = []
+
+    def __init__(self, icon, title, text):
+        _FakeMessageBox.shown.append(text)
+
+    def addButton(self, *args):
+        return object()
+
+    def exec_(self):
+        return 0
+
+    def clickedButton(self):
+        return None
+
+
+@pytest.fixture
+def dialogs(monkeypatch):
+    """_show_error の出口（Win32メッセージボックス・os._exit・QMessageBox）を差し替える。"""
+    native = []
+    if sys.platform == "win32":
+        import ctypes
+        monkeypatch.setattr(ctypes.windll.user32, "MessageBoxW",
+                            lambda hwnd, text, title, flags: native.append(text))
+
+    def _exit(code):
+        raise _Exited(code)
+
+    monkeypatch.setattr(crash_log.os, "_exit", _exit)
+    import PyQt5.QtWidgets
+    monkeypatch.setattr(PyQt5.QtWidgets, "QMessageBox", _FakeMessageBox)
+    monkeypatch.setattr(_FakeMessageBox, "shown", [])
+    monkeypatch.setattr(crash_log, "_started", False)
+    # 前のテストが閉じたログファイルが残っていることがある（ログ無しで動かす）
+    monkeypatch.setattr(crash_log, "_log_file", None)
+    monkeypatch.setattr(crash_log, "_log_path", None)
+    return native
+
+
+def test_error_before_started_exits_as_startup_failure(dialogs):
+    """メイン窓が出る前の失敗は、QApplication の有無によらず「起動できない」で終える。"""
+    with pytest.raises(_Exited):
+        crash_log._show_error("ImportError: boom")
+    assert _FakeMessageBox.shown == []
+    if sys.platform == "win32":
+        assert len(dialogs) == 1
+        assert "MIST could not start." in dialogs[0]
+        assert "ImportError: boom" in dialogs[0]
+
+
+def test_error_after_started_shows_dialog_and_continues(dialogs):
+    crash_log.mark_started()
+    crash_log._show_error("ValueError: boom")  # 終了しない
+    assert dialogs == []
+    assert len(_FakeMessageBox.shown) == 1
+    assert "An unexpected error occurred." in _FakeMessageBox.shown[0]
+    assert "ValueError: boom" in _FakeMessageBox.shown[0]

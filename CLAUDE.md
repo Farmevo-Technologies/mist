@@ -30,6 +30,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `ui/camera_fit.py` — view preset / Zoom to Fit / axis compass math
 - `ui/axis_compass.py` — `AxisCompass`: XYZ axis overlay at the 3D view's bottom-right
 - `ui/widgets.py` — shared widgets, icon loaders
+- `ui/startup_splash.py` — startup splash and `QApplication` creation (before the heavy imports)
 - `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs
 
 ## Main flows

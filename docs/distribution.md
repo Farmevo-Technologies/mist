@@ -47,7 +47,8 @@ exe にはコンソールが無いので、`crash_log.py` が起動ごとにロ�
 - 中身：バージョン・OS・OpenGL の種類と版、`print` の出力、Qt の警告、未処理例外の
   トレースバック、ネイティブクラッシュ時の Python スタック（faulthandler）
 - 未処理例外が起きると「Open Log Folder」ボタン付きのダイアログが出て、作業は続けられる。
-  起動途中（画面が出る前）の失敗は「MIST could not start.」とログの場所を出して終了する。
+  メイン窓が出る前の失敗（起動中スプラッシュの表示中。`crash_log.mark_started()` 前）は
+  スプラッシュを隠して「MIST could not start.」とログの場所を出し、終了する。
 - `crash_log.install()` は `main.py` の先頭（vispy 等の import より前）で呼ぶ。import の失敗も残すため。
 
 不具合報告を受けたら、このログファイルを送ってもらう。

@@ -150,6 +150,12 @@ if __name__ == "__main__":
     # （crash_log.py, docs/distribution.md）。重いimport（vispy等）の失敗も残るよう、
     # 他のimportより先に仕掛ける
     crash_log.install(__version__)
+    crash_log.install_qt()
+    # 重いimportの間も「起動中」の小窓を出しておく（ui/startup_splash.py）。
+    # PyQt5だけを読む軽いモジュールなので、ここまでは1秒かからない
+    from ui import startup_splash
+    _app = startup_splash.create_app()   # 参照を持ち続ける（GCで消えないように）
+    startup_splash.show_splash(_app)
 
 import numpy as np
 
@@ -158,8 +164,9 @@ from PyQt5.QtWidgets import (
     QSplitter, QFileDialog, QMessageBox, QInputDialog, QProgressDialog,
 )
 from PyQt5.QtCore import Qt, QTimer
-from PyQt5.QtGui import QIcon
 
+from ui import startup_splash
+startup_splash.show_message("Loading modules…")   # スプラッシュが無い（テスト時）なら何もしない
 from core.tree_store import (
     TreeStore, POOL_SOURCE, POOL_TREE, layer_id,
     ProjectPointerMissingError, ProjectRefsMissingError,
@@ -177,6 +184,7 @@ from ui.export_dialog import ExportSelectionDialog
 from ui.adjacent_load_dialog import AdjacentLoadDialog
 from ui.advance_table_dialog import AdvanceTableDialog
 from ui.loaded_table_dialog import LoadedTableDialog
+startup_splash.show_message("Loading 3D engine…")
 from core.object_table import build_loaded_rows
 from core.cloud_distance import min_distance_to_many, DEFAULT_DOWNSAMPLE_STEP
 from ui.scene import PointCloudScene, SELECTED_COLOR, ProjectionMismatchError
@@ -2313,26 +2321,14 @@ def _count_selected_outside(selected: dict, visible: dict) -> int:
 
 
 def main():
-    # crash_log.install() はモジュール先頭で済んでいる
-    crash_log.install_qt()
-    # High-DPIスケーリングを有効化（QApplication生成前に設定する必要がある）。
-    # 環境ごとのディスプレイ拡大率の違いによるフォントサイズのばらつきを揃える。
-    QApplication.setAttribute(Qt.AA_EnableHighDpiScaling, True)
-    QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)
-    app = QApplication(sys.argv)
-    app.setStyle("Fusion")
-    # 既定フォント。Qt5の既定はWindowsのDEFAULT_GUI_FONTで、日本語環境ではMS UI Gothic
-    # になり古臭く見えるため、種類を明示する。英字はSegoe UI、日本語（ファイル名等）は
-    # Meiryo UIにフォールバック（Yu Gothic UIはQt5の小サイズで細くかすれやすい）。
-    # px指定と違いptは論理DPI基準なので、環境間で物理サイズが揃う。
-    _font = app.font()
-    _font.setFamilies(["Segoe UI", "Meiryo UI"])
-    _font.setPointSize(10)   # 従来の既定(約9pt)より一段大きく
-    app.setFont(_font)
-    # タイトルバー・タスクバーのアイコン（exe自体のアイコンは packaging/mist.spec が埋め込む）
-    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / "icon.png")))
+    # crash_log.install()/install_qt()、QApplicationの生成とスプラッシュはモジュール先頭で済んでいる
+    app = QApplication.instance() or startup_splash.create_app()
+    startup_splash.show_message("Preparing 3D view…")
     window = MistApp()
     window.show()
+    startup_splash.finish(window)
+    # ここから先の例外は「起動後」扱い（作業を続けられるダイアログ）
+    crash_log.mark_started()
     # GLコンテキストは初回描画までに作られるので、イベントループに入ってから問い合わせる
     QTimer.singleShot(0, lambda: crash_log.log_gl_info(window.scene.canvas))
 
