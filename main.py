@@ -3,7 +3,7 @@ main.py
 =======
 MIST メインウィンドウ（最小構成）。
 
-永続層は `docs/data_structure_v3.md`（json_version: 3）に従う。点群は遅延ロードされる
+永続層は `docs/developer_guide.md`（json_version: 3）に従う。点群は遅延ロードされる
 （メモリモデルは docs/data_structure.md §6 のまま）。プロジェクトを開いた直後は
 **何もロードされていない**状態で、右パネルの行を右クリックしてロードすると
 未分類プール（`src:<sid>`）／個体プール（`tree:<tid>`）としてシーンに現れる。
@@ -19,7 +19,7 @@ MistApp._open_project         ：　プロジェクトフォルダを開く（js
 MistApp._close_current_project ：　開いているプロジェクトを閉じて起動直後の状態に戻す
                           （New/Open/Closeの共通前段。保存が失敗したら閉じない、docs/project_open_close_plan.md）
 MistApp._open_with_prev_generation：　目録の参照先が欠けていたとき「1つ前の世代で開く / 中止」を尋ねる
-                          （data_structure_v3.md §6.1 手順4）
+                          （developer_guide.md §6.1 手順4）
 MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最大の目録からの再生成を尋ねる（v3 §6.3）
 MistApp._redraw                ：　visible_indices + 選択状態をレイヤーに反映し、
                           その場で1フレーム描き切る（docs/load_progress_plan.md §1.2）。
@@ -545,7 +545,7 @@ class MistApp(QMainWindow):
 
     def _open_project(self, folder: Path, rev: str | None = None,
                       created: bool = False):
-        """プロジェクトフォルダを開く（json_version:3 のみ、data_structure_v3.md §8）。
+        """プロジェクトフォルダを開く（json_version:3 のみ、developer_guide.md §8）。
 
         点群は遅延ロードのため、ここで読むのは`project.json`と目録の2ファイルだけである。
         ソース・個体はすべて未ロードの状態で一覧に並び、右クリックメニューでロードすると
@@ -767,7 +767,7 @@ class MistApp(QMainWindow):
                 or self.store.project_bbox())
 
     def _on_import_las(self):
-        """LASファイルをインポートする（data_structure_v3.md §10.1）。
+        """LASファイルをインポートする（developer_guide.md §10.1）。
 
         複数ファイルの一括インポートも**まとめて1つの世代**にする。世代の採番・目録の
         組み立て・コミットは`TreeStore.import_las_files`が行い、ここは進捗表示だけを担う。

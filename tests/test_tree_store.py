@@ -3,7 +3,7 @@ test_tree_store.py
 ==================
 core/tree_store.py（2プール構成のメモリモデル、docs/data_structure.md §6）のテスト。
 
-メモリモデルは v2 から変更されておらず、永続層だけが `docs/data_structure_v3.md`
+メモリモデルは v2 から変更されておらず、永続層だけが `docs/developer_guide.md`
 （世代つきの参照方式）に置き換わっている。
 
 GUIには一切依存しない。tests/conftest.py の `built_project` フィクスチャが用意する

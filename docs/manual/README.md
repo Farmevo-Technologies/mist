@@ -1,7 +1,7 @@
 # MIST User Manual
 
-MIST (Manual Individual tree Segmentation Tool) is a Windows desktop application for
-cutting individual trees out of LiDAR point clouds (LAS / LAZ) by hand.
+MIST (Manual Individual tree Segmentation Tool) is a Windows application for interactively
+inspecting and correcting individual-tree segmentation results in 3D.
 
 > **Draft.** This manual describes MIST 0.1.x. Screenshots are marked with 📷 and will be
 > added later.

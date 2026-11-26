@@ -1,4 +1,4 @@
-"""LASインポート import_las_to_npy に関するテスト（docs/data_structure_v3.md §10.1）。
+"""LASインポート import_las_to_npy に関するテスト（docs/developer_guide.md §10.1）。
 
 インポートの出口は `raw/sources/<sid>/xyz.npy`（不変・版を持たない）と、
 ゼロ埋めの `data/sources/<sid>/<rev>/assignment.npy`（全点未分類）の2つ。

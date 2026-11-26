@@ -1,7 +1,7 @@
 """
 conftest.py
 ===========
-テスト共通フィクスチャ（docs/data_structure_v3.md json_version: 3）。
+テスト共通フィクスチャ（docs/developer_guide.md json_version: 3）。
 
 `built_project` フィクスチャは、数十点・2ソース・2個体からなる合成プロジェクトを
 tmp_path上にディスクの実体（project.json + revs/<rev>.json + raw/ + data/）として

@@ -1,13 +1,13 @@
 """
 project_store.py
 ================
-プロジェクト永続層（`docs/data_structure_v3.md` json_version: 3）。
+プロジェクト永続層（`docs/developer_guide.md` json_version: 3）。
 
 世代（rev）つきの参照方式。**プロジェクトフォルダを読み書きする唯一のモジュール**であり、
 パス解決（§4.3）もここに集約する。旧 v2 の永続層（マニフェスト方式の一括コミット、
 検証とリペア）は §9 のとおり削除済みで、互換コードも移行スクリプトも持たない（§8）。
 
-ディレクトリ構造（docs/data_structure_v3.md §2）:
+ディレクトリ構造（docs/developer_guide.md §2）:
 ──────────────────────────────────────
 <project_folder>/
 ├── project.json              - {json_version:3, rev, prev_rev} だけを持つポインタ。唯一の可変ファイル

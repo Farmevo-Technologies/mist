@@ -1,4 +1,4 @@
-"""raw/ と data/ の npy 読み書きに関するテスト（docs/data_structure_v3.md §2.4, §4.3, §7.1）。
+"""raw/ と data/ の npy 読み書きに関するテスト（docs/developer_guide.md §2.4, §4.3, §7.1）。
 
 パス解決は必ず目録（Catalog）経由で行う（§4.3）。ここではその解決結果が
 実際に書いたファイルを指していること、dtype が §2.4 の表どおりであること、

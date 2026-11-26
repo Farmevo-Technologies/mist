@@ -62,7 +62,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Height clip changes keep `_selected`. Hide / Create Tree stop and offer a height reset while
   selected points are outside it. Invert ignores the height clip.
 - Colors, eye and lock are not saved.
-- On disk (`docs/data_structure_v3.md`) only `project.json` is ever replaced; the commit is
+- On disk (`docs/developer_guide.md`) only `project.json` is ever replaced; the commit is
   `project_store.commit_catalog`. Only `json_version: 3` opens. Dirty trees can't be unloaded.
 - Draw only via `set_layer` + `commit_layers`. Project via `screen_projection_matrix`
   checked by `verify_projection_matrix`; never hand-roll MVP math.

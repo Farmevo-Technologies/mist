@@ -1,4 +1,4 @@
-"""書き込みの規律に関するテスト（docs/data_structure_v3.md §5.3）。
+"""書き込みの規律に関するテスト（docs/developer_guide.md §5.3）。
 
 v3の規律は v2 と異なり、対象ごとに方法が分かれる。
 

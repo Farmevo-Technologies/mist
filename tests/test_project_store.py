@@ -1,7 +1,7 @@
 """
 test_project_store.py
 =====================
-core/project_store.py（docs/data_structure_v3.md, json_version: 3）のテスト。
+core/project_store.py（docs/developer_guide.md, json_version: 3）のテスト。
 
 永続層だけを対象とし、`TreeStore` には依存しない。`_save()` は
 `TreeStore.save()` が行う手順（設計書 §5.2）をテスト用に模したものであり、
