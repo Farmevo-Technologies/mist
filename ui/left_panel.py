@@ -5,8 +5,7 @@ left_panel.py
 - New Project / Open Project / Close Project / Import LAS / Export LAS
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
-- Height Clip: 見出し / 有効範囲のMin・Max表示 / 範囲の横棒 / Edit / Reset だけ（docs/height_clip_bottom_bar_plan.md
-  §3.1）。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
+- Height Clip: 見出し / 有効範囲のMin・Max表示 / 範囲の横棒 / Edit / Reset だけ。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
 
 ソースファイル一覧・個体一覧・個体出力は ui/right_panel.py の RightPanel に分離されている。
 
@@ -16,13 +15,12 @@ left_panel.py
 LeftPanel._setup_ui         ：　パネル全体のレイアウト構築
 LeftPanel._make_clip_group  ：　ポリゴン選択・クリップ操作のグループ作成
 LeftPanel._make_view_group  ：　ビュー操作（プリセット・Fit・回転中心設定・所属表示）のグループ作成
-LeftPanel._make_view_preset_grid：　ビュープリセット7個+Fitボタンを2行×4列で並べる（§5.4）
+LeftPanel._make_view_preset_grid：　ビュープリセット7個+Fitボタンを2行×4列で並べる
 _view_icon（モジュール関数）：　assets/view-<name>.svg をUI色で塗ったQIconを返す（ビュープリセット用の自作アイコン）
 LeftPanel._make_height_clip_group：　高さクリップの常設パネル（見出し/Min・Max表示/範囲の横棒/Edit/Reset）を作成。
                           見出し行右端に● Active/Inactive（_apply_height_edit_stateで更新）。
                           スライダー本体（HeightClipBar）はここでは作るだけでレイアウトには入れない
-                          （main.pyがscene.attach_bottom_overlayで3Dビュー側へ載せる、
-                          docs/height_clip_bottom_bar_plan.md §5.3）
+                          （main.pyがscene.attach_bottom_overlayで3Dビュー側へ載せる）
 
 [シグナル]
 sig_new_project         ：　プロジェクトを新規作成
@@ -35,19 +33,19 @@ sig_height_range_changed：　高さクリップを適用 (z_min, z_max)
 sig_height_range_reset  ：　高さクリップを解除
 sig_height_range_preview：　高さクリップバー操作中のプレビュー (z_min, z_max)。毎ティック発火
 sig_height_range_committed：　範囲外ダークアウトの組み直しタイミング (z_min, z_max)。ハンドルを
-                          離したとき／値が止まって150ms後だけ発火（docs/height_clip_bottom_bar_plan.md §4.2）
+                          離したとき／値が止まって150ms後だけ発火
 sig_height_edit_toggled ：　Height ClipのEditモード開始/終了 (bool)
 sig_height_interaction_toggled：　下部バーの連続操作（ドラッグ/キー操作）中か (bool)。
                           HeightClipBar.sig_interaction_started/finishedの中継
                           （main.pyがscene.begin_overlay_interaction/end_overlay_interactionへ
-                          つなぐ、docs/height_clip_slider_perf_plan.md §4.1）
+                          つなぐ）
 
 [公開API（MistAppから呼ばれる、状態更新用）]
 LeftPanel.height_clip_bar          ：　HeightClipBarインスタンス（property）。main.pyの_setup_uiが
                           scene.attach_bottom_overlayへ渡して3Dビューへ載せる
 LeftPanel.set_project_open         ：　プロジェクトを開いているかを反映（Close Projectを有効化し、New/Open Projectを無効化）
 LeftPanel.set_height_bounds        ：　高さクリップバーの範囲をデータのZ範囲に合わせる（currentで現在値を指定可）
-LeftPanel.set_height_clip_enabled ：　Height Clipグループの有効/無効を切替（ロード済みプールが無ければFalse、§11.4）
+LeftPanel.set_height_clip_enabled ：　Height Clipグループの有効/無効を切替（ロード済みプールが無ければFalse）
 LeftPanel.cancel_height_edit      ：　Edit中なら取り消して抜ける（Esc・Close Projectからmain.pyが呼ぶ）
 LeftPanel.reset_height_clip       ：　Resetボタンと同じく高さクリップを解除（範囲外選択の警告から呼ぶ）
 LeftPanel.set_status              ：　ステータスラベルを更新
@@ -61,8 +59,7 @@ LeftPanel._on_polygon_clicked    ：　ポリゴン選択ボタン押下時の�
 LeftPanel._on_center_pick_clicked：　回転中心設定ボタン押下時の見た目変更＋シグナル発火
 LeftPanel._on_identify_clicked   ：　所属表示ピックボタン押下時の見た目変更＋シグナル発火
 
-[内部処理：Height Clip Editモード（docs/height_clip_edit_plan.md、
-docs/height_clip_bottom_bar_plan.md §3.3）]
+[内部処理：Height Clip Editモード]
 LeftPanel._apply_height_edit_state：　_height_editをウィジェットの見た目・有効状態へ反映する（唯一の反映点）。
                           下部バーの表示/非表示もここで切り替える
 LeftPanel._on_height_edit_clicked ：　Editボタン押下時の分岐（開始/cancel_height_edit）
@@ -112,7 +109,7 @@ def _view_icon(name: str) -> QIcon:
 
     ビュープリセット用の自作アイコン（Tablerではない）。等角の立方体の
     「その向きから見える面」を塗ったもので、手前の面は不透明、奥の面は
-    半透明にしてある（docs/view_preset_plan.md §3 の面と対応する）。
+    半透明にしてある（ビュープリセットの面と対応する）。
     """
     return _load_svg_icon(f"view-{name}.svg", _ICON_COLOR, size=20)
 
@@ -170,7 +167,7 @@ class LeftPanel(QWidget):
             btn.setFocusPolicy(Qt.NoFocus)
             btn.setIcon(_svg_icon(icon_name))
             btn.setIconSize(QSize(20, 20))
-            # QPushButton{} で包むのは、宣言列のままでは :disabled を連結できないため（§3.9）
+            # QPushButton{} で包むのは、宣言列のままでは :disabled を連結できないため
             btn.setStyleSheet(
                 "QPushButton { text-align: left; padding-left: 8px; spacing: 6px; }"
                 + _DISABLED_QSS)
@@ -331,7 +328,7 @@ class LeftPanel(QWidget):
         return group
 
     # 表示名 / ツールチップ(軸併記) / グリッド上の位置(row, col)。LiDAR座標系に絶対的な
-    # 「正面」は無いため、ツールチップに視線の軸を併記する（docs/view_preset_plan.md §3）。
+    # 「正面」は無いため、ツールチップに視線の軸を併記する。
     _VIEW_PRESET_BUTTONS = [
         ("top",    "Top",    "Top (−Z → center)",    0, 0),
         ("bottom", "Bottom", "Bottom (+Z → center)", 0, 1),
@@ -343,7 +340,7 @@ class LeftPanel(QWidget):
     ]
 
     def _make_view_preset_grid(self) -> QGridLayout:
-        """ビュープリセット7個 + Fitを2行×4列で並べる（§5.4）。"""
+        """ビュープリセット7個 + Fitを2行×4列で並べる。"""
         grid = QGridLayout()
         grid.setSpacing(4)
 
@@ -419,7 +416,7 @@ class LeftPanel(QWidget):
     _HEIGHT_VALUE_QSS_INACTIVE = "color: #666; " + _HEIGHT_VALUE_MONO
 
     def _make_height_clip_group(self) -> QWidget:
-        """常設パネルは見出し/Min・Max表示/範囲の横棒/Edit/Resetだけ（§3.1）。
+        """常設パネルは見出し/Min・Max表示/範囲の横棒/Edit/Resetだけ。
 
         Min・Max は1行で左寄せ/右寄せに並べる（横棒の両端に対応）。その下に、Z範囲全体を灰色・適用中の区間を青で描く横棒（`RangeIndicator`）を
         幅いっぱいに置く。Edit と Reset はその下に横並び・等幅で置く。見出し行の右端には
@@ -506,7 +503,7 @@ class LeftPanel(QWidget):
     def _apply_height_edit_state(self):
         """_height_edit をウィジェットの見た目・有効状態へ反映する（唯一の反映点）。
 
-        下部バーの表示/非表示もここで切り替える（§3.3の不変条件）。
+        下部バーの表示/非表示もここで切り替える（不変条件）。
         """
         on = self._height_edit
         self._bar.setVisible(on)
@@ -580,7 +577,7 @@ class LeftPanel(QWidget):
 
     def set_height_bounds(self, z_min: float, z_max: float,
                            current: tuple[float, float] | None = None):
-        """高さクリップバーの範囲をデータのZ範囲(z_min, z_max)に合わせる（§11.4）。
+        """高さクリップバーの範囲をデータのZ範囲(z_min, z_max)に合わせる。
 
         current を渡すと、バーの現在値をその範囲に設定する（クランプ後のheight_range適用中の
         値を渡す想定）。Noneなら現在値も全範囲(z_min, z_max)にする（フィルタ未適用のとき）。
@@ -593,25 +590,24 @@ class LeftPanel(QWidget):
         self._apply_height_edit_state()
 
     def set_height_clip_enabled(self, enabled: bool):
-        """Height Clipグループ全体の有効/無効を切り替える（§11.4: 何もロードされていない場合）。"""
+        """Height Clipグループ全体の有効/無効を切り替える（何もロードされていない場合）。"""
         if not enabled:
-            # 全アンロード等でグループが死ぬとき、Editを残すとレイヤが空中に残る（§2.1）
+            # 全アンロード等でグループが死ぬとき、Editを残すとレイヤが空中に残る
             self._end_height_edit(restore=False)
         self._height_clip_group.setEnabled(enabled)
         self._apply_height_edit_state()   # 再有効化後もバーは非Editのまま隠しておく
 
     def set_project_open(self, is_open: bool):
-        """プロジェクトが開いているかをプロジェクト3ボタンに反映する
-        （docs/project_open_close_plan.md §4.3・§12）。
+        """プロジェクトが開いているかをプロジェクト3ボタンに反映する。
 
         `Close Project` は開いているときだけ押せる。`New Project` / `Open Project`
         はその逆で、**開いている間は押せない** —— 乗り換えを必ず `Close Project`
         経由にして、ロード済みプールの破棄と未保存分の保存が、ユーザーの意図しない
-        タイミングで暗黙に走らないようにするため（§12）。
+        タイミングで暗黙に走らないようにするため。
         起動直後と Close 直後は False で、`MistApp._open_project` が成功したときに
         True になる。
         `Import LAS` / `Export LAS` は従来どおり押せて、押したときに
-        警告ダイアログで断る（§1）。
+        警告ダイアログで断る。
         """
         self._btn_close_project.setEnabled(is_open)
         self._btn_new_project.setEnabled(not is_open)

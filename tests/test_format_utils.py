@@ -1,7 +1,7 @@
 """
 test_format_utils.py
 =====================
-core/format_utils.py（GUI非依存の表示ロジック、docs/data_structure.md §11）のテスト。
+core/format_utils.py（GUI非依存の表示ロジック）のテスト。
 """
 
 from __future__ import annotations
@@ -122,7 +122,7 @@ def test_height_slider_bounds_applied_inside_measured():
 
 
 def test_height_slider_bounds_applied_overhangs_top():
-    # §1.3のHideシナリオ: Z 5〜25を適用済みのままクラウンをHideし実測Zが5〜12になった場合
+    # のHideシナリオ: Z 5〜25を適用済みのままクラウンをHideし実測Zが5〜12になった場合
     assert height_slider_bounds((5.0, 12.0), (5.0, 25.0)) == (5.0, 25.0)
 
 

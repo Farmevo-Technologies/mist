@@ -1,7 +1,7 @@
 """
 test_adjacency.py
 ==================
-core/adjacency.py（docs/adjacent_load_plan.md §6）のテスト。
+core/adjacency.pyのテスト。
 
 `ps.Catalog` / `ps.SourceEntry` / `ps.TreeEntry` を手で組んで純関数を叩く。
 `TreeStore` もディスクも使わない（隣接判定はbboxのみを見るため、ディスク上の
@@ -197,7 +197,7 @@ def test_empty_catalog_returns_empty_list_without_error():
 
 # ──────────────────────────────────────
 # 11. source_remaining_points: n_points - n_assigned をそのまま返す
-#     （隣接スキップ計画§6.2 #1）
+#     （隣接スキップ #1）
 # ──────────────────────────────────────
 
 def test_source_remaining_points_is_n_points_minus_n_assigned():
@@ -210,7 +210,7 @@ def test_source_remaining_points_is_n_points_minus_n_assigned():
 
 # ──────────────────────────────────────
 # 12. 残存0の隣接ソースもfind_adjacentは従来どおり返す（候補の集め方と選択可否は
-#     別の層、隣接スキップ計画§2.4・§6.2 #2の回帰テスト）
+#     別の層、隣接スキップ #2の回帰テスト）
 # ──────────────────────────────────────
 
 def test_find_adjacent_still_returns_adjacent_source_with_zero_remaining():
@@ -229,7 +229,7 @@ def test_find_adjacent_still_returns_adjacent_source_with_zero_remaining():
 
 # ──────────────────────────────────────
 # 13. 残存0の所属ソースもreason="parent"で従来どおり返す
-#     （隣接スキップ計画§2.3は変更なし・§6.2 #3の回帰テスト）
+#     （隣接スキップは変更なし #3の回帰テスト）
 # ──────────────────────────────────────
 
 def test_find_adjacent_still_returns_parent_source_with_zero_remaining():

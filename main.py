@@ -4,7 +4,7 @@ main.py
 MIST メインウィンドウ（最小構成）。
 
 永続層は `docs/developer_guide.md`（json_version: 3）に従う。点群は遅延ロードされる
-（メモリモデルは docs/data_structure.md §6 のまま）。プロジェクトを開いた直後は
+（メモリモデルは  のまま）。プロジェクトを開いた直後は
 **何もロードされていない**状態で、右パネルの行を右クリックしてロードすると
 未分類プール（`src:<sid>`）／個体プール（`tree:<tid>`）としてシーンに現れる。
 `self._selected` を含む選択・クリップ系のキーは `TreeStore` のプールキー
@@ -17,53 +17,43 @@ MistApp._setup_ui             ：　UI構築・シグナル接続
 MistApp._open_project         ：　プロジェクトフォルダを開く（json_version:3のみ。プールはロードしない。
                           `created=True` で新規作成時の文面にする）
 MistApp._close_current_project ：　開いているプロジェクトを閉じて起動直後の状態に戻す
-                          （New/Open/Closeの共通前段。保存が失敗したら閉じない、docs/project_open_close_plan.md）
+                          （New/Open/Closeの共通前段。保存が失敗したら閉じない）
 MistApp._open_with_prev_generation：　目録の参照先が欠けていたとき「1つ前の世代で開く / 中止」を尋ねる
                           （developer_guide.md §6.1 手順4）
 MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最大の目録からの再生成を尋ねる（v3 §6.3）
 MistApp._redraw                ：　visible_indices + 選択状態をレイヤーに反映し、
-                          その場で1フレーム描き切る（docs/load_progress_plan.md §1.2）。
-                          `_draw_cache` でgatherコピーの再実行を避ける
-                          （docs/visibility_toggle_perf_plan.md §4.4(2)）。Height ClipのEdit中
+                          その場で1フレーム描き切る。
+                          `_draw_cache` でgatherコピーの再実行を避ける。
+                          Height ClipのEdit中
                           （`_height_edit_range is not None`）は`_redraw_height_edit`へ分岐する
 MistApp._redraw_height_edit   ：　Height ClipのEdit中専用の描画。範囲外の点も暗い色の別レイヤ
-                          （`<layer>:dim`）で描く。`_draw_cache`は使わない
-                          （docs/height_clip_bottom_bar_plan.md §4.1/§4.4）。
+                          （`<layer>:dim`）で描く。`_draw_cache`は使わない。
                           全内/全外のプールは`TreeStore.visible_pool_z_bounds`の実測Z範囲で
                           先に判定し、空側のgatherとset_layerに加えてzのgather・内外マスクの
                           生成自体も省く。末尾は`flush_to_screen`ではなく`request_update`（非同期）
-                          （docs/height_clip_slider_perf_plan.md §4.4.2/§4.4.3、
-                          docs/height_clip_edit_polish_plan.md §3.3/§4.4）
 MistApp._refresh_source_panel ：　右パネルのソース一覧を再構築（ロード状態を含む）。行の右端の値は
-                          core.panel_metrics.catalog_source_metrics/pool_metricsで組む
-                          （docs/panel_metric_column_plan.md §4.5）。ロード済み側には
-                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+                          core.panel_metrics.catalog_source_metrics/pool_metricsで組む。
+                          ロード済み側には
+                          直近のC2C結果があれば「距離」も渡す。
                           実体は`_refresh_project_source_panel()`＋`_refresh_loaded_panel()`
-                          （docs/loaded_panel_stale_args_plan.md §5.3）
 MistApp._refresh_tree_panel   ：　右パネルの個体一覧を再構築（ロード状態を含む）。行の右端の値は
-                          core.panel_metrics.catalog_tree_metrics/pool_metricsで組む
-                          （docs/panel_metric_column_plan.md §4.5）。ロード済み側には
-                          直近のC2C結果があれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+                          core.panel_metrics.catalog_tree_metrics/pool_metricsで組む。
+                          ロード済み側には
+                          直近のC2C結果があれば「距離」も渡す。
                           実体は`_refresh_project_tree_panel()`＋`_refresh_loaded_panel()`
-                          （docs/loaded_panel_stale_args_plan.md §5.3）
 MistApp._refresh_project_source_panel：　プロジェクトパネル側のSourceフォルダだけを再構築（ロード済み
                           パネルは触らない）。両方続けて更新する箇所は`_refresh_loaded_panel()`と
-                          組み合わせる（docs/loaded_panel_stale_args_plan.md §5.3）
+                          組み合わせる
 MistApp._refresh_project_tree_panel：　プロジェクトパネル側のTreeフォルダだけを再構築（同上）
 MistApp._refresh_loaded_panel ：　ロード済みパネル（Source/Tree共通の1つのQTreeView）を
                           `RightPanel.update_loaded`で1回だけ再構築する
-                          （docs/loaded_panel_stale_args_plan.md §5.3）
 MistApp._loaded_distances     ：　直近のC2C結果をkindで絞り(距離の辞書, 対象ident)にする
-                          （docs/c2c_panel_metric_plan.md §4.3）
 MistApp._invalidate_c2c       ：　プールの構成が変わったら直近のC2C結果を捨てる
-                          （docs/c2c_panel_metric_plan.md §1.1・§2.5）
 MistApp._refresh_view_bounds  ：　カメラ・高さスライダー範囲をbboxから更新
 MistApp._fit_bbox             ：　ビュー操作の対象bbox（visible→loaded→projectの順にフォールバック）
-MistApp._tree_name_taken      ：　同名の個体が既にあるかの判定（docs/rename_tree_plan.md §3.2）
+MistApp._tree_name_taken      ：　同名の個体が既にあるかの判定
 MistApp._dialog_parent        ：　モーダル表示中はその上に重ねるための親を返す
-                          （docs/advance_table_plan.md §3.6/§4.5）
-MistApp._pick_nearest_visible ：　クリック位置に最も近い可視点を探す（Identify/Set Center共通、
-                          docs/identify_speed_plan.md §4）
+MistApp._pick_nearest_visible ：　クリック位置に最も近い可視点を探す（Identify/Set Center共通）
 
 [LeftPanel / RightPanelのpyqtSignalスロット（panel.sig_* / right_panel.sig_*に接続）]
 MistApp._on_open_project     ：　**既存の**プロジェクトフォルダ選択ダイアログを開く（プロジェクトでなければ断る）
@@ -73,25 +63,22 @@ MistApp._on_export_points    ：　選択したソース(未分類点)・個体�
 MistApp._on_import_las       ：　LASファイルをプロジェクトにインポート（ロードはしない）。
                           同名は進捗ダイアログの前に弾く（`_warn_duplicate_sources`）
 MistApp._warn_duplicate_sources：　同名のためインポートを中止したことを警告ダイアログで伝える
-                          （docs/duplicate_source_plan.md §4.2）
 MistApp._on_source_load_requested：　ソースのロード / アンロード
 MistApp._on_tree_load_requested  ：　個体のロード / アンロード
-MistApp._on_adjacent_load_requested：　隣接ソース・個体をまとめてロード（docs/adjacent_load_plan.md）
-MistApp._on_unload_all_requested：　ロード済みを全てアンロード（docs/unload_plan.md）
-MistApp._on_advance_requested ：　Advanceテーブルを開く（docs/advance_table_plan.md）。
-                          構築中はbusyを被せる（docs/advance_open_speed_plan.md §6.7）
+MistApp._on_adjacent_load_requested：　隣接ソース・個体をまとめてロード
+MistApp._on_unload_all_requested：　ロード済みを全てアンロード
+MistApp._on_advance_requested ：　Advanceテーブルを開く。
+                          構築中はbusyを被せる
 MistApp._on_object_load_requested：　(kind, ident) をソース／個体のロードへ振り分ける
-                          （Advanceテーブルからのロード要求、docs/advance_table_plan.md §4.5）
+                          （Advanceテーブルからのロード要求）
 MistApp._on_loaded_advance_requested：　ロード済みAdvanceテーブルを開く
-                          （docs/loaded_advance_table_plan.md）
 MistApp._on_loaded_unload_requested：　ロード済みAdvanceテーブルの操作列のアンロードボタンから呼ばれる。
                           `_on_object_load_requested`に委ね、降りたかどうかを返す
-                          （docs/loaded_advance_unload_button_plan.md §4.5）
 MistApp._on_object_visibility_requested：　(kind, ident) を表示切替へ振り分けパネルも同期
-                          （ロード済みAdvanceテーブルからの表示切替要求、同 §4.4）
+                          （ロード済みAdvanceテーブルからの表示切替要求）
 MistApp._compute_c2c_distances：　ロード済みAdvanceテーブルのC2C（点群間距離）を計算。
-                          10%ストライド間引きしてから計算する（docs/c2c_distance_plan.md §5.4/§12）。
-                          結果を控えてパネルの「距離」列にも出す（docs/c2c_panel_metric_plan.md §2.1）
+                          10%ストライド間引きしてから計算する。
+                          結果を控えてパネルの「距離」列にも出す
 MistApp._on_source_visibility：　ソース表示/非表示の切り替え
 MistApp._on_start_polygon    ：　ポリゴン選択モード開始
 MistApp._on_hide_selected    ：　選択点を非表示にする（Hide）
@@ -103,21 +90,18 @@ MistApp._on_tree_visibility  ：　個体の表示/非表示の切り替え
 MistApp._on_source_color_changed：　ソースの色見本クリックによる色変更
 MistApp._on_tree_color_changed  ：　個体の色見本クリックによる色変更
 MistApp._on_tree_renamed        ：　個体名の変更（同名は拒否）
-MistApp._on_tree_unassign_requested：　個体を未分類に戻す（docs/unassign_tree_plan.md）
+MistApp._on_tree_unassign_requested：　個体を未分類に戻す
 MistApp._on_source_delete_requested：　全点未分類のソースを削除する（v3 §5.8）
 MistApp._on_clip_undo        ：　クリップをUndo
 MistApp._on_clip_reset       ：　クリップを全表示にリセット
 MistApp._on_height_range_changed：　高さクリップを適用
 MistApp._on_height_range_reset  ：　高さクリップを解除
 MistApp._on_height_range_preview：　高さクリップバー操作中のプレビュー平面を毎ティック更新
-MistApp._on_height_range_committed：　範囲外ダークアウトの組み直し（離した時/150ms後だけ、
-                          docs/height_clip_bottom_bar_plan.md §4.2）
+MistApp._on_height_range_committed：　範囲外ダークアウトの組み直し（離した時/150ms後だけ）
 MistApp._on_height_edit_toggled ：　高さクリップEditモードの開始/終了（表示中点群の実測XYZから
-                          板の範囲とZスライダー範囲を確定）（docs/height_clip_edit_plan.md §3.2,
-                          docs/height_clip_z_bounds_plan.md、docs/height_clip_bottom_bar_plan.md §5.5）
+                          板の範囲とZスライダー範囲を確定）
 MistApp._on_height_interaction_toggled：　下部バーの連続操作（ドラッグ/キー操作）中は
                           3DビューをLOD（間引き）表示にする唯一の入口
-                          （docs/height_clip_slider_perf_plan.md §4.1）
 MistApp._on_start_center_pick：　回転中心ピックモード開始
 MistApp._on_start_identify   ：　所属表示ピックモード開始
 MistApp._on_view_preset      ：　ビュープリセット切替（向きのみ。距離は変えない）
@@ -213,13 +197,11 @@ class MistApp(QMainWindow):
         # `if not self._selected:` で「選択なし」を判定できる。
         self._selected: dict[tuple[str, int], np.ndarray] = {}
         # layer_id -> (indices, sel_mask, pts, sel_pts) のキャッシュ（`_redraw`のgatherコピーを
-        # 省く。不変条件Vの上でindices/sel_maskのオブジェクト同一性のみで判定する、
-        # docs/visibility_toggle_perf_plan.md §4.4(2)）
+        # 省く。不変条件Vの上でindices/sel_maskのオブジェクト同一性のみで判定する）
         self._draw_cache: dict[str, tuple] = {}
         self.project_folder: Path | None = None
         self._clip_xy_bounds: tuple[float, float, float, float] | None = None  # Edit開始時に確定する、表示中点群のXY範囲
-        # Edit中の帯 (z_min, z_max)。Noneなら非Edit（_redrawの分岐に使う、
-        # docs/height_clip_bottom_bar_plan.md §4.4）
+        # Edit中の帯 (z_min, z_max)。Noneなら非Edit（_redrawの分岐に使う）
         self._height_edit_range: tuple[float, float] | None = None
         self._highlighted_source_id: int | None = None
         self._highlighted_tree_id: int | None = None
@@ -227,7 +209,7 @@ class MistApp(QMainWindow):
         self._adjacent_distance = 1.0  # 隣接検索の検知距離(m)。セッション中は覚える（プロジェクトには保存しない）
         self._c2c_results: dict[tuple[str, int], float | None] | None = None  # 直近のC2C結果
         self._c2c_target: tuple[str, int] | None = None                       # そのときの対象
-                                        # （docs/c2c_panel_metric_plan.md §4.3。ロード構成が
+                                        # （ロード構成が
                                         # 変わると_invalidate_c2cで捨てる）
 
         self._setup_ui()
@@ -252,8 +234,8 @@ class MistApp(QMainWindow):
 
     def _dialog_parent(self) -> QWidget:
         """モーダルダイアログ（Advanceテーブル等）の表示中は、その上に重ねるために
-        現在のモーダルを親にする。何も出ていなければメインウィンドウ
-        （docs/advance_table_plan.md §3.6）。"""
+        現在のモーダルを親にする。何も出ていなければメインウィンドウ。
+        """
         return QApplication.activeModalWidget() or self
 
     # ──────────────────────────────────────
@@ -288,7 +270,7 @@ class MistApp(QMainWindow):
         self.right_panel = RightPanel()
         splitter.addWidget(self.right_panel)
 
-        # 何もロードされていない起動直後はHeight Clipを無効化しておく（§11.4）
+        # 何もロードされていない起動直後はHeight Clipを無効化しておく
         self.panel.set_height_clip_enabled(False)
         # 起動直後はプロジェクトが無いので Close Project を無効化しておく
         self.panel.set_project_open(False)
@@ -369,11 +351,11 @@ class MistApp(QMainWindow):
         """「Open Project」から呼ばれる。**既存の**プロジェクトフォルダだけを開く。
 
         以前はここで `mkdir` し、目録が無いフォルダは `TreeStore.open` が黙って
-        新規プロジェクトにしていた（docs/project_open_close_plan.md §2.1）。
+        新規プロジェクトにしていた。
         フォルダを選び間違えたときにそのフォルダが静かにプロジェクトになるので、
-        新規作成は `New Project` に分け、ここでは断るだけにする（同 §1）。
+        新規作成は `New Project` に分け、ここでは断るだけにする。
 
-        プロジェクトを開いている間はボタン自体が無効なので（同 §12）、通常は
+        プロジェクトを開いている間はボタン自体が無効なので通常は
         未オープンの状態からしか来ない。末尾の `_close_current_project()` は
         `_open_project` を呼ぶ他の経路に対する防御として残してある。
         """
@@ -394,23 +376,23 @@ class MistApp(QMainWindow):
 
     def _on_new_project(self):
         """「New Project」から呼ばれる。`NewProjectDialog` でプロジェクト名と作成先を
-        聞き、そのフォルダをアプリ自身が作ってから開く（docs/project_open_close_plan.md §11）。
+        聞き、そのフォルダをアプリ自身が作ってから開く。
 
         以前は `QFileDialog.getExistingDirectory` 1つで済ませ、既存の空フォルダを
         選ぶかダイアログ内蔵の「新規フォルダ」ボタンで作るかをユーザーに委ねていたが、
         後者が見つけにくいという指摘を受けてこの形に変えた。
 
-        `Open Project` との違いはここだけが「作る」ことである（同 §1）。既にプロジェクトの
+        `Open Project` との違いはここだけが「作る」ことである。既にプロジェクトの
         フォルダを選んだら**作らずに断る**。上書きの確認も出さない —— 既存のプロジェクトを
-        壊す経路をアプリに持たせないため（同 §3.1）。名前が既存の（空でない）フォルダと
-        衝突した場合だけ確認する（同 §3.2）。
+        壊す経路をアプリに持たせないため。名前が既存の（空でない）フォルダと
+        衝突した場合だけ確認する。
 
         実際の初回コミットは `TreeStore.open` の「目録も無い＝新しいフォルダ」の枝が
-        `empty_catalog` → `commit_catalog` で行う（同 §2.1）。ここはフォルダの用意と
+        `empty_catalog` → `commit_catalog` で行う。ここはフォルダの用意と
         検査だけを担う。
 
         `Open Project` と同じく、プロジェクトを開いている間はボタン自体が無効なので
-        （同 §12）、通常は未オープンの状態からしか来ない。
+        通常は未オープンの状態からしか来ない。
         """
         folder = NewProjectDialog.get_new_project_folder(self)
         if folder is None:
@@ -428,7 +410,7 @@ class MistApp(QMainWindow):
             try:
                 not_empty = any(folder.iterdir())
             except OSError:
-                not_empty = True   # 読めないフォルダは「空ではない」側に寄せて確認を出す（§3.2）
+                not_empty = True   # 読めないフォルダは「空ではない」側に寄せて確認を出す
             if not_empty:
                 answer = QMessageBox.question(
                     self, "Folder is not empty",
@@ -453,8 +435,8 @@ class MistApp(QMainWindow):
         self._open_project(folder, created=True)
 
     def _on_close_project(self):
-        """「Close Project」から呼ばれる。閉じて起動直後の状態に戻す
-        （docs/project_open_close_plan.md §2.3）。"""
+        """「Close Project」から呼ばれる。閉じて起動直後の状態に戻す。
+        """
         if self.project_folder is None:
             return                      # ボタンは無効なので通常は来ない
         name = self.project_folder.name
@@ -464,21 +446,21 @@ class MistApp(QMainWindow):
     def _close_current_project(self) -> bool:
         """開いているプロジェクトを閉じ、閉じたか（＝呼び出し元が先へ進んでよいか）を返す。
 
-        `New Project` / `Open Project` / `Close Project` の共通処理
-        （docs/project_open_close_plan.md §4.5）。開いていなければ何もせず True。
+        `New Project` / `Open Project` / `Close Project` の共通処理。
+        開いていなければ何もせず True。
 
         未保存の変更があれば**確認せずに保存してから**閉じる。自動保存が効いているので
         普通は何も残っていないが、直前の自動保存が失敗していた場合はここが最後の保存機会
         になる。保存が失敗したら閉じずに False を返す（`store` を差し替えると
-        `pending` / `dirty_trees` ごと編集が消えるため、同 §3.3）。
+        `pending` / `dirty_trees` ごと編集が消えるため）。
 
         ロード済みプールがあるときだけ確認を出す（ロードのやり直しが高いため。
-        「Unload All」と同じ判断、docs/unload_plan.md §11.5）。
+        「Unload All」と同じ判断）。
 
-        閉じたあとの状態は `MistApp.__init__` 直後と同一にする（同 §2.3）。
+        閉じたあとの状態は `MistApp.__init__` 直後と同一にする。
         シーンは `clear_all_layers()` ではなく `discard_all_layers()` で捨てる ——
         前者は `Markers` と `_layer_cache` を再利用のために持ち続け、点群の配列が
-        シーン側から参照されたままになるため（同 §2.4）。
+        シーン側から参照されたままになるため。
         """
         if self.project_folder is None:
             return True
@@ -507,16 +489,16 @@ class MistApp(QMainWindow):
                 return False
             dlg.close()
 
-        # __init__ と同じ初期状態に戻す（§2.3）
+        # __init__ と同じ初期状態に戻す
         self.store = TreeStore()
         self.project_folder = None
         self._selected = {}
-        self._clip_xy_bounds = None              # _refresh_view_bounds は消してくれない（§3.4）
+        self._clip_xy_bounds = None              # _refresh_view_bounds は消してくれない
         self._highlighted_source_id = None
         self._highlighted_tree_id = None
         self._identify_active = False
 
-        # 進行中のモードを畳む（Escと同じ後始末、§3.8）
+        # 進行中のモードを畳む（Escと同じ後始末）
         self.scene.cancel_polygon_selection()
         self.scene.cancel_center_pick_mode()
         self.scene.cancel_identify_mode()
@@ -527,14 +509,13 @@ class MistApp(QMainWindow):
         self.panel.reset_identify_button()
         self.panel.cancel_height_edit()         # Editを残さない（レイヤも一緒に消える）
 
-        self.scene.discard_all_layers()         # Markersと_layer_cacheごと捨てる（§2.4）
-        self._draw_cache.clear()                # プール配列への参照を残さない（§2.4と同じ理由）
+        self.scene.discard_all_layers()         # Markersと_layer_cacheごと捨てる
+        self._draw_cache.clear()                # プール配列への参照を残さない（discard_all_layers と同じ理由）
         self._invalidate_c2c()                  # プロジェクトを閉じるので距離も捨てる
-                                                 # （docs/c2c_panel_metric_plan.md §2.5）
         self.right_panel.set_highlight(None, None)
         self.panel.set_hide_button_enabled(False)
         self.panel.set_project_open(False)
-        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        # プロジェクト側2つ＋ロード済み1回
         self._refresh_project_source_panel()
         self._refresh_project_tree_panel()
         self._refresh_loaded_panel()
@@ -553,16 +534,16 @@ class MistApp(QMainWindow):
 
         `TreeStore.open` が投げる2つの復旧可能なエラーは、それぞれ専用の確認ダイアログへ
         振り分ける（どちらも**自動では書き込まない**）:
-          - 目録の参照先が欠けている → 「1つ前の世代で開く / 中止」（§6.1 手順4）
-          - project.json が無い（目録は残っている） → ポインタ再生成の可否（§6.3）
+          - 目録の参照先が欠けている → 「1つ前の世代で開く / 中止」（v3 §6.1 手順4）
+          - project.json が無い（目録は残っている） → ポインタ再生成の可否（v3 §6.3）
 
         呼び出し元（`_on_open_project` / `_on_new_project`）が先に
         `_close_current_project()` を通しているので、ここに来る時点で前のプロジェクトは
         閉じている。したがって**この関数が途中で失敗すると「何も開いていない」状態で
-        止まる**（docs/project_open_close_plan.md §3.6）。`created` は
+        止まる**。`created` は
         `New Project` から来たときだけ True で、ステータス行と完了ダイアログの文面が
         変わるだけである（復旧経路の `_open_with_prev_generation` / `_regenerate_pointer`
-        からの呼び直しは False のまま、同 §3.7）。
+        からの呼び直しは False のまま）。
 
         開けたときだけ最後に完了ダイアログ（OKのみ）を出す。ステータス行だけでは
         読み込みが終わったことに気づきにくいため。
@@ -591,7 +572,7 @@ class MistApp(QMainWindow):
         self.right_panel.set_highlight(None, None)
 
         self._redraw()
-        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        # プロジェクト側2つ＋ロード済み1回
         self._refresh_project_source_panel()
         self._refresh_project_tree_panel()
         self._refresh_loaded_panel()
@@ -621,7 +602,7 @@ class MistApp(QMainWindow):
             )
 
     def _orphan_raw_note(self) -> str:
-        """ゴミ回収が見つけたraw/の孤児をステータスに一言添える（§5.4）。
+        """ゴミ回収が見つけたraw/の孤児をステータスに一言添える（v3 §5.4）。
 
         `raw/`はプロジェクト内で唯一、失うと元のLASからの再インポートが必要になる
         データなので自動削除しない。中断したインポートの残骸である可能性が高いが、
@@ -634,11 +615,11 @@ class MistApp(QMainWindow):
         return f" (raw/ still holds source(s) {ids} that the catalog does not reference)"
 
     def _open_with_prev_generation(self, folder: Path, err: "ProjectRefsMissingError"):
-        """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（§6.1 手順4）。
+        """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（v3 §6.1 手順4）。
 
         `prev_rev`が`null`の場合、またはそれで開くのも失敗した場合は中止する。
         「1つ前の世代で開く」を選んだ場合は`project.json`もその世代を指すように
-        書き換える（§7.2 の手動復旧と同じ状態にし、以後の世代の親を確定させるため）。
+        書き換える（v3 §7.2 の手動復旧と同じ状態にし、以後の世代の親を確定させるため）。
         """
         detail = "\n".join(err.missing[:10])
         if len(err.missing) > 10:
@@ -684,7 +665,7 @@ class MistApp(QMainWindow):
         self._open_project(folder)
 
     def _regenerate_pointer(self, folder: Path, latest_rev: str):
-        """project.jsonを失ったときのポインタ再生成（§6.3）。
+        """project.jsonを失ったときのポインタ再生成（v3 §6.3）。
 
         連番が最大の目録を現在の世代とみなし、その`parent`を1つ前として扱う。
         **自動では書き込まず、再生成の可否をユーザーに確認する。**
@@ -722,13 +703,13 @@ class MistApp(QMainWindow):
     def _refresh_view_bounds(self, reset_camera: bool = False):
         """カメラ・高さスライダー範囲を bbox から更新する。
 
-        bbox は目録のキャッシュから合成するので npy を読む必要がない（§11.4）。
+        bbox は目録のキャッシュから合成するので npy を読む必要がない。
         高さクリップのスライダー範囲は「ロード済みソース＋ロード済み個体」のZ範囲にする。
         呼び出しはロード/アンロード/インポート直後のみ（eyeトグルでは呼ばない）。
 
         先頭でEditを畳む（`cancel_height_edit()`）。下部バーの板のXYとZ範囲はEdit開始時の
-        実測に固定されているため（`height_clip_edit_plan.md` §1.2）、ロード構成が変わると
-        前提が崩れる（docs/height_clip_bottom_bar_plan.md §1.1）。
+        実測に固定されているためロード構成が変わると
+        前提が崩れる。
         """
         self.panel.cancel_height_edit()
 
@@ -760,7 +741,7 @@ class MistApp(QMainWindow):
         """ビュープリセット/Zoom to Fitの対象bbox。
 
         表示中（ロード済み＋eye ON）→ ロード済み全体 → プロジェクト全体の順にフォールバックする。
-        全部eye OFFのときにFitを押しても何も起きないと壊れて見えるための判断（§5.5）。
+        全部eye OFFのときにFitを押しても何も起きないと壊れて見えるための判断。
         """
         return (self.store.visible_bbox()
                 or self.store.loaded_bbox()
@@ -786,7 +767,6 @@ class MistApp(QMainWindow):
 
         # 進捗ダイアログを出す前に検査する（一瞬出てすぐ消えるのを避けるため）。
         # TreeStore.import_las_files側のガードは他の呼び出し元・テストのための最後の砦
-        # （docs/duplicate_source_plan.md §4.2）
         duplicates = find_duplicate_sources(paths, self.store.source_names)
         if duplicates:
             self._warn_duplicate_sources(duplicates)
@@ -835,7 +815,7 @@ class MistApp(QMainWindow):
         )
 
     def _warn_duplicate_sources(self, duplicates):
-        """同名のためインポートを中止したことを伝える（docs/duplicate_source_plan.md §4.2）。"""
+        """同名のためインポートを中止したことを伝える。"""
         lines = [
             f"• {d.path.name} — already in the project ({d.conflict})"
             if d.in_catalog else
@@ -857,7 +837,7 @@ class MistApp(QMainWindow):
         """ロード状態と無関係に、プロジェクトフォルダのnpyから直接読んで出力する。
 
         メモリモデル（ロード済みプール）には一切触れないので、未ロードのソースを
-        開かずに個体をエクスポートできる（§1 / v3 §10.2）。自動保存下ではディスクが
+        開かずに個体をエクスポートできる（v3 §10.2）。自動保存下ではディスクが
         常に最新の状態なので、未保存の変更を気にする必要はない。v3で変わるのは
         パス解決が目録（`self.store.meta`）経由になった点だけである。
         """
@@ -941,15 +921,15 @@ class MistApp(QMainWindow):
         - 選択中の点             → sel（赤、所属に関わらずまとめて1レイヤー）
 
         プールが最初からレイヤーの単位になっているため、旧実装のような
-        「所属idでのソート / np.unique / ソース横断のvstack」は不要（§12.1）。
+        「所属idでのソート / np.unique / ソース横断のvstack」は不要。
 
         `_draw_cache`（layer_id -> (indices, sel_mask, pts, sel_pts)）が
         `indices`/`sel_mask` のオブジェクト同一性でgatherコピーの再実行を避ける
-        （不変条件V、docs/visibility_toggle_perf_plan.md §4.4(2)）。クリップも高さ絞りも
+        （不変条件V）。クリップも高さ絞りも
         無ければ `pts` は `xyz` そのもの（コピー無し）。
 
         Height ClipのEdit中（`_height_edit_range is not None`）は`_redraw_height_edit`へ
-        分岐する（範囲外の点も暗く描く、docs/height_clip_bottom_bar_plan.md §4.4）。
+        分岐する（範囲外の点も暗く描く）。
         """
         if self._height_edit_range is not None:
             self._redraw_height_edit()
@@ -1003,35 +983,33 @@ class MistApp(QMainWindow):
         self.scene.commit_layers()
         # commit_layersは予約までで、実際のGPUアップロードは次のpaintGLの中で起きる。
         # 進行中ダイアログを閉じる前に画面を更新し終えるため、ここで同期的に1フレーム描く
-        # （docs/load_progress_plan.md §1.1）
         self.scene.flush_to_screen()
 
     def _redraw_height_edit(self):
-        """Height ClipのEdit中の描画。帯の内側は通常どおり、外側は暗い色の別レイヤで描く
-        （docs/height_clip_bottom_bar_plan.md §4.1/§4.4）。
+        """Height ClipのEdit中の描画。帯の内側は通常どおり、外側は暗い色の別レイヤで描く。
 
         `height_range`を無視した候補（`visible_indices_ignoring_height`）を使うので、
         Hide・ポリゴンクリップ・eyeは従来どおり効いたまま、帯の外だけが暗く見える。
 
         `_draw_cache`は使わない（Edit開始/終了時にclearされる）。帯が動いても`indices`/
         `sel_mask`自体はオブジェクトとして変わらないため、素通しで使うと`is`判定の
-        キャッシュが誤ってヒットし、古い分割のまま描き続けてしまう（§4.4）。
+        キャッシュが誤ってヒットし、古い分割のまま描き続けてしまう。
 
         帯がそのプールの点を**全部含む**（n_in == 全体）か**1点も含まない**（n_in == 0）
         ときは、空側のgatherとset_layerをまるごと省く（`clear_all_layers()`が先頭で
-        全レイヤを非表示にしているので、呼ばないレイヤは自動的に非表示のまま、
-        docs/height_clip_slider_perf_plan.md §4.4.2）。全内かつclip/選択も無いプールは
+        全レイヤを非表示にしているので、呼ばないレイヤは自動的に非表示のまま）。
+        全内かつclip/選択も無いプールは
         `xyz`をそのまま渡す（`_redraw`と同じゼロコピー）ので、`commit_layers`の
         `cached[0] is xyz`短絡が効いてGPUアップロードすら起きない。
 
         全内/全外の判定自体も`TreeStore.visible_pool_z_bounds()`の実測Z範囲で先に行い、
         帯がプールを丸ごと含む/丸ごと外すときは`xyz[idx,2]`のgatherと内外マスクの生成を
-        まるごと省く（docs/height_clip_edit_polish_plan.md §3.3/§4.4）。比較は
+        まるごと省く。比較は
         `xyz.dtype.type()`へキャストした値で行う——float64のまま比べると通常経路との
-        境界1点がずれうる（§4.3）。
+        境界1点がずれうる。
 
         末尾は`flush_to_screen()`（同期repaint）ではなく`request_update()`（非同期）——
-        Edit中のコミットにダイアログは無く、UIスレッドを止める理由が無いため（§4.4.3）。
+        Edit中のコミットにダイアログは無く、UIスレッドを止める理由が無いため。
         """
         z_min, z_max = self._height_edit_range
         candidates = self.store.visible_indices_ignoring_height()
@@ -1118,7 +1096,7 @@ class MistApp(QMainWindow):
     # ──────────────────────────────────────
 
     def _on_source_load_requested(self, source_id: int, load: bool):
-        """右パネル（プロジェクトパネル）のソース行の右クリックメニューから呼ばれる（§6.2）。
+        """右パネル（プロジェクトパネル）のソース行の右クリックメニューから呼ばれる。
 
         自動保存下ではソースにpendingが残ったままアンロードされることはない
         （個体作成の直後に必ず保存されるため）。
@@ -1135,7 +1113,7 @@ class MistApp(QMainWindow):
             QMessageBox.critical(self._dialog_parent(), "Error", str(e))
             return
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
-        # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
+        # ―― 閉じてから表示されるまでの空白を無くす
         dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
@@ -1146,10 +1124,10 @@ class MistApp(QMainWindow):
         )
 
     def _on_tree_load_requested(self, tree_id: int, load: bool):
-        """右パネルの個体行の右クリックメニューから呼ばれる（§6.2）。
+        """右パネルの個体行の右クリックメニューから呼ばれる。
 
         個体プールはメモリが唯一の真値なので、未保存の変更がある個体のアンロードは
-        TreeStore側で拒否される（§11.5）。
+        TreeStore側で拒否される。
         """
         was_empty = not self.store.has_loaded_pools()
         dlg = self._show_busy("Loading..." if load else "Unloading...")
@@ -1167,7 +1145,7 @@ class MistApp(QMainWindow):
             QMessageBox.critical(self._dialog_parent(), "Error", str(e))
             return
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
-        # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
+        # ―― 閉じてから表示されるまでの空白を無くす
         dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
@@ -1180,7 +1158,7 @@ class MistApp(QMainWindow):
     def _on_adjacent_load_requested(self, kind: str, ident: int):
         """プロジェクトパネルの行の右クリック「隣接ソース・個体もロード...」から呼ばれる。
 
-        隣接の検出は目録のbboxのみで行う（docs/adjacent_load_plan.md §2.1）。
+        隣接の検出は目録のbboxのみで行う。
         ロードは加算なので、途中で失敗しても既にロードできたものはそのまま残す。
         """
         result = AdjacentLoadDialog.get_selection(
@@ -1213,7 +1191,7 @@ class MistApp(QMainWindow):
             except Exception as e:
                 failed.append(f"{self.store.meta.trees[tree_id].name}: {e}")
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
-        # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
+        # ―― 閉じてから表示されるまでの空白を無くす
         dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
@@ -1226,7 +1204,7 @@ class MistApp(QMainWindow):
         """ロード済みパネル下部の「Unload All」から呼ばれる。
 
         ソース→個体の順に降ろす。未保存の個体は TreeStore 側で拒否されるので、
-        その個体だけロード済みのまま残し、最後にまとめて警告する（docs/unload_plan.md §11.5）。
+        その個体だけロード済みのまま残し、最後にまとめて警告する。
         """
         source_ids = list(self.store.loaded_sources)
         tree_ids = list(self.store.loaded_trees)
@@ -1259,7 +1237,7 @@ class MistApp(QMainWindow):
             except ValueError as e:
                 failed.append(str(e))
         # ここから先（パネル再構築・GPUアップロード・最初の1フレーム）もダイアログで覆う
-        # ―― 閉じてから表示されるまでの空白を無くす（docs/load_progress_plan.md §2.1）
+        # ―― 閉じてから表示されるまでの空白を無くす
         dlg.setLabelText("Updating view...")
         QApplication.processEvents()
         self._after_load_change(was_empty)
@@ -1273,14 +1251,13 @@ class MistApp(QMainWindow):
         )
 
     def _on_advance_requested(self):
-        """プロジェクトパネル見出しの「Advance」から呼ばれる
-        （docs/advance_table_plan.md §4.5）。
+        """プロジェクトパネル見出しの「Advance」から呼ばれる。
 
         ダイアログはロードを自分では行わず、シグナルで既存のハンドラへ委ねる。
         直結なので `emit()` が戻った時点でロードと `_after_load_change` は終わっている。
 
-        目録が大きいとテーブルの構築に時間が要る（個体2000件で実測
-        docs/advance_open_speed_plan.md §2.3）。`_on_loaded_advance_requested` と同じく
+        目録が大きいとテーブルの構築に時間が要る（個体2000件で実測）。
+        `_on_loaded_advance_requested` と同じく
         組み終えるまで busy を被せ、押してから何も起きない時間を作らない。
         """
         busy = self._show_busy("Collecting...")
@@ -1300,8 +1277,7 @@ class MistApp(QMainWindow):
             self._on_tree_load_requested(ident, load)
 
     def _on_loaded_unload_requested(self, kind: str, ident: int) -> bool:
-        """ロード済みAdvanceテーブルの操作列のアンロードボタンから呼ばれる
-        （docs/loaded_advance_unload_button_plan.md §4.5）。
+        """ロード済みAdvanceテーブルの操作列のアンロードボタンから呼ばれる。
 
         シグナルではなくコールバックなのは、**降りたかどうかを返す必要がある**ため
         （未保存の個体は `TreeStore` に拒否されるので、押しても降りないことがある。
@@ -1318,10 +1294,9 @@ class MistApp(QMainWindow):
                     else self.store.is_tree_loaded(ident))
 
     def _on_loaded_advance_requested(self):
-        """ロード済みパネル見出しの「Advance」から呼ばれる
-        （docs/loaded_advance_table_plan.md §4.4）。
+        """ロード済みパネル見出しの「Advance」から呼ばれる。
 
-        行の算出はプールのmin/maxなので500万点で約230ms要る（同 §3.2）。
+        行の算出はプールのmin/maxなので500万点で約230ms要る。
         テーブルを開く前にbusyを出し、組み終えてから閉じる。
         """
         busy = self._show_busy("Collecting...")
@@ -1343,25 +1318,24 @@ class MistApp(QMainWindow):
         dlg.sig_visibility_requested.connect(self._on_object_visibility_requested)
         dlg.exec_()
         if self._c2c_results is not None:      # ダイアログ内で計算した距離をパネルへ出す
-                                                # （モーダルの裏では反映しない、
-                                                # docs/c2c_panel_metric_plan.md §4.3）
-            # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+                                                # （モーダルの裏では反映しない）
+            # プロジェクト側2つ＋ロード済み1回
             self._refresh_project_source_panel()
             self._refresh_project_tree_panel()
             self._refresh_loaded_panel()
 
     def _compute_c2c_distances(self, kind: str, ident: int) -> dict[tuple[str, int], float | None]:
-        """ロード済みAdvanceテーブルのC2C計算（docs/c2c_distance_plan.md §5.4）。
+        """ロード済みAdvanceテーブルのC2C計算。
 
-        シグナルではなくコールバックで呼ばれる（返り値が要るため、計画§6）。
-        モーダルの上に busy を重ねるのは `_dialog_parent()` が面倒を見る（§2.3）。
+        シグナルではなくコールバックで呼ばれる（返り値が要るため）。
+        モーダルの上に busy を重ねるのは `_dialog_parent()` が面倒を見る。
         `DEFAULT_DOWNSAMPLE_STEP`（10 ≒ 約10%）でストライド間引きしてから計算する —
         数百万点の点群だとKD木構築・箱マスクが実機で数秒かかることが分かったための
-        高速化フォローアップ（計画§12。間引きは点群の部分集合を作るだけなので、
+        高速化フォローアップ（間引きは点群の部分集合を作るだけなので、
         返る距離は真の最短距離以上にしかならない）。
 
         結果を `self._c2c_results`/`self._c2c_target` に控え、ロード済みパネルの
-        「距離」列（⇅から選べる）にも出す（docs/c2c_panel_metric_plan.md §2.1・§4.3）。
+        「距離」列（⇅から選べる）にも出す。
         """
         target = (self.store.loaded_sources[ident].xyz if kind == "source"
                   else self.store.loaded_trees[ident].xyz)
@@ -1375,7 +1349,7 @@ class MistApp(QMainWindow):
                 others[("tree", tid)] = pool.xyz
 
         total = len(others)
-        busy = self._show_busy(f"Computing C2C... (0/{total})")   # KD木構築の前に出す（§3.6）
+        busy = self._show_busy(f"Computing C2C... (0/{total})")   # KD木構築の前に出す
         try:
             def on_progress(done: int, tot: int):
                 busy.setLabelText(f"Computing C2C... ({done}/{tot})")
@@ -1384,7 +1358,7 @@ class MistApp(QMainWindow):
                                             step=DEFAULT_DOWNSAMPLE_STEP)
         finally:
             busy.close()
-        self._c2c_results = results          # パネルの「距離」列の出所（docs/c2c_panel_metric_plan.md §2.1）
+        self._c2c_results = results          # パネルの「距離」列の出所
         self._c2c_target = (kind, ident)
         return results
 
@@ -1393,8 +1367,8 @@ class MistApp(QMainWindow):
 
         パネル自身のeyeから来る経路（_on_source_visibility / _on_all_visible）はパネルを
         作り直さないが、テーブルから来た場合はパネルの行のeyeが古いままになるため、
-        ここだけ再構築する（docs/loaded_advance_table_plan.md §2.2。モーダルの裏なので
-        作り直しのチラつきは見えない、docs/loaded_all_eye_refresh_plan.md §10）。
+        ここだけ再構築する（モーダルの裏なので
+        作り直しのチラつきは見えない）。
         """
         if kind == "source":
             self._on_source_visibility(ident, visible)
@@ -1404,7 +1378,7 @@ class MistApp(QMainWindow):
             self._refresh_tree_panel()
 
     def _invalidate_c2c(self):
-        """プールの構成が変わったらC2Cの結果を捨てる（docs/c2c_panel_metric_plan.md §1.1）。
+        """プールの構成が変わったらC2Cの結果を捨てる。
 
         残すと「どの時点の距離か」を説明できない値がパネルに出続ける。
         パネルを作り直す前に呼ぶこと（後だと1回ぶん古い値が出る）。
@@ -1415,14 +1389,14 @@ class MistApp(QMainWindow):
     def _after_load_change(self, was_empty: bool):
         """ロード/アンロード後の共通処理。
 
-        プールの構成が変わると行番号がずれるため選択は捨てる（§11.5）。
+        プールの構成が変わると行番号がずれるため選択は捨てる。
         何もロードされていない状態から最初の1つをロードしたときだけカメラを合わせる。
-        プールの構成が変わるので直近のC2C結果も捨てる（docs/c2c_panel_metric_plan.md §2.5）。
+        プールの構成が変わるので直近のC2C結果も捨てる。
         """
         self._invalidate_c2c()
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
-        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        # プロジェクト側2つ＋ロード済み1回
         self._refresh_project_source_panel()
         self._refresh_project_tree_panel()
         self._refresh_loaded_panel()
@@ -1442,16 +1416,15 @@ class MistApp(QMainWindow):
 
     def _on_all_visible(self, visible: bool):
         """ロード済みパネルの共通ヘッダーのeyeで、全ソース・全個体をまとめて表示/非表示にする
-        （旧_on_source_all_visible/_on_tree_all_visibleを統合し、_redraw()を1回で済ませる、
-        docs/loaded_panel_folder_plan.md §4.7）。
+        （旧_on_source_all_visible/_on_tree_all_visibleを統合し、_redraw()を1回で済ませる）。
+        
 
         対象は**ロード済みプールだけ**。eyeが効くのはロード済みプールに限られるうえ、
-        未ロードのidへ書くとアンロード時にpopしたフラグが復活してしまう
-        （docs/unload_visibility_reset_plan.md §2.3）。
+        未ロードのidへ書くとアンロード時にpopしたフラグが復活してしまう。
 
         **パネルは作り直さない**。行のeyeは`LoadedTreeView.set_all_visible`が
         シグナルを出す前に書き換えており、行ごとのeye（_on_source_visibility）と
-        同じ経路になっている（docs/loaded_all_eye_refresh_plan.md §1.1）。
+        同じ経路になっている。
         """
         for source_id in self.store.loaded_sources:
             self.store.set_source_visible(source_id, visible)
@@ -1465,8 +1438,7 @@ class MistApp(QMainWindow):
         """直近のC2C結果を kind で絞り、(距離の辞書, 対象ident) にして返す。
 
         結果は (kind, ident) キーなので、必ずここで kind を落としてからパネルへ渡す ――
-        ソースと個体はID空間が別で、素のidentでは衝突する
-        （docs/c2c_panel_metric_plan.md §4.4の5）。
+        ソースと個体はID空間が別で、素のidentでは衝突する。
         """
         if self._c2c_results is None:
             return None, None
@@ -1477,8 +1449,8 @@ class MistApp(QMainWindow):
     def _refresh_project_source_panel(self):
         """プロジェクトパネル側のSourceフォルダだけを再構築する（全件、未ロードも含む）。
         ロード済みパネル側は触らない ―― 両方まとめて更新したい呼び出し元は
-        `_refresh_source_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと
-        （docs/loaded_panel_stale_args_plan.md §5.3）。"""
+        `_refresh_source_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと。
+        """
         pct = self.store.unclassified_percent()
         self.right_panel.update_project_sources(
             self.store.source_names,
@@ -1490,8 +1462,8 @@ class MistApp(QMainWindow):
     def _refresh_project_tree_panel(self):
         """プロジェクトパネル側のTreeフォルダだけを再構築する（全件、未ロードも含む）。
         ロード済みパネル側は触らない ―― 両方まとめて更新したい呼び出し元は
-        `_refresh_tree_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと
-        （docs/loaded_panel_stale_args_plan.md §5.3）。"""
+        `_refresh_tree_panel`（このメソッド＋`_refresh_loaded_panel()`）を使うこと。
+        """
         self.right_panel.update_project_trees(
             self.store.tree_names,
             catalog_tree_metrics(self.store.meta),
@@ -1501,20 +1473,18 @@ class MistApp(QMainWindow):
     def _refresh_loaded_panel(self):
         """ロード済みパネル（Source/Tree共通の1つのQTreeView）を`refresh()`1回でまとめて
         再構築する。行の右端に出す値（既定Prog.、見出しの⇅で切替可）はプールの実測点数
-        len(pool.xyz)から組む（docs/panel_metric_column_plan.md §4.5）。直近のC2C結果が
-        あれば「距離」も渡す（docs/c2c_panel_metric_plan.md §4.3）。
+        len(pool.xyz)から組む。直近のC2C結果が
+        あれば「距離」も渡す。
 
         Source/Tree両方の5つ組を先に作ってから`RightPanel.update_loaded`を1回だけ呼ぶ ――
         `update_loaded_sources`→`update_loaded_trees`と2回呼ぶとモデルの全再構築が2回
         走ってしまう（`LoadedTreeView.refresh()`は毎回両フォルダを組み直すため）。
-        （docs/loaded_panel_stale_args_plan.md §5.3）
         """
         self.right_panel.set_loaded_distance_available(self._c2c_results is not None)
 
         # ロード済みパネルへ渡す5つの辞書は、必ず loaded_names のキー集合から作る。
         # TreeStore の辞書（source_colors/tree_colors・view_state）をそのまま渡すと、
-        # 渡した後の pop がビューの保持している引数に遅れて効き、名前辞書とずれる
-        # （docs/loaded_panel_stale_args_plan.md §2）。
+        # 渡した後の pop がビューの保持している引数に遅れて効き、名前辞書とずれる。
         pct = self.store.unclassified_percent()          # 現行は同じものを2回呼んでいる
         src_loaded_ids = set(self.store.loaded_sources)
         src_dists, src_target = self._loaded_distances("source")
@@ -1548,29 +1518,27 @@ class MistApp(QMainWindow):
         """右パネルのソース一覧を再構築する（プロジェクトパネル=全件、ロード済みパネル=ロード分のみ）。
         行の右端に出す値（既定Prog.、見出しの⇅で切替可）は core.panel_metrics で組む ―
         プロジェクト側は目録（TreeStore.meta）とunclassified_percent()から、ロード済み側は
-        プールの実測点数len(pool.xyz)から（docs/panel_metric_column_plan.md §4.5）。
+        プールの実測点数len(pool.xyz)から。
         ロード済み側には直近のC2C結果があれば「距離」も渡す
-        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。
+        （プロジェクト側は触らない）。
 
         プロジェクト側の更新＋ロード済みパネルの更新（Source/Treeまとめて1回）の組み合わせ。
         Source/Tree両方を続けて更新したい場合は、この2メソッドを両方呼ぶより
         `_refresh_project_source_panel()`＋`_refresh_project_tree_panel()`＋
-        `_refresh_loaded_panel()` の順で呼ぶ方がロード済みパネルの再構築が1回で済む
-        （docs/loaded_panel_stale_args_plan.md §5.3）。
+        `_refresh_loaded_panel()` の順で呼ぶ方がロード済みパネルの再構築が1回で済む。
         """
         self._refresh_project_source_panel()
         self._refresh_loaded_panel()
 
     def _refresh_tree_panel(self):
         """右パネルの個体一覧を再構築する（プロジェクトパネル=全件、ロード済みパネル=ロード分のみ）。
-        個体はProg.を持たないので、pool_metricsにunclassified_pctは渡さない
-        （docs/panel_metric_column_plan.md §4.5）。
+        個体はProg.を持たないので、pool_metricsにunclassified_pctは渡さない。
         ロード済み側には直近のC2C結果があれば「距離」も渡す
-        （docs/c2c_panel_metric_plan.md §4.3。プロジェクト側は触らない）。
+        （プロジェクト側は触らない）。
 
         `_refresh_source_panel`と同様、Source/Tree両方を続けて更新する場合は
         `_refresh_project_source_panel()`＋`_refresh_project_tree_panel()`＋
-        `_refresh_loaded_panel()` を使うこと（§5.3）。
+        `_refresh_loaded_panel()` を使うこと。
         """
         self._refresh_project_tree_panel()
         self._refresh_loaded_panel()
@@ -1592,7 +1560,7 @@ class MistApp(QMainWindow):
         候補（selectable_indices）は未分類プールと個体プールの両方を含む。
         どちらも同じ扱いで、プール内の行番号のマスクとして self._selected に溜める。
 
-        投影は合成行列(M)による単一matmulの一本道（§12.3、チェーン変換へのフォールバックは
+        投影は合成行列(M)による単一matmulの一本道（チェーン変換へのフォールバックは
         廃止済み）。使用前に先頭プールのサンプル点でvispyチェーン変換との一致を検証し、
         不一致ならエラー表示のうえ選択を中止する（黙って別実装へ切り替えない）。
         """
@@ -1627,7 +1595,7 @@ class MistApp(QMainWindow):
                 m = self._selected.get(key)
                 m = np.zeros(len(pool_xyz), dtype=bool) if m is None else m.copy()
                 m[indices[inside]] = True
-                self._selected[key] = m  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
+                self._selected[key] = m  # 不変条件V: in-placeで書き換えず差し替える
 
         n_sel = self._selection_count()
         print(f"[MAIN] selected: {n_sel} pts")
@@ -1714,7 +1682,7 @@ class MistApp(QMainWindow):
     def _on_create_tree(self):
         """選択点を新しい個体へ移す。
 
-        未分類プールから取った点も既存の個体プールから奪った点も同じように扱える（§6.4）。
+        未分類プールから取った点も既存の個体プールから奪った点も同じように扱える。
         奪われた側の個体もTreeStore側でdirty_treesに入るため、保存時に書き直される。
         """
         if not self._selected:
@@ -1729,11 +1697,11 @@ class MistApp(QMainWindow):
 
         dlg = self._show_busy("Creating tree...")
         self.store.create_tree(name, self._selected_as_indices())
-        self._invalidate_c2c()   # 未分類プールから点が抜けるので距離も捨てる（§2.5）
+        self._invalidate_c2c()   # 未分類プールから点が抜けるので距離も捨てる
         self._selected = {}
         self.panel.set_hide_button_enabled(False)
         self._redraw()
-        # プロジェクト側2つ＋ロード済み1回（docs/loaded_panel_stale_args_plan.md §5.3）
+        # プロジェクト側2つ＋ロード済み1回
         self._refresh_project_tree_panel()
         self._refresh_project_source_panel()
         self._refresh_loaded_panel()
@@ -1796,10 +1764,10 @@ class MistApp(QMainWindow):
         self._redraw()
 
     def _tree_name_taken(self, name: str, exclude_id: int | None = None) -> bool:
-        """同名の個体が既にあるか（docs/rename_tree_plan.md §3.2）。
+        """同名の個体が既にあるか。
 
         大文字小文字は区別する。ソース名を大小無視で弾いているのはLASのファイル名衝突を
-        避けるためで（docs/duplicate_source_plan.md §2.2）、個体名はファイルにならない。
+        避けるためで個体名はファイルにならない。
         """
         return any(n == name for tid, n in self.store.tree_names.items() if tid != exclude_id)
 
@@ -1812,7 +1780,7 @@ class MistApp(QMainWindow):
         `TreeStore.rename_tree` にある。
 
         同名は受け付けない。`rename_tree` の戻り値は「その場で世代を作ったか」であって
-        成否ではないため、検査は呼ぶ前にここで行う（docs/rename_tree_plan.md §3.2）。
+        成否ではないため、検査は呼ぶ前にここで行う。
         拒否したときのラベルの復元は末尾の `_refresh_tree_panel()` に任せる。
         """
         if self._tree_name_taken(new_name, exclude_id=tree_id):
@@ -1826,7 +1794,7 @@ class MistApp(QMainWindow):
         self._refresh_tree_panel()
 
     def _on_tree_unassign_requested(self, tree_id: int):
-        """個体行の右クリック「未分類に戻す」から呼ばれる（docs/unassign_tree_plan.md）。
+        """個体行の右クリック「未分類に戻す」から呼ばれる。
 
         点数と由来ソースは目録から出るので、**ロードしていない個体でも確認ダイアログを
         出せる**。実行には local_id が要るため、TreeStore 側が必要に応じてロードする。
@@ -1947,17 +1915,17 @@ class MistApp(QMainWindow):
         self.panel.set_status(f"Height clip cleared: {n:,} pts" + self._selection_status_suffix())
 
     def _on_height_edit_toggled(self, active: bool):
-        """Height Clip の Edit モード開始/終了（docs/height_clip_edit_plan.md §3.2）。
+        """Height Clip の Edit モード開始/終了。
 
-        開始時に**実際に描かれている点**のXYZ範囲をここで1度だけ確定する
-        （docs/height_clip_z_bounds_plan.md）。XYはプレビュー平面の大きさ、ZはZスライダーの
+        開始時に**実際に描かれている点**のXYZ範囲をここで1度だけ確定する。
+        XYはプレビュー平面の大きさ、ZはZスライダーの
         範囲になる。`_fit_bbox()`/`visible_bbox()`/`loaded_bbox()`（目録bbox）を使わないのは、
         ソースが1本でもロード済みだと板がソース全体に広がり、Zスライダーも地面を含む
         ソース全体のZになってしまうため。`height_range` を測定に含めないのは、含めると
-        Applyのたびに範囲が縮む自己参照になるため（§1.1）。
+        Applyのたびに範囲が縮む自己参照になるため。
 
         ドラッグ中・eyeトグル時に取り直さないのは、操作中に板や握りの対応が変わると
-        「暴れる」ように見えるのと、`_redraw()` の最短経路に点走査を足さないため（§1.2）。
+        「暴れる」ように見えるのと、`_redraw()` の最短経路に点走査を足さないため。
         """
         if not active:
             # Apply/Resetは先に_on_height_range_changed/_resetが通常描画まで済ませて
@@ -1972,7 +1940,7 @@ class MistApp(QMainWindow):
                 self._redraw()
             return
 
-        b = self.store.visible_xyz_bounds()   # eye + clip_mask 実測。height_rangeは無視（§1.1）
+        b = self.store.visible_xyz_bounds()   # eye + clip_mask 実測。height_rangeは無視
         if b is None:
             self.panel.cancel_height_edit()   # 表示中0点ならEditに入らない（フォールバックしない）
             self.panel.set_status("No points are visible")
@@ -1980,22 +1948,21 @@ class MistApp(QMainWindow):
 
         self._clip_xy_bounds = b[:4]
 
-        # Zスライダーの範囲を実測へ張り替える。適用中の帯は必ず含める（§1.3）。
+        # Zスライダーの範囲を実測へ張り替える。適用中の帯は必ず含める。
         # store は触らない（Editを押しただけで描画が変わらないようにする）。
         applied = self.store.view_state["height_range"]
         z_lo, z_hi = height_slider_bounds((b[4], b[5]), applied)
         self.panel.set_height_bounds(z_lo, z_hi, applied)
 
         # Edit中の描画（範囲外を暗く出す）へ切り替える。まずは適用中の帯があればそれを、
-        # 無ければ実測の全域を初期の帯にする（docs/height_clip_bottom_bar_plan.md §4.4）
+        # 無ければ実測の全域を初期の帯にする
         self._height_edit_range = applied if applied is not None else (z_lo, z_hi)
         self._draw_cache.clear()
         self._redraw()
         self.scene.place_bottom_overlay()
 
     def _on_height_interaction_toggled(self, active: bool):
-        """下部バーの連続操作中はLOD（間引き）表示にする
-        （docs/height_clip_slider_perf_plan.md §4.1）。
+        """下部バーの連続操作中はLOD（間引き）表示にする。
 
         バーはcanvas.nativeの子ウィジェットなので、その操作はvispyのmouse_pressに
         届かず、カメラ操作用のLODには入らない。ここが唯一の入口になる。
@@ -2012,8 +1979,8 @@ class MistApp(QMainWindow):
         self.scene.set_height_clip_preview(z_min, z_max, self._clip_xy_bounds)
 
     def _on_height_range_committed(self, z_min: float, z_max: float):
-        """スライダーから手が離れた（または値が止まった）ときだけ、帯の内外を描き分け直す
-        （docs/height_clip_bottom_bar_plan.md §4.2）。"""
+        """スライダーから手が離れた（または値が止まった）ときだけ、帯の内外を描き分け直す。
+        """
         if self._height_edit_range is None:
             return
         self._height_edit_range = (z_min, z_max)
@@ -2048,8 +2015,7 @@ class MistApp(QMainWindow):
         """クリック位置から CENTER_PICK_RADIUS_PX 以内で最も近い可視点を返す。
 
         戻り値は (key, xyz(3,), 距離²) か、近くに点が無ければ None。
-        Identify（所属表示）と Set Center（回転中心）で共有する
-        （docs/identify_speed_plan.md §4）。
+        Identify（所属表示）と Set Center（回転中心）で共有する。
 
         候補集合は`visible_indices`＝ポリゴン選択と同じ、eye・clip・高さ絞りを
         通った点だけ。投影行列はクリックごとに1回だけ取って全プールで使い回す
@@ -2086,7 +2052,7 @@ class MistApp(QMainWindow):
                 continue
             bbox = self.store.pool_bbox(key)
             if bbox is not None and pk.box_rejects(a, c, bbox):
-                continue                                  # 1点も触らずに飛ばす（§4.4）
+                continue                                  # 1点も触らずに飛ばす
             xyz = self.store.pool_xyz(key)
             row, d2 = pk.nearest_on_screen(xyz, indices, M, a, c, screen_pt, buf=buf)
             if row is not None and d2 < best_d2:
@@ -2095,14 +2061,13 @@ class MistApp(QMainWindow):
                 best_key = key
 
         if best_xyz is None or best_d2 > CENTER_PICK_RADIUS_PX ** 2:
-            return None                                   # 正方形の角は半径より遠い（§4.2）
+            return None                                   # 正方形の角は半径より遠い
         return best_key, best_xyz, best_d2
 
     def _on_center_pick(self, screen_pt: list[float]):
         """クリック位置に最も近い可視点へ回転中心を移す。
 
-        探索は`_on_identify_pick`と同じ`_pick_nearest_visible`
-        （docs/identify_speed_plan.md §4）。
+        探索は`_on_identify_pick`と同じ`_pick_nearest_visible`。
         """
         self.panel.reset_center_pick_button()
         dlg = self._show_busy("Searching...")
@@ -2135,11 +2100,11 @@ class MistApp(QMainWindow):
     def _on_identify_pick(self, screen_pt: list[float]):
         """クリック位置に最も近い可視点の所属を表示する。
 
-        点がどのプールにあるかが所属そのものなので、assignmentを引く必要はない（§6.1）。
-        探索は`_pick_nearest_visible`（docs/identify_speed_plan.md §4）。
+        点がどのプールにあるかが所属そのものなので、assignmentを引く必要はない。
+        探索は`_pick_nearest_visible`。
         可視点が多いと待たされるのでビジーダイアログを出す。閉じるのは`_redraw()`の後
         ——ハイライト色の変更は、そのプールのレイヤーをGPUへ積み直させるので、
-        大きいソースを当てたときはそちらも待ち時間のうち（§5.4）。
+        大きいソースを当てたときはそちらも待ち時間のうち。
         """
         self.panel.reset_identify_button()
         dlg = self._show_busy("Searching...")
@@ -2175,7 +2140,7 @@ class MistApp(QMainWindow):
         self.panel.set_status(text)
 
     def _on_view_preset(self, name: str):
-        """ビュープリセット切替。向きだけを変える（距離は変えない、§3）。
+        """ビュープリセット切替。向きだけを変える（距離は変えない）。
 
         ポリゴン選択中にカメラが動くと頂点の画面座標と点群の対応が崩れるため、
         いずれかのモード中（ポリゴン選択/中心ピック/所属ピック）は無視する（Escで抜けてから）。
@@ -2185,7 +2150,7 @@ class MistApp(QMainWindow):
         self.scene.set_view_preset(name)
 
     def _on_zoom_fit(self):
-        """Zoom to Fit。_fit_bboxに合わせてカメラのcenter/distanceを調整する（§4）。"""
+        """Zoom to Fit。_fit_bboxに合わせてカメラのcenter/distanceを調整する。"""
         if self.scene.is_pick_mode_active:
             return
         self.scene.zoom_to_fit(self._fit_bbox())
@@ -2351,7 +2316,7 @@ def main():
             window._open_project(folder)
         elif folder.is_dir():
             # UIと同じ規則にする。引数で渡したフォルダが黙ってプロジェクトになる経路を
-            # 残すと、New/Openを分けた意味が無い（docs/project_open_close_plan.md §1）
+            # 残すと、New/Openを分けた意味が無い
             QMessageBox.warning(
                 window, "Not a project",
                 f"{folder} is not a MIST project folder.\n\n"

@@ -1,8 +1,8 @@
 """
-core/tree_store.py の min/max 計算（docs/height_clip_edit_polish_plan.md §3.2, §4.3）の
-「正解」を固定するテスト。列ごと `_xyz_minmax` へ差し替える前に、`_bbox_of` が
-`pts.min(axis=0)`/`pts.max(axis=0)` と完全一致することをここでロックしておき、
-リファクタ後も同じ値が出ることを保証する。
+core/tree_store.py の min/max 計算（`_bbox_of` / `_xyz_minmax`）のテスト。
+
+列ごとに min/max を取る高速版が、`pts.min(axis=0)` / `pts.max(axis=0)` と
+完全に同じ値を返すことを確かめる。
 """
 
 from __future__ import annotations

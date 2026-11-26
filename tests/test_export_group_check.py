@@ -1,5 +1,5 @@
 """ui/export_dialog.py・ui/select_pane.py・ui/widgets.py のグループ見出し一括選択・
-選択件数表示の確認（docs/export_select_header_plan_v02.md §8）。
+選択件数表示の確認。
 
 `_group_check_state`（ui/widgets.py）・`_split_sizes`（ui/select_pane.py）・
 `_format_selection_count`（ui/export_dialog.py）はどれも`QApplication`を必要としない
@@ -48,10 +48,6 @@ def test_group_check_state_single_unchecked():
     assert _group_check_state([False]) == Qt.Unchecked
 
 
-def test_group_check_state_checked_and_partial_differ():
-    assert Qt.Checked != Qt.PartiallyChecked
-
-
 # ── _split_sizes（ui/select_pane.py） ─────────────────────────────
 
 def test_split_sizes_empty():
@@ -97,8 +93,8 @@ def test_format_selection_count_empty():
     assert _format_selection_count([]) == ""
 
 
-# ── 一括チェックの計算量（ui/select_pane.py） ─────────────────────
-# docs/export_select_all_speed_plan.md §2.3。`_GroupPane._on_header_clicked` が
+# ── 一括チェックの計算量（ui/select_pane.py） ─────────────────────。
+# `_GroupPane._on_header_clicked` が
 # `_syncing` を `dataChanged` の emit の**後**まで維持しなければならない理由を、
 # Qt の挙動そのものとして固定する。
 

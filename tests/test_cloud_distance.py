@@ -1,15 +1,15 @@
 """
 test_cloud_distance.py
 ========================
-core/cloud_distance.py（docs/c2c_distance_plan.md §5.8、間引き高速化フォローアップは
-§12）のテスト。
+core/cloud_distance.py（間引き高速化フォローアップは）
+のテスト。
 
 `build_index` / `min_distance` / `min_distance_to_many` / `_stride_decimate` の純関数
 だけを叩く。GUIのテストは書かない。`TreeStore`もディスクも使わない（core側がQtも
 `TreeStore`もimportしない設計なので、手で組んだ小さなndarrayだけでテストが成立する）。
 
-§5.8の10項目（`step`を渡さない＝間引きなしの既定動作）は無改造のまま。
-§12の追記分（`_stride_decimate`単体、ストライド間引き有効時に真の値を下回らない
+項目（`step`を渡さない＝間引きなしの既定動作）は無改造のまま。
+の追記分（`_stride_decimate`単体、ストライド間引き有効時に真の値を下回らない
 こと）を末尾に追加している。
 """
 
@@ -25,7 +25,7 @@ from core.cloud_distance import (
 
 
 def _brute_force_min(a: np.ndarray, b: np.ndarray) -> float:
-    """厳密解の突き合わせ用の総当たり（§3.8/§5.8の項目1）。"""
+    """厳密解の突き合わせ用の総当たり。"""
     diff = a[:, None, :] - b[None, :, :]
     return math.sqrt(((diff ** 2).sum(-1)).min())
 
@@ -131,7 +131,7 @@ def test_empty_others_dict():
 
 
 # ──────────────────────────────────────
-# 8. 1軸だけ離れている（3Dで測れていることの確認、§1.2）
+# 8. 1軸だけ離れている（3Dで測れていることの確認）
 # ──────────────────────────────────────
 
 def test_z_only_offset_is_measured_in_3d():
@@ -174,7 +174,7 @@ def test_arbitrary_key_types():
 
 
 # ──────────────────────────────────────
-# 12. 追記2: ストライド間引き（10%、高速化フォローアップの簡略化、計画§12）
+# 12. 追記2: ストライド間引き（10%、高速化フォローアップの簡略化）
 #
 # `_stride_decimate`は既定で`_DOWNSAMPLE_MIN_POINTS`（10万点）未満の点群を素通しする
 # （速度は変わらず精度だけ落ちるため、モジュールの冒頭コメント参照）。以下のテストは

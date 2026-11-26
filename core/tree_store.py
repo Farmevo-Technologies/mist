@@ -1,10 +1,10 @@
 """
 tree_store.py
 =============
-メモリ上の点群と表示状態の管理（docs/data_structure.md §6 のメモリモデル）。
+メモリ上の点群と表示状態の管理（メモリモデルは developer_guide.md「コード構成」）。
 
 **2プール構成**。旧実装（ソース -> 全点xyz ＋ 同じ長さのassignment配列）は流用していない。
-点は「未分類プール」か「個体プール」のどちらか一方にだけ存在し、両者は交わらない（§5 不変条件11）。
+点は「未分類プール」か「個体プール」のどちらか一方にだけ存在し、両者は交わらない（v3 §7.1 不変条件11）。
 
     未分類プール（ソース単位）              個体プール（個体単位）
     loaded_sources[sid] = SourcePool(       loaded_trees[tid] = TreePool(
@@ -15,7 +15,7 @@ tree_store.py
 
 - assignment配列そのものはメモリに持たない。未分類プールの点は定義上すべて0であり、
   個体プールの点は定義上すべてそのtree_idだからである。代わりに保存時の書き戻しに使う
-  local_id（元ソース内での位置）を各プールが持つ（§6.1、§7.2）。
+  local_id（元ソース内での位置）を各プールが持つ。
 - ロードされていないソース・個体の情報（名前・点数・未分類%・bbox）は
   `meta`（現在の世代の目録 `revs/<rev>.json` のキャッシュ）から答えられる。
   ロード状態と無関係に一覧表示できる。
@@ -25,7 +25,7 @@ tree_store.py
 選択・clip・visible は両プールをまたぐため、`("src", source_id)` / `("tree", tree_id)` の
 タプルを共通キーとして使う。`layer_id()` でシーンのレイヤ名（"src:1" / "tree:12"）に1対1で写る。
 
-編集（§6.4, §6.5）:
+編集:
 ──────────────────────────────────────
 すべての編集は「点をプール間で移動し、`pending` に記録する」形に統一されている。
 
@@ -40,12 +40,12 @@ view_state:
     visible_indices    : dict[PoolKey, np.ndarray]   ★一次アウトプット（描画が読む）
         clip_mask を source_visible/tree_visible/height_range で絞った結果。
         値は「そのプール内の行番号」であり、ソース内のインデックス(local_id)ではない。
-        flatnonzeroはここを組み立てる最後の1回だけで行う（§12.2）。
+        flatnonzeroはここを組み立てる最後の1回だけで行う。
         `_vis_cache`（key -> (xyz, mask, height_range, idx)）がオブジェクト同一性（`is`）で
         判定し、xyz/maskが差し替わっていなければflatnonzeroをやり直さない
-        （不変条件V、docs/visibility_toggle_perf_plan.md §4.4(1)）。
+        （不変条件V）。
     clip_mask          : dict[PoolKey, np.ndarray[bool]]  └─ feeds visible: 手動で隠していない行
-        （長さ＝そのプールの点数のboolマスク。True=表示、1 byte/点。§12.2）
+        （長さ＝そのプールの点数のboolマスク。True=表示、1 byte/点。）
     clip_history       : deque(maxlen=20)             └─ feeds visible: Hideで除外した行の差分
     source_visible     : dict[source_id, bool]        └─ feeds visible
     tree_visible       : dict[tree_id, bool]          └─ feeds visible
@@ -58,19 +58,19 @@ eye（source_visible/tree_visible）とlock（source_locked/tree_locked）は**�
 紐づく実行時状態**で、キーの生存期間はそのプールの生存期間と同じにする（clip_mask/
 _vis_cache/_xyz_cacheと同じ規約）。load_*が明示代入で初期値（表示・ロック無し）に戻し、
 unload_*がpopする。色（source_colors/tree_colors）は逆に**目録に紐づく**ため未ロードの
-ソース・個体にも配られ、アンロードでは消えない（docs/unload_visibility_reset_plan.md）。
+ソース・個体にも配られ、アンロードでは消えない。
 
 旧実装の「assignmentの値で未分類/個体を振り分けるルックアップテーブル」はプールが最初から
-バケツになったため不要になり、削除した（§6.3）。
+バケツになったため不要になり、削除した。
 
 関数一覧：
 ──────────────────────────────────────
 [モジュール関数]
 layer_id               ：　PoolKeyをシーンのレイヤ名（"src:1" / "tree:12"）へ変換する
 _xyz_minmax             ：　(N,3)の列ごとの最小・最大。`_bbox_of`/`_pool_xyz_bounds`が使う
-                          （axis=0より5〜7倍速い、docs/height_clip_edit_polish_plan.md §3.2）
-source_name_key        ：　ソース名の同一性キー（拡張子を落とし大文字小文字を無視、§3.1）
-find_duplicate_sources ：　目録・入力どうしで同名になるファイルを検出する（§3.2）
+                          （axis=0より5〜7倍速い）
+source_name_key        ：　ソース名の同一性キー（拡張子を落とし大文字小文字を無視）
+find_duplicate_sources ：　目録・入力どうしで同名になるファイルを検出する
 
 [カタログ（目録 revs/<rev>.json 由来。ロード状態と無関係に答えられる）]
 TreeStore.open         ：　プロジェクトフォルダを開く（ポインタ → 目録 → 存在確認、v3 §6.1）
@@ -79,34 +79,32 @@ TreeStore.tree_names   ：　tree_id -> 個体名（property）
 TreeStore.unclassified_percent：　各ソースの未分類点の割合(%)。未ロードのソースでも返る
 TreeStore.project_bbox ：　全ソースbboxの合成（カメラ初期化・高さ範囲用）
 TreeStore.loaded_bbox  ：　ロード済みプールのbboxの合成
-TreeStore.visible_bbox ：　ロード済みかつeye ONのプールのbboxの合成（Zoom to Fit用、§5.3）
+TreeStore.visible_bbox ：　ロード済みかつeye ONのプールのbboxの合成（Zoom to Fit用）
 TreeStore.visible_xyz_bounds：　表示中の点の実測XYZ範囲（Height Clipのプレビュー平面とZスライダー
                           範囲用、npyは読まない）。visible_bboxと違い目録bboxではなくxyzを実測する
-                          （docs/height_clip_z_bounds_plan.md）
 TreeStore.visible_xy_bounds：　visible_xyz_boundsのXYだけを返す薄いラッパ
 TreeStore.visible_indices_ignoring_height：　height_rangeを無視したvisible_indices（Height Clip
-                          のEdit中、範囲外を暗く描くための読み取り専用API。view_stateは変更しない、
-                          docs/height_clip_bottom_bar_plan.md §4.3）
+                          のEdit中、範囲外を暗く描くための読み取り専用API。view_stateは変更しない）
 TreeStore.selectable_indices_ignoring_height：　height_rangeを無視したselectable_indices（Invertの
                           母集合）
 TreeStore.visible_pool_z_bounds：　visible_indices_ignoring_heightと同じプールの実測Z範囲。
                           Edit中の全内/全外の短絡判定に使う読み取り専用API。view_stateは変更しない、
-                          _pool_xyz_boundsの_xyz_cacheに相乗りする（docs/height_clip_edit_polish_plan.md §4.4）
+                          _pool_xyz_boundsの_xyz_cacheに相乗りする
 TreeStore.add_source   ：　インポート済みソースをmetaに登録しsource_idを発行する（ロードはしない）
 TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §10.1）。
-                          同名は弾く（`find_duplicate_sources`、docs/duplicate_source_plan.md）
+                          同名は弾く（`find_duplicate_sources`）
 
-[ロード / アンロード（§6.2）]
+[ロード / アンロード]
 TreeStore.load_source  ：　assignment==0 の点だけを未分類プールへ載せる
 TreeStore.unload_source：　未分類プールを破棄する
 TreeStore.load_tree    ：　data/trees/<tid>/<ref>/の3ファイルを個体プールへ載せる
 TreeStore.unload_tree  ：　個体プールを破棄する（未保存の変更があれば拒否）
 TreeStore.is_source_loaded / is_tree_loaded / is_tree_dirty / has_loaded_pools
 TreeStore.pool_xyz     ：　PoolKeyからそのプールのxyzを取り出す
-TreeStore.pool_bbox    ：　プール1つ分の目録bbox（ピックの棄却用。実体より広い、docs/identify_speed_plan.md §4.4）
+TreeStore.pool_bbox    ：　プール1つ分の目録bbox（ピックの棄却用。実体より広い）
 TreeStore.pool_len     ：　PoolKeyからそのプールの点数を取り出す
 TreeStore._reset_source_view_flags / _reset_tree_view_flags：　ロード時にeye/lockを
-                          初期値へ明示代入する（setdefaultではない、docs/unload_visibility_reset_plan.md §2.3）
+                          初期値へ明示代入する（setdefaultではない）
 
 [表示状態]
 TreeStore.set_source_visible / set_tree_visible / set_source_locked / set_tree_locked
@@ -114,10 +112,10 @@ TreeStore.set_height_range     ：　表示するZ区間を設定（Noneで解�
 TreeStore.clip_by_indices_exclude：　指定行を非表示にする＝Hide（差分をUndo履歴へ積む）
 TreeStore.undo_clip / reset_clip
 
-[編集（§6.4）]
+[編集]
 TreeStore.create_tree  ：　選択点を両プールから抜き取り、新しい個体プールへ移す
-TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない、§7.5）
-TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（docs/unassign_tree_plan.md, v3 §5.7）
+TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない）
+TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（v3 §5.7）
 TreeStore.delete_source：　全点が未分類のソースを目録から取り除く（v3 §5.8）
 TreeStore.set_source_color / set_tree_color
 
@@ -134,16 +132,15 @@ TreeStore._collect_garbage：　2世代から参照されない版を削除す�
 TreeStore._sync_catalog ：　metaに載っている全ソース・個体の色と表示フラグを初期化する
 TreeStore._record_pending：　pendingに (local_id配列, 新tree_id) を1件積む
 TreeStore._shrink_source_pool / _shrink_tree_pool：　プールから行を抜き、clip_maskを縮小する
-TreeStore._shrink_clip_mask：　行削除に伴いclip_maskを新しい行番号へ縮小する（keepで引くだけ、§12.2）
+TreeStore._shrink_clip_mask：　行削除に伴いclip_maskを新しい行番号へ縮小する（keepで引くだけ）
 TreeStore._update_visible_indices：　プール単位でvisible_indices/selectable_indicesを再計算する
-TreeStore._vis_cache   ：　visible_indicesのflatnonzero結果のキャッシュ（`is`判定、§4.4(1)）
+TreeStore._vis_cache   ：　visible_indicesのflatnonzero結果のキャッシュ（`is`判定）
 TreeStore._visible_masks：　_update_visible_indicesのeye+clip_mask絞り込みをheight_range抜きで再現する
-                          （visible_xyz_bounds / visible_indices_ignoring_height用、
-                          docs/height_clip_visible_extent_plan.md §3.2）
+                          （visible_xyz_bounds / visible_indices_ignoring_height用）
 TreeStore._pool_xyz_bounds：　プール1つ分の実測XYZ範囲。`is`判定の`_xyz_cache`で当たる
 TreeStore._xyz_cache   ：　visible_xyz_boundsの実測結果のキャッシュ（`is`判定）
 TreeStore._novh_cache  ：　visible_indices_ignoring_heightのflatnonzero結果のキャッシュ（`is`判定、
-                          _vis_cacheと同じ規約。docs/height_clip_bottom_bar_plan.md §4.3）
+                          _vis_cacheと同じ規約。）
 """
 
 from __future__ import annotations
@@ -178,7 +175,7 @@ class ProjectRefsMissingError(Exception):
     """目録が参照するファイルが実在しない（不変条件12違反、v3 §6.2）。
 
     `prev_rev`（＝目録のparent）で開き直せる可能性があるため、呼び出し側が
-    「1つ前の世代で開く / 中止」を選べるように両方を持たせる（§6.1 手順4）。
+    「1つ前の世代で開く / 中止」を選べるように両方を持たせる（v3 §6.1 手順4）。
     """
 
     def __init__(self, rev: str, missing: list[str], prev_rev: str | None):
@@ -191,8 +188,7 @@ class ProjectRefsMissingError(Exception):
 
 
 class DuplicateSourceNameError(ValueError):
-    """同名のソースが生じるため、1ファイルも書かずにインポートを中止した
-    （docs/duplicate_source_plan.md §3.3）。
+    """同名のソースが生じるため、1ファイルも書かずにインポートを中止した。
 
     `ValueError`を継承するのは、`import_las_files`の未保存ガードが既に`ValueError`を
     投げており、呼び出し側の`except`の粒度を変えないため。メッセージの本文（1件ずつの
@@ -239,8 +235,8 @@ def layer_id(key: PoolKey) -> str:
 
 
 def source_name_key(name: str | Path) -> str:
-    """ソース名の同一性キー。拡張子を落とし、大文字小文字を無視する
-    （docs/duplicate_source_plan.md §2.2, §3.1）。`a.las` / `a.laz` / `A.LAS` / `a`
+    """ソース名の同一性キー。拡張子を落とし、大文字小文字を無視する。
+    `a.las` / `a.laz` / `A.LAS` / `a`
     はすべて `"a"` に写る。
     """
     return Path(name).stem.casefold()
@@ -248,7 +244,7 @@ def source_name_key(name: str | Path) -> str:
 
 @dataclass(frozen=True)
 class DuplicateSource:
-    """インポートを弾かれた入力ファイル1件と、その衝突相手（docs/duplicate_source_plan.md §3.2）。"""
+    """インポートを弾かれた入力ファイル1件と、その衝突相手。"""
     path: Path        # 弾かれた入力ファイル
     conflict: str     # 衝突相手の名前（目録のname、または選択内で先に現れたファイル名）
     in_catalog: bool  # True: 目録との衝突 / False: 今回選択したファイル同士の衝突
@@ -257,8 +253,8 @@ class DuplicateSource:
 def find_duplicate_sources(
     paths: list[str | Path], source_names: dict[int, str],
 ) -> list["DuplicateSource"]:
-    """同名になる入力ファイルを入力順に返す。空リストなら重複は無い
-    （docs/duplicate_source_plan.md §3.2）。`TreeStore`に依存しない純関数。
+    """同名になる入力ファイルを入力順に返す。空リストなら重複は無い。
+    `TreeStore`に依存しない純関数。
 
     - 目録との衝突を先に見る。目録にも選択内にも相手がいる場合は目録側を理由とする
     - 選択内では最初に現れたものを正とし、2つ目以降を重複として報告する
@@ -295,8 +291,8 @@ def _xyz_minmax(pts: np.ndarray) -> tuple[tuple[float, float, float], tuple[floa
 
     `pts.min(axis=0)` を使わないのは**速いから**である。C連続な (N,3) に対する axis=0 の
     縮約は内側次元が3しかなく、numpyの縮約ループが効かない。列ごと（ストライド付き1次元
-    縮約）に6回回すほうが、このコンテナの実測で5〜7倍速い
-    （docs/height_clip_edit_polish_plan.md §3.2）。**axis=0 へ戻さないこと。**
+    縮約）に6回回すほうが、このコンテナの実測で5〜7倍速い。
+    **axis=0 へ戻さないこと。**
     """
     lo = tuple(float(pts[:, i].min()) for i in range(3))
     hi = tuple(float(pts[:, i].max()) for i in range(3))
@@ -319,14 +315,14 @@ def _combine_bboxes(bboxes: list[ps.BBox]) -> tuple[np.ndarray, np.ndarray] | No
 
 @dataclass
 class SourcePool:
-    """未分類プール（§6.1）。assignment == 0 の点のみを持つ。"""
+    """未分類プール。assignment == 0 の点のみを持つ。"""
     xyz: np.ndarray       # (M,3) float64
     local_id: np.ndarray  # (M,)  int32  由来ソース内でのインデックス
 
 
 @dataclass
 class TreePool:
-    """個体プール（§6.1）。data/trees/<tid>/<ref>/ の3ファイルをそのまま載せたもの。"""
+    """個体プール。data/trees/<tid>/<ref>/ の3ファイルをそのまま載せたもの。"""
     xyz: np.ndarray        # (K,3) float64
     source_id: np.ndarray  # (K,)  uint16
     local_id: np.ndarray   # (K,)  int32
@@ -345,7 +341,7 @@ class TreeStore:
         # 次に_commit_generationが呼ばれたとき（このメソッド自身の即時コミット経路でも、
         # 後続のsave()経由でも）prev_cat（=self.meta）も同じオブジェクトなので既に削除済みに
         # なってしまい、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを見失って
-        # 実体をその場で消してしまう（docs/unassign_tree_plan.md §2の「戻せるのは1世代だけ」が
+        # 実体をその場で消してしまう（v3 §5.7 の「戻せるのは1世代だけ」が
         # 壊れる）。ここに退避しておき、_commit_generationがprev_cat側にだけ一時的に
         # 戻してからGCへ渡す（new_cat側には反映しないので削除自体は正しく効く）
         self._unassigned_tree_snapshot: dict[int, TreeEntry] = {}
@@ -354,30 +350,29 @@ class TreeStore:
         self.loaded_trees: dict[int, TreePool] = {}
 
         # visible_indices の flatnonzero 結果のキャッシュ（key -> (xyz, mask, height_range, idx)）。
-        # 不変条件V（配列は差し替える、in-placeで書き換えない）の上で `is` 判定のみで当たる
-        # （docs/visibility_toggle_perf_plan.md §4.4(1)）。プールのアンロード時にpopすること。
+        # 不変条件V（配列は差し替える、in-placeで書き換えない）の上で `is` 判定のみで当たる。
+        # プールのアンロード時にpopすること。
         self._vis_cache: dict[PoolKey, tuple] = {}
 
         # visible_xyz_bounds のプールごとの実測結果のキャッシュ（key -> (xyz, mask, bounds6)）。
-        # _vis_cache と同じく `is` 判定のみで当たる（不変条件V）。アンロード時にpopすること
-        # （docs/height_clip_z_bounds_plan.md §3.1）。
+        # _vis_cache と同じく `is` 判定のみで当たる（不変条件V）。アンロード時にpopすること。
         self._xyz_cache: dict[PoolKey, tuple] = {}
 
         # visible_indices_ignoring_height のプールごとのflatnonzero結果のキャッシュ
         # （key -> (xyz, mask, idx)）。_vis_cache と同じく `is` 判定のみで当たる（不変条件V）。
-        # アンロード時にpopすること（docs/height_clip_bottom_bar_plan.md §4.3）。
+        # アンロード時にpopすること。
         self._novh_cache: dict[PoolKey, tuple] = {}
 
         self.source_colors: dict[int, list[float]] = {}
         self.tree_colors: dict[int, list[float]] = {}
 
-        # 未保存の変更（§6.5）。保存完了時にクリアする
+        # 未保存の変更。保存完了時にクリアする
         self.pending: dict[int, list[tuple[np.ndarray, int]]] = {}
         self.dirty_trees: set[int] = set()
 
         self.view_state: dict = {
             "visible_indices": {},      # ★一次アウトプット: dict[PoolKey, np.ndarray]
-            "clip_mask": {},            #   └─ feeds visible: 手動で隠していない行のboolマスク（§12.2）
+            "clip_mask": {},            #   └─ feeds visible: 手動で隠していない行のboolマスク
             "clip_history": deque(maxlen=20),  #   └─ feeds visible: Hideの差分（Undo用）
             "source_visible": {},       #   └─ feeds visible: source_id -> 表示/非表示
             "tree_visible": {},         #   └─ feeds visible: tree_id -> 表示/非表示
@@ -399,18 +394,18 @@ class TreeStore:
 
         v3では保存が既存ファイルに触れずコミット点も1つしかないため、中断した保存の
         復旧処理（v2のマニフェスト方式）は不要になった。読むのは`project.json`と
-        目録の2ファイルだけで、**点データは1バイトも読まない**（遅延ロード、§6.1手順6）。
+        目録の2ファイルだけで、**点データは1バイトも読まない**（遅延ロード手順6）。
 
         Parameters
         ----------
         rev : Noneなら`project.json`が指す世代を開く。rev IDを渡すとポインタを読まずに
-            その世代を開く（§6.1手順4の「1つ前の世代で開く」と、§6.3のポインタ再生成）。
+            その世代を開く（手順4の「1つ前の世代で開く」とのポインタ再生成）。
 
         Raises
         ------
-        ps.UnsupportedProjectVersionError : json_versionが3以外（旧形式を含む、§8）
-        ProjectPointerMissingError : project.jsonは無いが目録は残っている（§6.3）
-        ProjectRefsMissingError : 目録が参照するファイルが実在しない（§6.2）
+        ps.UnsupportedProjectVersionError : json_versionが3以外（旧形式を含む）
+        ProjectPointerMissingError : project.jsonは無いが目録は残っている
+        ProjectRefsMissingError : 目録が参照するファイルが実在しない
         """
         folder = Path(folder)
 
@@ -419,7 +414,7 @@ class TreeStore:
             if not (folder / ps.PROJECT_JSON_NAME).exists():
                 latest = ps.find_latest_rev(folder)
                 if latest is not None:
-                    # ポインタだけを失った状態。再生成の可否はユーザーが決める（§6.3）
+                    # ポインタだけを失った状態。再生成の可否はユーザーが決める
                     raise ProjectPointerMissingError(latest)
                 # 目録も無い＝新しいフォルダ。最初の世代を作って開く
                 cat = ps.empty_catalog(ps.new_rev_id(None))
@@ -428,9 +423,9 @@ class TreeStore:
             try:
                 rev = ps.load_pointer(folder).rev
             except ps.UnsupportedProjectVersionError:
-                raise  # 旧形式は再生成の対象ではない。必ずエラーで中止する（§8）
+                raise  # 旧形式は再生成の対象ではない。必ずエラーで中止する
             except Exception:
-                # project.jsonが壊れている。中身が読めない以上、無いのと同じ扱い（§6.1手順1）
+                # project.jsonが壊れている。中身が読めない以上、無いのと同じ扱い（手順1）
                 rev = None
 
         try:
@@ -456,7 +451,7 @@ class TreeStore:
     def _load_parent_catalog(self) -> Catalog | None:
         """1つ前の世代の目録を読む。無い/読めない場合はNone。
 
-        ポインタの`prev_rev`ではなく目録の`parent`から辿る。両者は必ず一致し（§4.2）、
+        ポインタの`prev_rev`ではなく目録の`parent`から辿る。両者は必ず一致し
         目録は自己記述的なのでポインタが古くても正しい親に行き着く。
         """
         if self.folder is None or self.meta.parent is None:
@@ -469,10 +464,9 @@ class TreeStore:
     def _sync_catalog(self):
         """metaに載っている全ソース・個体について、色を初期化する。
 
-        色は§3.2のとおり保存しないため、毎回PALETTE_COLORSからid順に割り当てる。
+        色はのとおり保存しないため、毎回PALETTE_COLORSからid順に割り当てる。
         表示/ロック状態も保存しないが、色とは寿命が違う（ロード済みプールに紐づく）ため
-        ここでは初期化しない。load_source/load_treeが_reset_*_view_flagsで初期化する
-        （docs/unload_visibility_reset_plan.md §1/§3.1）。
+        ここでは初期化しない。load_source/load_treeが_reset_*_view_flagsで初期化する。
         """
         for source_id in self.meta.sources:
             self._init_source_state(source_id)
@@ -480,11 +474,10 @@ class TreeStore:
             self._init_tree_state(tree_id)
 
     def _init_source_state(self, source_id: int):
-        """色だけを初期化する（未ロードのソースにも配る、§1.2）。
+        """色だけを初期化する（未ロードのソースにも配る）。
 
         eye / lock は**ロード済みプールに紐づく状態**なので、ここでは作らない。
-        ロード時に `_reset_source_view_flags` が初期値を書き、アンロードで消える
-        （docs/unload_visibility_reset_plan.md §1）。
+        ロード時に `_reset_source_view_flags` が初期値を書き、アンロードで消える。
         """
         self.source_colors.setdefault(
             source_id, list(PALETTE_COLORS[(source_id - 1) % len(PALETTE_COLORS)]))
@@ -497,8 +490,8 @@ class TreeStore:
     def _reset_source_view_flags(self, source_id: int):
         """ロード時に eye / lock を初期値へ戻す（`setdefault` ではなく代入）。
 
-        アンロード前の値が残っていても必ず「表示・ロック無し」で載る
-        （docs/unload_visibility_reset_plan.md §2.3）。色は対象外（§1.2）。
+        アンロード前の値が残っていても必ず「表示・ロック無し」で載る。
+        色は対象外。
         """
         self.view_state["source_visible"][source_id] = True
         self.view_state["source_locked"][source_id] = False
@@ -518,7 +511,7 @@ class TreeStore:
 
     def unclassified_percent(self) -> dict[int, float]:
         """各ソースについて未分類点の割合(%)を返す。metaのキャッシュから算出するため
-        ソースがロードされていなくても答えられる（§3.1 n_assigned）。"""
+        ソースがロードされていなくても答えられる（目録の n_assigned）。"""
         result = {}
         for source_id, s in self.meta.sources.items():
             result[source_id] = (
@@ -532,7 +525,7 @@ class TreeStore:
         return _combine_bboxes([s.bbox for s in self.meta.sources.values()])
 
     def loaded_bbox(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """ロード済みのソース・個体のbboxの合成（min, max）。npyは読まない（§11.4）。"""
+        """ロード済みのソース・個体のbboxの合成（min, max）。npyは読まない。"""
         bboxes = [self.meta.sources[sid].bbox for sid in self.loaded_sources
                   if sid in self.meta.sources]
         bboxes += [self.meta.trees[tid].bbox for tid in self.loaded_trees
@@ -540,7 +533,7 @@ class TreeStore:
         return _combine_bboxes(bboxes)
 
     def visible_bbox(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """ロード済みかつeye ONのプールのbboxの合成（min, max）。npyは読まない（§11.4と同じ原則）。
+        """ロード済みかつeye ONのプールのbboxの合成（min, max）。npyは読まない（loaded_bbox と同じ原則）。
 
         目録のbboxはプール全体の範囲なので、Height Clipやポリゴンクリップ（clip_mask）は
         反映されない。実際に描かれている点より枠がやや大きく出ることがあるが、
@@ -556,10 +549,10 @@ class TreeStore:
         """いま描かれている点の**実測**XYZ範囲 (x_min, x_max, y_min, y_max, z_min, z_max)。無ければNone。
 
         visible_bbox() と違い、目録のbboxではなく**ロード済みプールのxyzそのもの**から測る。
-        ロード済みプールはメモリ上にあるのでnpyは読まない（§11.4の原則は保たれる）。
+        ロード済みプールはメモリ上にあるのでnpyは読まない（原則は保たれる）。
 
         絞り込みは eye（source_visible / tree_visible）と clip_mask（Hide・ポリゴンクリップ）まで。
-        **height_range は意図的に無視する**（docs/height_clip_z_bounds_plan.md §1.1）:
+        **height_range は意図的に無視する**:
         含めるとApplyのたびに範囲が縮む自己参照になり、Zでは「一度狭めたら広げられない」
         という操作不能に直結する。
 
@@ -624,7 +617,7 @@ class TreeStore:
         絞り込みは _visible_masks() と同じ（eye + clip_mask まで、height_range は無視）。
         view_state は一切変更しない。_pool_xyz_bounds の _xyz_cache（`is` 判定）に乗るだけなので、
         Edit開始時の visible_xyz_bounds() が同じ (xyz, mask) で既に測っていれば
-        追加の走査は1回も起きない（docs/height_clip_edit_polish_plan.md §4.4）。
+        追加の走査は1回も起きない。
         """
         out: dict[PoolKey, tuple[float, float]] = {}
         for key, mask in self._visible_masks():
@@ -637,7 +630,7 @@ class TreeStore:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
 
         xyzは受け取らない。インポートの出口は raw/sources/NNNN/xyz.npy であり、
-        インポートは常にアンロード状態で完了する（§11.3 / v3 §10.1）。
+        インポートは常にアンロード状態で完了する（v3 §10.1）。
         `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §4.3）。
         """
         source_id = self.meta.next_source_id
@@ -656,7 +649,7 @@ class TreeStore:
     ) -> list[int]:
         """複数のLASを**まとめて1つの世代**としてインポートする（v3 §10.1）。
 
-        手順は §10.1 のとおり: rev IDを1つ採番 → 各LASを
+        手順は  のとおり: rev IDを1つ採番 → 各LASを
         `raw/sources/<sid>/xyz.npy` と `data/sources/<sid>/<rev>/assignment.npy` へ書く
         → 目録に全ソースを足して `revs/<rev>.json` を書く → `project.json` を置換
         （★コミット点）→ ゴミ回収。**インポートは常にアンロード状態で完了する**ので、
@@ -666,16 +659,16 @@ class TreeStore:
         どちらの目録にも載らない孤児になる（`data/`側は次のゴミ回収で消え、`raw/`側は
         報告のみ）。メモリ側も呼び出し前の状態へ巻き戻すので、ディスクと食い違わない。
         やり直しは同じ`sid`が再発行されるが、`import_las_to_npy`が
-        「目録に無いsidの`raw/`」だけを回収するので成功する（§10.1）。
+        「目録に無いsidの`raw/`」だけを回収するので成功する。
 
         未保存の変更があるときは実行できない。目録には新しい個体の`ref`（保存されるまで
         `UNWRITTEN_REF`）やnpyより先に進んだサマリが載っており、それをコミットすると
-        不変条件12を破るためである（設計書に規定が無いための実装上の判断）。
+        不変条件12を破るためである（仕様に規定が無いための実装上の判断）。
 
         同名（拡張子を落とし大文字小文字を無視したキー、`source_name_key`）になる
         ファイルは1件でもあれば全件中止する（`DuplicateSourceNameError`）。目録との
         衝突・今回選択したファイル同士の衝突のどちらも対象。rev IDの採番より前に
-        検査するので、1ファイルも書かず世代も作らない（docs/duplicate_source_plan.md §3, §4.1）。
+        検査するので、1ファイルも書かず世代も作らない。
 
         Parameters
         ----------
@@ -727,7 +720,7 @@ class TreeStore:
         return added
 
     # ──────────────────────────────────────
-    # ロード / アンロード（§6.2）
+    # ロード / アンロード
     # ──────────────────────────────────────
 
     def _require_folder(self) -> Path:
@@ -753,12 +746,12 @@ class TreeStore:
         return pool.xyz
 
     def pool_bbox(self, key: PoolKey) -> ps.BBox | None:
-        """プールの目録bbox。npyもxyzも読まない（§11.4）。
+        """プールの目録bbox。npyもxyzも読まない。
 
         未分類プールにはソース**全体**の箱（プールはその部分集合）、個体プールには
         その個体そのものの箱（`_refresh_tree_meta`が編集のたびに測り直す）を返す。
         clip_maskもheight_rangeも反映していないので、**実際に見えている点より広い**。
-        ピックのプール単位の棄却（docs/identify_speed_plan.md §4.4）専用で、
+        ピックのプール単位の棄却専用で、
         「この箱の外なら1点も無い」という向きにだけ使うこと。
         実測の箱が要るときは`_pool_xyz_bounds`（そちらは1パス測りに行く）。
         """
@@ -771,7 +764,7 @@ class TreeStore:
         return len(self.pool_xyz(key))
 
     def load_source(self, source_id: int):
-        """assignment.npyを読み、==0 の点のxyzだけを未分類プールへ載せる（§6.2）。
+        """assignment.npyを読み、==0 の点のxyzだけを未分類プールへ載せる。
 
         xyz.npyはmmapで開いてチャンクごとにgatherするため、ディスクからは全域を読むが
         **メモリに残るのは未分類点だけ**になる。
@@ -794,18 +787,18 @@ class TreeStore:
         xyz = np.empty((len(local_id), 3), dtype=np.float64)
         for s in range(0, len(local_id), _GATHER_CHUNK):
             xyz[s:s + _GATHER_CHUNK] = mm[local_id[s:s + _GATHER_CHUNK]]
-        del mm  # mmapのファイルハンドルを掴み続けない（§7.2のWindows注意）
+        del mm  # mmapのファイルハンドルを掴み続けない（v3 §5.3 のWindows注意）
 
         self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id)
         self._init_source_state(source_id)
         self._reset_source_view_flags(source_id)
         self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
             np.ones(len(xyz), dtype=bool)
-        self.view_state["clip_history"].clear()  # プール構成が変わるため（§11.5）
+        self.view_state["clip_history"].clear()  # プール構成が変わるため
         self._update_visible_indices()
 
     def unload_source(self, source_id: int):
-        """未分類プールを破棄する。ディスクアクセスも他プールへの移動も発生しない（§6.2）。
+        """未分類プールを破棄する。ディスクアクセスも他プールへの移動も発生しない。
 
         そのソースにpendingが残っていても失われない（pendingはプールと独立に保持され、
         次回の保存で書き戻される）。
@@ -817,14 +810,14 @@ class TreeStore:
         self._vis_cache.pop((POOL_SOURCE, source_id), None)
         self._xyz_cache.pop((POOL_SOURCE, source_id), None)
         self._novh_cache.pop((POOL_SOURCE, source_id), None)
-        # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
+        # eye / lock はロード済みプールに紐づく
         self.view_state["source_visible"].pop(source_id, None)
         self.view_state["source_locked"].pop(source_id, None)
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
 
     def load_tree(self, tree_id: int):
-        """data/trees/<tid>/<ref>/ の3ファイルをそのまま個体プールへ載せる（§6.2）。"""
+        """data/trees/<tid>/<ref>/ の3ファイルをそのまま個体プールへ載せる。"""
         if tree_id in self.loaded_trees:
             return
         folder = self._require_folder()
@@ -845,7 +838,7 @@ class TreeStore:
         """個体プールを破棄する。
 
         個体プールはメモリが唯一の真値なので、未保存の変更（dirty_trees）がある個体を
-        破棄すると変更が失われる。その場合は破棄せずValueErrorを送出する（§11.5）。
+        破棄すると変更が失われる。その場合は破棄せずValueErrorを送出する。
         """
         if tree_id not in self.loaded_trees:
             return
@@ -859,14 +852,14 @@ class TreeStore:
         self._vis_cache.pop((POOL_TREE, tree_id), None)
         self._xyz_cache.pop((POOL_TREE, tree_id), None)
         self._novh_cache.pop((POOL_TREE, tree_id), None)
-        # eye / lock はロード済みプールに紐づく（docs/unload_visibility_reset_plan.md §1）
+        # eye / lock はロード済みプールに紐づく
         self.view_state["tree_visible"].pop(tree_id, None)
         self.view_state["tree_locked"].pop(tree_id, None)
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
 
     # ──────────────────────────────────────
-    # 表示状態（§6.3）
+    # 表示状態
     # ──────────────────────────────────────
 
     def set_source_visible(self, source_id: int, visible: bool):
@@ -896,9 +889,9 @@ class TreeStore:
         """プール単位で visible_indices / selectable_indices を再計算する。
 
         プールが最初からバケツに分かれているため、旧実装のような
-        「assignmentの値で振り分けるルックアップテーブル」は不要（§6.3）。
+        「assignmentの値で振り分けるルックアップテーブル」は不要。
 
-        clip_maskはboolマスクのまま保持し、flatnonzeroはここで1回だけ行う（§12.2）。
+        clip_maskはboolマスクのまま保持し、flatnonzeroはここで1回だけ行う。
         """
         height_range = self.view_state.get("height_range")
         clip_mask = self.view_state["clip_mask"]
@@ -941,9 +934,7 @@ class TreeStore:
 
         _update_visible_indices の _add と同じ絞り込み条件（height_range を除く）。
         条件を変えるときは4か所（_update_visible_indices / visible_xyz_bounds /
-        visible_indices_ignoring_height / visible_pool_z_bounds）を必ず一緒に直すこと
-        （docs/height_clip_visible_extent_plan.md §3.2、docs/height_clip_bottom_bar_plan.md §2.6、
-        docs/height_clip_edit_polish_plan.md §4.4.1）。
+        visible_indices_ignoring_height / visible_pool_z_bounds）を必ず一緒に直すこと。
         """
         clip_mask = self.view_state["clip_mask"]
         for source_id in self.loaded_sources:
@@ -967,8 +958,8 @@ class TreeStore:
         の上に乗っているので、clip_mask/xyzが差し替われば自動的に外れる。
 
         min/maxは列ごと（`pts[:,i].min()`）に取る。`axis=0` でまとめて取るより**5〜7倍速い**
-        （C連続な(N,3)は内側次元が3しかなく、numpyの縮約ループが効かないため、
-        docs/height_clip_edit_polish_plan.md §3.2）。**axis=0 へ戻さないこと。**
+        （C連続な(N,3)は内側次元が3しかなく、numpyの縮約ループが効かないため）。
+        **axis=0 へ戻さないこと。**
         """
         xyz = self.pool_xyz(key)
         c = self._xyz_cache.get(key)
@@ -991,7 +982,7 @@ class TreeStore:
     def clip_by_indices_exclude(self, excluded: dict[PoolKey, np.ndarray]):
         """指定行を非表示にする（選択範囲を除外）＝Hide。
 
-        clip_maskはプールごとのboolマスク（True=表示、§12.2）。除外はマスクへの
+        clip_maskはプールごとのboolマスク（True=表示）。除外はマスクへの
         scatter書き込みだけで済む。Undo履歴にはマスク全体ではなく
         「実際に除外した行（差分）」だけを積む。
         """
@@ -1006,7 +997,7 @@ class TreeStore:
             if len(removed) == 0:
                 continue
             delta[key] = removed
-            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
+            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える
             mask[removed] = False
             clip_mask[key] = mask
         self.view_state["clip_history"].append(delta)
@@ -1022,7 +1013,7 @@ class TreeStore:
             mask = clip_mask.get(key)
             if mask is None:
                 continue  # 対象プールがアンロードされている
-            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える（§4.1）
+            mask = mask.copy()  # 不変条件V: in-placeで書き換えず差し替える
             mask[removed] = True
             clip_mask[key] = mask
         self._update_visible_indices()
@@ -1042,14 +1033,14 @@ class TreeStore:
         self._update_visible_indices()
 
     # ──────────────────────────────────────
-    # 編集（§6.4, §6.5）
+    # 編集
     # ──────────────────────────────────────
 
     def _record_pending(self, source_id: int, local_ids: np.ndarray, tree_id: int):
-        """assignment.npyへ書き戻すべき変更を1件積む（§6.5）。
+        """assignment.npyへ書き戻すべき変更を1件積む。
 
         由来ソースがロードされているかどうかに関係なく記録できる。これが
-        「ソースを開かずに個体の分類をやり直せる」性質の実体である（§7.2）。
+        「ソースを開かずに個体の分類をやり直せる」性質の実体である。
         """
         if len(local_ids) == 0:
             return
@@ -1058,10 +1049,10 @@ class TreeStore:
         )
 
     def _shrink_clip_mask(self, key: PoolKey, keep: np.ndarray):
-        """行削除に伴い clip_mask を新しい行番号へ縮小する（§6.4）。
+        """行削除に伴い clip_mask を新しい行番号へ縮小する。
 
         boolマスクなので、削除されない行だけを keep で引き直すだけでよい
-        （旧実装のcumsumによる行番号の写像は不要になった、§12.2）。
+        （旧実装のcumsumによる行番号の写像は不要になった）。
         """
         mask = self.view_state["clip_mask"].get(key)
         self.view_state["clip_mask"][key] = (
@@ -1095,7 +1086,7 @@ class TreeStore:
         self.meta.trees[tree_id].bbox = _bbox_of(pool.xyz)
 
     def create_tree(self, name: str, selected: dict[PoolKey, np.ndarray]) -> int:
-        """選択点を両プールから抜き取り、新しい個体プールへ移す（§6.4）。
+        """選択点を両プールから抜き取り、新しい個体プールへ移す。
 
         - 未分類プールから取った点 … source_idはそのソース、local_idはプールが持つ値
         - 既存の個体プールから取った点 … source_id/local_idをそのまま引き継ぐ。
@@ -1175,7 +1166,7 @@ class TreeStore:
         return tree_id
 
     def unassign_tree(self, tree_id: int) -> bool:
-        """個体を削除し、その全点を由来ソースの未分類点へ戻す（§6.4の3行目）。
+        """個体を削除し、その全点を由来ソースの未分類点へ戻す（行目）。
 
         点が「未分類になる」の実体は assignment が 0 に戻ることであり、未分類プールは
         その射影に過ぎない。したがって由来ソースがロード済みならプールへ追加し、
@@ -1183,7 +1174,7 @@ class TreeStore:
         から ==0 を取るため、自然に未分類点として現れる）。
 
         個体プールが source_id / local_id を自分で持っているため、**由来ソースを1つも
-        ロードしていなくても実行できる**（§7.2 と同じ性質）。個体そのものは local_id が
+        ロードしていなくても実行できる**（v3 §5.2 手順3 と同じ性質）。個体そのものは local_id が
         要るので、未ロードならここでロードする（load_treeは冪等）。
 
         奪われた点は元の持ち主へは戻らない。個体Bが個体Aから奪った点を含む場合、
@@ -1202,7 +1193,7 @@ class TreeStore:
         削除済みになり、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを
         見失って実データを1世代早く消してしまう。削除した`TreeEntry`は
         `_unassigned_tree_snapshot`に退避し、`_commit_generation`側で`prev_cat`にだけ
-        一時的に戻す（v3 §5.7、docs/unassign_tree_plan.md §2）。
+        一時的に戻す（v3 §5.7）。
 
         Returns
         -------
@@ -1323,7 +1314,7 @@ class TreeStore:
         self.tree_colors[tree_id] = list(color)
 
     # ──────────────────────────────────────
-    # 保存（§7.1〜7.3）
+    # 保存（〜7.3）
     # ──────────────────────────────────────
 
     def has_unsaved_changes(self) -> bool:
@@ -1355,7 +1346,7 @@ class TreeStore:
         """
         folder = self._require_folder()
         if not self.has_unsaved_changes():
-            return False  # 変更なし: 新しい世代を作らない（§5.2）
+            return False  # 変更なし: 新しい世代を作らない
 
         rev = ps.new_rev_id(self.meta.rev)
         new_sources = dict(self.meta.sources)
@@ -1396,15 +1387,15 @@ class TreeStore:
         return True
 
     # ──────────────────────────────────────
-    # 世代の確定とゴミ回収（v3 §5.2 手順4-5, §5.4）
+    # 世代の確定とゴミ回収（v3 §5.2 手順4-5）
     # ──────────────────────────────────────
 
     def _commit_generation(self, rev: str,
                            sources: dict[int, SourceEntry] | None = None,
                            trees: dict[int, TreeEntry] | None = None) -> Catalog | None:
-        """新しい目録を書き`project.json`を置換して世代を確定させる（§5.2 手順4-5）。
+        """新しい目録を書き`project.json`を置換して世代を確定させる（v3 §5.2 手順4-5）。
 
-        目録は差分ではなくその世代の完全な状態なので（§4.4）、変更のなかった
+        目録は差分ではなくその世代の完全な状態なので変更のなかった
         オブジェクトのエントリも前の世代からそのまま書き写す。`sources`/`trees`を
         省略すると現在のものをそのまま引き継ぐ（＝データを書かない、リネームのみの世代）。
 
@@ -1428,14 +1419,13 @@ class TreeStore:
             # unassign_treeがmeta.treesから直接取り除いた個体を、GCの参照集合計算のためだけ
             # prev_cat側に一時的に戻す（new_catには含めないので削除自体はそのまま効く）。
             # 復元しないと、その個体の実データが1世代早く回収されてしまう
-            # （docs/unassign_tree_plan.md §2）
             prev_cat = replace(prev_cat, trees={**prev_cat.trees, **self._unassigned_tree_snapshot})
             self._unassigned_tree_snapshot = {}
         self.meta = new_cat
         return prev_cat if parent is not None else None
 
     def _collect_garbage(self, prev_cat: Catalog | None):
-        """現在の世代と1つ前から参照されない版を削除する（§5.4）。
+        """現在の世代と1つ前から参照されない版を削除する。
 
         **失敗は無視する。** 削除できなかったものは参照されないファイルとして残るだけで
         正しさには影響せず、次回に再試行される。`raw/`の孤児は削除せず、

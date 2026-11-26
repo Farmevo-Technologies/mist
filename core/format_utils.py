@@ -1,7 +1,7 @@
 """
 format_utils.py
 ================
-GUIに依存しない表示用の純粋関数（docs/data_structure.md §11）。
+GUIに依存しない表示用の純粋関数。
 
 プロジェクトパネル・高さクリップの範囲変更で使う、Qtに依存しない小さなロジックを集める。
 core/ 配下に置くことで `tests/` の既存の方針（core/ のみをユニットテストする）のまま
@@ -10,11 +10,11 @@ core/ 配下に置くことで `tests/` の既存の方針（core/ のみをユ�
 関数一覧：
 ──────────────────────────────────────
 format_point_count  ：　点数を "5.2M pt" 等の短い表記に整形する（プロジェクトパネルの点数表示用）
-clamp_height_range  ：　既存のheight_rangeを新しいZ範囲へクランプする（§11.4）
+clamp_height_range  ：　既存のheight_rangeを新しいZ範囲へクランプする
 square_xy_extent    ：　XY bboxを包む正方形の(中心x, 中心y, 1辺)を返す（高さクリップのプレビュー平面用）
 height_slider_bounds：　Zスライダーの範囲を実測Zと適用中height_rangeの和から決める（高さクリップ用）
 
-[Height Clip 下部バー（docs/height_clip_bottom_bar_plan.md §5.1）]
+[Height Clip 下部バー]
 slider_x_at         ：　RangeSliderの値 → 溝の中のx座標
 slider_value_at     ：　RangeSliderのx座標 → 値（lo/hiでクランプ）
 nearest_handle      ：　クリック位置に近い方のハンドル("lo"/"hi")を返す（等距離・重なり時は中点比較）
@@ -44,7 +44,7 @@ def clamp_height_range(
     current: tuple[float, float] | None,
     bounds: tuple[float, float],
 ) -> tuple[float, float] | None:
-    """既存の height_range を新しい Z 範囲 bounds=(z_min, z_max) へクランプする（§11.4）。
+    """既存の height_range を新しい Z 範囲 bounds=(z_min, z_max) へクランプする。
 
     - current が None（フィルタ未適用）なら None のまま返す
     - クランプの結果 z_min >= z_max になった場合は None を返す（全表示に戻す）
@@ -81,7 +81,7 @@ def height_slider_bounds(
     applied: tuple[float, float] | None,
     min_span: float = 1e-6,
 ) -> tuple[float, float]:
-    """Height ClipのZスライダーの範囲を決める（docs/height_clip_z_bounds_plan.md §1.3）。
+    """Height ClipのZスライダーの範囲を決める。
 
     measured : 表示中の点の実測Z範囲 (z_min, z_max)
     applied  : いまTreeStoreに適用されているheight_range。Noneならフィルタ未適用
@@ -103,8 +103,7 @@ def height_slider_bounds(
 
 
 # ──────────────────────────────────────
-# Height Clip 下部バー（RangeSlider / HeightClipBar の座標計算、
-# docs/height_clip_bottom_bar_plan.md §5.1）
+# Height Clip 下部バー（RangeSlider / HeightClipBar の座標計算）
 # ──────────────────────────────────────
 
 def slider_x_at(value: float, lo: float, hi: float, x0: float, width: float) -> float:
@@ -166,7 +165,7 @@ def dim_color(
     """Height ClipのEdit中、帯の外の点を描く「元の色を背景へ寄せた暗い色」を返す。
 
     単純な乗算（c * factor）ではなく背景へ寄せるのは、暗い色のソースが背景へ
-    沈んで消えるのを避けるため（docs/height_clip_bottom_bar_plan.md §4.5）。
+    沈んで消えるのを避けるため。
     """
     return [b + (c - b) * factor for c, b in zip(rgb[:3], bg)]
 

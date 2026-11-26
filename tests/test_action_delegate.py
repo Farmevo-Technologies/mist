@@ -1,11 +1,11 @@
 """ui/advance_table_dialog.py の操作列デリゲート化の確認
-（docs/advance_open_speed_plan.md §10、docs/loaded_advance_unload_button_plan.md §4.1で
+（で
 `_button_rects`/`sizeHint`をボタン数可変に一般化）。
 
 `_ActionDelegate._button_rects`/`sizeHint` は `self._actions`（`_ActionSpec`のリスト。
 中身はここでは使わないので長さが合っていればよい）以外に状態を要らないので、
 `__init__` を呼ばず `_actions` だけ差し込んだインスタンスで検証できる
-（同計画§4.1で確認済み）。`_IdentItem` は `QTableWidgetItem` のサブクラスで、
+（同で確認済み）。`_IdentItem` は `QTableWidgetItem` のサブクラスで、
 どちらも `QApplication` を立てずに生成・呼び出しできる。GUI/GLは一切起動しない。
 """
 

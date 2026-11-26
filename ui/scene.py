@@ -20,21 +20,20 @@ PointCloudScene.set_layer       ：　点群レイヤーの内容を登録する
 PointCloudScene.commit_layers   ：　登録済みレイヤーを静止用/LOD用の2組のMarkersへ反映
                                     （全set_layerの後に1回呼ぶ。同一内容ならアップロードをスキップ）
 PointCloudScene.flush_to_screen ：　予約済みのGPUアップロードと1フレーム描画を同期実行
-                                    （commit_layersは予約までで画面に出ない、docs/load_progress_plan.md）
+                                    （commit_layersは予約までで画面に出ない）
 PointCloudScene.request_update  ：　次のイベントループで1フレーム描き直すよう予約する（非同期。
-                                    flush_to_screenと違い同期repaintしない、進行中ダイアログの無い経路用、
-                                    docs/height_clip_slider_perf_plan.md §4.4.3）
+                                    flush_to_screenと違い同期repaintしない、進行中ダイアログの無い経路用）
 PointCloudScene.remove_layer    ：　指定レイヤーを削除
 PointCloudScene.clear_all_layers：　全レイヤーを非表示にする（再利用のためインスタンスは保持）
 PointCloudScene.discard_all_layers：　全レイヤーを破棄する（Markersと_layer_cacheごと。
-                          プロジェクトを閉じるとき、docs/project_open_close_plan.md）
+                          プロジェクトを閉じるとき）
 PointCloudScene._recompute_strides：　`_stride_basis`を基準にstatic_step/lod_stepを決め直す
-                          （粘着ストライド、docs/visibility_toggle_perf_plan.md §4.2）
+                          （粘着ストライド）
 PointCloudScene._restart_stride_settle_timer / _on_stride_settle：
                           描画が止まって400ms後、ストライドを表示中の実点数まで
-                          1回だけ下げ直す整定タイマー（ヒステリシス、同 §4.3）
+                          1回だけ下げ直す整定タイマー（ヒステリシス）
 
-[操作中LOD（保持者集合で外からも保持できる、docs/height_clip_slider_perf_plan.md §4.1）]
+[操作中LOD（保持者集合で外からも保持できる）]
 カメラ操作（回転/パン/ズーム/中心移動アニメ）中はINTERACTIVE_BUDGETに間引いたLODバッファを、
 静止時はSTATIC_BUDGETに収めた静止用バッファを表示する。両バッファはcommit_layersで事前に
 GPUへアップロード済みで、切替は_enter_lod/_exit_lodによるvisibleフラグの反転のみ（即時）。
@@ -51,31 +50,29 @@ vispyの`mouse_press`等に一度も届かず、このクラス内部だけで�
 （commit_layers内の`_recompute_strides`）。下げるのは`_restart_stride_settle_timer`/
 `_on_stride_settle`（描画が止まってSTRIDE_SETTLE_SEC後、表示中が基準の1/STRIDE_SETTLE_RATIO
 以下になっていれば1回だけ組み直す）だけ。目トグルのような一部レイヤーの増減ではストライドが
-動かないため、`_layer_cache`の`cached[0] is xyz`短絡と合わせて再アップロードが起きない
-（docs/visibility_toggle_perf_plan.md §4.2〜§4.4）。
+動かないため、`_layer_cache`の`cached[0] is xyz`短絡と合わせて再アップロードが起きない。
 
 [公開API：高さクリップ プレビュー平面（main.pyから呼ばれる）]
 PointCloudScene.set_height_clip_preview ：　表示中の点群のXY範囲に合わせた正方形のZ min/max平面を表示・更新。
-                          描画順は HEIGHT_PLANE_ORDER で常に最後に固定する
-                          （docs/height_clip_edit_polish_plan.md §2.1/§4.1）。板は
+                          描画順は HEIGHT_PLANE_ORDER で常に最後に固定する。
+                          板は
                           depth_mask=False（板同士が両方半透明に見えるように）、
                           他のvisual（gizmo・ポリゴン線・点レイヤ）は全てupdate_gl_state(
                           depth_mask=True)で明示的に戻す——gloo状態はグローバルで指定しな
-                          かったキーは前のvisualの値が残るため、片方だけ入れてはならない
-                          （§2.2/§4.2）。さらに毎フレームのクリア前に _restore_depth_mask が
+                          かったキーは前のvisualの値が残るため、片方だけ入れてはならない。
+                          さらに毎フレームのクリア前に _restore_depth_mask が
                           depth_mask=True へ戻す——glClearは書き込みマスクの影響を
                           受けるため、戻さないと深度バッファがクリアされず黒い残像が残る
-                          （docs/height_clip_depth_mask_clear_plan.md §3）
 PointCloudScene.hide_height_clip_preview：　プレビュー平面を非表示
 
-[公開API：高さクリップ 下部オーバーレイバー（main.pyから呼ばれる、docs/height_clip_bottom_bar_plan.md §5.4）]
+[公開API：高さクリップ 下部オーバーレイバー（main.pyから呼ばれる）]
 PointCloudScene.attach_bottom_overlay：　バーをcanvas.nativeの子として中央下へ配置し、
                                     以後ホストのリサイズに追従させる（一度だけ呼ぶ）
 PointCloudScene.place_bottom_overlay ：　バーを現在のホストサイズに合わせて置き直す
                                     （バーをshow()した直後にmain.py側から呼ぶ）
 PointCloudScene.begin_overlay_interaction：　下部バー操作中、LOD保持者集合に"overlay"を追加する
                                     （バーの操作はvispyのマウスイベントに届かないため、
-                                    main.pyが明示的に呼ぶ入口。docs/height_clip_slider_perf_plan.md §4.1）
+                                    main.pyが明示的に呼ぶ入口。）
 PointCloudScene.end_overlay_interaction  ：　begin_overlay_interactionを解除する（多重呼び出し無害）
 
 [公開API：カメラ操作（main.pyから呼ばれる）]
@@ -157,7 +154,7 @@ HEIGHT_PLANE_COLOR_MAX = [1.0, 0.5, 0.3, 0.25]   # Z上限（オレンジ系半�
 HEIGHT_PLANE_MARGIN = 1.2                          # XY長辺に対する正方形平面の拡大率
 
 # 点レイヤ(_markers/_lod_markers)は commit_layers のたびに遅延生成されるので、
-# 板より後ろに足されることがある（docs/height_clip_edit_polish_plan.md §2.3/§3.1）。
+# 板より後ろに足されることがある。
 # order を上げて「板は必ず最後」をデータで固定する。0 は Node の既定値。
 HEIGHT_PLANE_ORDER = 10
 
@@ -182,15 +179,15 @@ LOD_WHEEL_LINGER_SEC = 0.3       # ホイールズーム後、LOD表示を維持
 
 # ── ストライドの粘着化（sticky stride） ──
 # ストライドは「表示中の総点数」ではなく「前回ストライドを決めた基準点数」から決まる
-# （commit_layers内の_stride_basis）。予算を割るときだけ上げ、下げるのはこの整定タイマーだけ
-# （docs/visibility_toggle_perf_plan.md §4.2/§4.3）。目トグルのような「一部のプールを
+# （commit_layers内の_stride_basis）。予算を割るときだけ上げ、下げるのはこの整定タイマーだけ。
+# 目トグルのような「一部のプールを
 # 描画から外す/戻す」操作ではストライドが動かず、全レイヤーの再アップロードが起きない。
 STRIDE_SETTLE_SEC = 0.4          # 描画が止まってからストライドを組み直すまでの待ち
 STRIDE_SETTLE_RATIO = 2.0        # 表示中が基準の1/2以下になって初めて組み直す（ヒステリシス）
 
 
 class ProjectionMismatchError(RuntimeError):
-    """合成投影行列がvispyのチェーン変換とサンプル点で一致しなかった場合に送出する（§12.3）。
+    """合成投影行列がvispyのチェーン変換とサンプル点で一致しなかった場合に送出する。
 
     黙ってチェーン経路にフォールバックすることはしない。一度も実行されない経路は
     一度もテストされない経路であり、投影ズレという事故の再発を防ぐ意味が薄れるため。
@@ -200,9 +197,9 @@ class ProjectionMismatchError(RuntimeError):
 
 class _OverlayPlacer(QObject):
     """ホストのリサイズに合わせて、子ウィジェットを`rect_fn`の位置へ置き直す
-    （下部バー: docs/height_clip_bottom_bar_plan.md §5.4、右下のXYZコンパス）。
+    （下部バー: 右下のXYZコンパス）。
 
-    `_pick_label`（§2.5）と同じく`canvas.native`へQtの子ウィジェットを重ねる方法だが、
+    `_pick_label`と同じく`canvas.native`へQtの子ウィジェットを重ねる方法だが、
     あちらはカーソル位置に置くだけでリサイズ追従が無い。バーやコンパスは位置を固定したいので、
     ホストの`Resize`/`Show`イベントを`eventFilter`で拾って置き直す。
     `rect_fn(host_w, host_h, widget)`は(x, y, w, h)を返す。
@@ -257,14 +254,14 @@ class PointCloudScene:
         # id -> (xyz, rgba, size, static_step, lod_step)。アップロード済み内容の記録
         self._layer_cache: dict[str, tuple[np.ndarray, list, float, int, int]] = {}
         # LODを要求している操作の集合（"camera"/"wheel"/"anim"/"overlay"）。
-        # 空でなければLOD表示中（_lod_active、docs/height_clip_slider_perf_plan.md §4.1）。
+        # 空でなければLOD表示中（_lod_active）。
         # 保持者が複数重なっても、全員が離すまでLODを抜けない。
         self._lod_holders: set[str] = set()
         self._lod_needed = False    # 総点数がINTERACTIVE_BUDGETを超え、LODバッファを使う状態か
         self._wheel_lod_timer: Optional[Timer] = None
-        # ストライドの粘着化（§4.2）: _stride_basisは現在のstatic_step/lod_stepを決めた
+        # ストライドの粘着化: _stride_basisは現在のstatic_step/lod_stepを決めた
         # 総点数。予算を割るとき（total > _stride_basis）だけ上げる。下げるのは
-        # _on_stride_settleだけ（§4.3）
+        # _on_stride_settleだけ
         self._stride_basis = 0
         self._static_step = 1
         self._lod_step = 1
@@ -300,7 +297,7 @@ class PointCloudScene:
             lambda host_w, host_h, w: overlay_corner_rect(host_w, host_h, w.width()))
 
         self._center_marker = Markers(parent=self.view.scene)
-        self._center_marker.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す（§4.2）
+        self._center_marker.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す
         self._center_marker.visible = False
 
         self._center_axes = Line(parent=self.view.scene, method='gl', width=2, connect='segments')
@@ -323,9 +320,9 @@ class PointCloudScene:
 
         # 板(depth_mask=False)がフレーム最後に描かれるので、glDepthMask(False)が次フレームへ
         # 持ち越される。glClearは書き込みマスクの影響を受けるため、戻さないと深度バッファが
-        # クリアされず前フレームの深度が残る（＝黒い残像、
-        # docs/height_clip_depth_mask_clear_plan.md §3.1）。position='first'は
-        # SceneCanvas.on_draw（＝_draw_sceneのclear）より前に入るための指定（§2.3）
+        # クリアされず前フレームの深度が残る（＝黒い残像）。
+        # position='first'は
+        # SceneCanvas.on_draw（＝_draw_sceneのclear）より前に入るための指定
         self.canvas.events.draw.connect(self._restore_depth_mask, position='first')
         self.canvas.events.draw.connect(self._sync_axis_compass)
         self.canvas.events.mouse_press.connect(self._on_mouse_press)
@@ -353,7 +350,7 @@ class PointCloudScene:
             self._active_layers.add(layer_id)
 
     def _recompute_strides(self, basis: int):
-        """`basis`点を基準に static_step / lod_step を決め直す（§4.2）。"""
+        """`basis`点を基準に static_step / lod_step を決め直す。"""
         self._stride_basis = basis
         self._static_step = 1 if basis <= STATIC_BUDGET else -(-basis // STATIC_BUDGET)  # ceil
         self._lod_step = 1 if basis <= INTERACTIVE_BUDGET else -(-basis // INTERACTIVE_BUDGET)
@@ -365,8 +362,8 @@ class PointCloudScene:
         """登録済みレイヤー（set_layer）を静止用・LOD用の2組のMarkersに反映する。
 
         ストライドは粘着（sticky）――「今表示している総点数」ではなく「前回ストライドを
-        決めた基準点数」（`_stride_basis`）から決まり、**予算を割るときだけ**上げる
-        （§4.2）。目で一部のプールを消しても`total`が`_stride_basis`を超えない限り
+        決めた基準点数」（`_stride_basis`）から決まり、**予算を割るときだけ**上げる。
+        目で一部のプールを消しても`total`が`_stride_basis`を超えない限り
         ストライドは据え置かれ、残りのレイヤーは`cached[0] is xyz`で短絡して
         アップロードが1件も起きない。下げるのは`_on_stride_settle`（整定タイマー）だけ。
 
@@ -413,12 +410,12 @@ class PointCloudScene:
         self._stride_settle_timer.start()
 
     def _on_stride_settle(self, event=None):
-        """描画が止まってSTRIDE_SETTLE_SEC後、ストライドを表示中の実点数まで下げ直す（§4.3）。
+        """描画が止まってSTRIDE_SETTLE_SEC後、ストライドを表示中の実点数まで下げ直す。
 
         `total * STRIDE_SETTLE_RATIO > _stride_basis`（＝半分未満しか減っていない）なら
         得が小さいので何もしない（ヒステリシス）。`_settling`を立てるのは、
         `_recompute_strides`→`commit_layers`→タイマー再スタート→発火…という
-        自己ループを防ぐため（§5.4の1）。反映は`canvas.update()`（非同期）で、
+        自己ループを防ぐため。反映は`canvas.update()`（非同期）で、
         400ms後にUIを同期`repaint()`で止めない。
         """
         total = sum(len(xyz) for xyz, _, _ in self._pending.values())
@@ -438,7 +435,7 @@ class PointCloudScene:
             m = Markers(parent=self.view.scene)
             m.antialias = 0
             m.visible = False
-            m.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す（静止用・LOD用の両方、§4.2）
+            m.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す（静止用・LOD用の両方）
             markers[layer_id] = m
         return m
 
@@ -460,8 +457,8 @@ class PointCloudScene:
             m.visible = (layer_id in self._active_layers) and show_lod
 
     def _enter_lod(self, holder: str):
-        """`holder`がLOD（間引き表示）を要求する。最初の1人のときだけ切り替える
-        （docs/height_clip_slider_perf_plan.md §4.1）。"""
+        """`holder`がLOD（間引き表示）を要求する。最初の1人のときだけ切り替える。
+        """
         was_active = bool(self._lod_holders)
         self._lod_holders.add(holder)
         if not was_active and self._lod_needed:
@@ -479,7 +476,7 @@ class PointCloudScene:
 
         オーバーレイの子ウィジェットはマウスイベントを消費するので、vispyの
         mouse_pressには届かず、_on_mouse_press経由のLOD（"camera"/"wheel"/"anim"）には
-        入れない（docs/height_clip_slider_perf_plan.md §2.2）。連続操作を始める側
+        入れない。連続操作を始める側
         （HeightClipBar）から明示的に呼ぶこと。end_overlay_interactionと必ず対で呼ぶ。
         """
         self._enter_lod("overlay")
@@ -493,8 +490,7 @@ class PointCloudScene:
 
         `flush_to_screen()`と違い同期repaintしない。`commit_layers()`が予約したGPU
         アップロードも、そのpaintGLの中で流れる。進行中ダイアログを閉じる前に
-        描き終える必要がある経路だけが`flush_to_screen()`を使うこと
-        （docs/load_progress_plan.md、docs/height_clip_slider_perf_plan.md §4.4.3）。
+        描き終える必要がある経路だけが`flush_to_screen()`を使うこと。
         """
         self.canvas.update()
 
@@ -510,7 +506,7 @@ class PointCloudScene:
         Qt がイベントループに戻るまで**1 点も GPU に届かない**。
 
         進行中ダイアログを閉じる前に画面を更新し終えたい経路
-        （ロード直後など、docs/load_progress_plan.md）のために、
+        （ロード直後など）のために、
         `repaint()` で `paintGL` を同期実行してキューを流し切る。
         `canvas.update()` では予約されるだけで足りない。
 
@@ -520,10 +516,10 @@ class PointCloudScene:
         self.canvas.native.repaint()
 
     def _restore_depth_mask(self, event=None):
-        """各フレームのクリアより前に深度マスクを True へ戻す（§3/§4.1）。
+        """各フレームのクリアより前に深度マスクを True へ戻す。
 
-        高さクリップのプレビュー平面は `depth_mask=False`（板同士が両方半透明に見えるように、
-        docs/height_clip_edit_polish_plan.md §4.2）かつ `order=HEIGHT_PLANE_ORDER` で
+        高さクリップのプレビュー平面は `depth_mask=False`（板同士が両方半透明に見えるように）
+        かつ `order=HEIGHT_PLANE_ORDER` で
         **フレームの最後**に描かれる。gloo の GL 状態はグローバルなので、
         `glDepthMask(False)` がそのまま次のフレームへ持ち越される。
 
@@ -537,7 +533,7 @@ class PointCloudScene:
         走るので、ここを代替できない。
 
         `gloo.set_state()` ではなく `canvas.context.set_state()` を使うのは、
-        「今カレントなキャンバス」の判定に依存させないため（§2.4）。
+        「今カレントなキャンバス」の判定に依存させないため。
         """
         self.canvas.context.set_state(depth_mask=True)
 
@@ -565,13 +561,13 @@ class PointCloudScene:
 
     def discard_all_layers(self):
         """全レイヤーを完全に破棄する
-        （プロジェクトを閉じるとき、docs/project_open_close_plan.md §4.4）。
+        （プロジェクトを閉じるとき）。
 
         `clear_all_layers()` は「同じプロジェクトの中で描き直す」ための非表示化で、
         Markersインスタンスと `_layer_cache`（＝アップロード済みxyzへの参照）を
         再利用のために持ち続ける。プロジェクトを閉じるときにこれが残ると、
         `TreeStore` を捨てても点群の配列がシーン側から参照されたままになり、
-        メモリが返らない（同 §2.4）。閉じる経路だけがこちらを呼ぶ。
+        メモリが返らない。閉じる経路だけがこちらを呼ぶ。
 
         `remove_layer` と違い、シーングラフからも外す（`parent = None`）。
         """
@@ -603,7 +599,7 @@ class PointCloudScene:
         避けるためである。**STTransform自体も作り直さない**——`Node.transform`への代入は
         旧transformの変更通知の切断・新transformの接続・transform systemの張り替えを伴うため、
         既存のSTTransformの`scale`/`translate`属性を直接書き換える（`side`はEdit中不変なので
-        実質`translate`だけが毎ティック動く、docs/height_clip_slider_perf_plan.md §2.9/§4.5）。
+        実質`translate`だけが毎ティック動く）。
         """
         cx, cy, side = square_xy_extent(xy_bounds, HEIGHT_PLANE_MARGIN)
 
@@ -613,7 +609,7 @@ class PointCloudScene:
             if plane is None:
                 plane = Plane(width=1.0, height=1.0, direction='+z', color=color)
                 plane.set_gl_state('translucent', depth_test=True, cull_face=False, depth_mask=False)
-                plane.order = HEIGHT_PLANE_ORDER   # ← parent より前（§2.1）
+                plane.order = HEIGHT_PLANE_ORDER   # ← parent より前
                 plane.parent = self.view.scene
                 plane.transform = STTransform(scale=(side, side, 1.0), translate=(cx, cy, z))
                 self._height_planes[key] = plane
@@ -630,7 +626,7 @@ class PointCloudScene:
         self._height_planes.clear()
 
     # ──────────────────────────────────────
-    # 高さクリップ 下部オーバーレイバー（§5.4）
+    # 高さクリップ 下部オーバーレイバー
     # ──────────────────────────────────────
 
     def attach_bottom_overlay(self, widget: QWidget, margin: int = 16):
@@ -654,7 +650,7 @@ class PointCloudScene:
     # ──────────────────────────────────────
 
     def set_view_preset(self, name: str, bbox: Optional[tuple[np.ndarray, np.ndarray]] = None):
-        """azimuth/elevationをプリセット値にする（§3）。bboxを渡すと続けてfitする。"""
+        """azimuth/elevationをプリセット値にする。bboxを渡すと続けてfitする。"""
         azimuth, elevation = VIEW_PRESETS[name]
         self.view.camera.azimuth = azimuth
         self.view.camera.elevation = elevation
@@ -664,7 +660,7 @@ class PointCloudScene:
             self._touch_camera_accessories()
 
     def zoom_to_fit(self, bbox: Optional[tuple[np.ndarray, np.ndarray]]):
-        """現在の向き（azimuth/elevation）のまま bbox に合わせて center/distance を調整する（§4）。"""
+        """現在の向き（azimuth/elevation）のまま bbox に合わせて center/distance を調整する。"""
         self._fit(bbox)
 
     def _fit(self, bbox: Optional[tuple[np.ndarray, np.ndarray]]):
@@ -678,7 +674,7 @@ class PointCloudScene:
         self._apply_camera(center, distance if distance is not None else cam.distance)
 
     def _apply_camera(self, center: np.ndarray, distance: float):
-        """set_view_preset / zoom_to_fit 共通の後処理（§5.2）。"""
+        """set_view_preset / zoom_to_fit 共通の後処理。"""
         self.view.camera.center = tuple(float(v) for v in center)
         self.view.camera.distance = float(distance)
         t = np.tan(np.radians(self.view.camera.fov) / 2.0)
@@ -957,7 +953,7 @@ class PointCloudScene:
             parent=self.canvas.scene,
             method='gl',
         )
-        self._polygon_line.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す（§4.2）
+        self._polygon_line.update_gl_state(depth_mask=True)  # 板のdepth_mask=Falseを戻す
 
     def _clear_polygon_line(self):
         if self._polygon_line is not None:
@@ -1003,8 +999,7 @@ class PointCloudScene:
 
         一致すれば行列（単一matmul）で全点を安全に投影できる。不一致は
         チェーンに非線形変換が混ざったことを意味する。その場合もチェーン経路へは
-        切り替えず、呼び出し側でエラー表示のうえ処理を中止すること（§12.3、
-        ProjectionMismatchError）。
+        切り替えず、呼び出し側でエラー表示のうえ処理を中止すること（ProjectionMismatchError）。
         """
         sample = np.asarray(world_pts, dtype=np.float64)[: self._PROJ_VERIFY_SAMPLES]
         if len(sample) == 0:

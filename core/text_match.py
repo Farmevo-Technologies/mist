@@ -1,8 +1,8 @@
 """
 text_match.py
 ==============
-名前の部分一致でテーブルの行を絞り込むための、GUI非依存の純関数
-（docs/advance_search_plan.md §4.1）。Qtを一切importしないので tests/ で検証できる
+名前の部分一致でテーブルの行を絞り込むための、GUI非依存の純関数。
+Qtを一切importしないので tests/ で検証できる
 （core/format_utils.py と同じ立ち位置）。
 
 個体名は人が付けるので日本語が入る。比較の前に NFKC 正規化と casefold をかけ、

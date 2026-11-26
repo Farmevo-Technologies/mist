@@ -1,8 +1,8 @@
 """
 test_panel_metrics.py
 ======================
-core/panel_metrics.py（docs/panel_metric_column_plan.md §4.9、距離まわりは
-docs/c2c_panel_metric_plan.md §4.7）のテスト。
+core/panel_metrics.py（距離まわりは）
+のテスト。
 
 目録系（`catalog_source_metrics` / `catalog_tree_metrics`）は `ps.Catalog` /
 `ps.SourceEntry` / `ps.TreeEntry` を手で組んで叩く（`tests/test_object_table.py` と
@@ -143,7 +143,7 @@ def test_all_metric_keys_present_in_builder_output():
         assert spec.key in loaded_source_metrics[1]
         assert spec.key in loaded_tree_metrics[1]
 
-    # 距離ありのロード済み: loaded_metrics(True)の全keyが出力に含まれる（取りこぼし検出、§4.7の6）
+    # 距離ありのロード済み: loaded_metrics(True)の全keyが出力に含まれる（取りこぼし検出）
     loaded_with_distance = pool_metrics({1: 10}, {1: 0.0}, distances={1: 5.0}, target_ident=None)
     for spec in loaded_metrics(True):
         assert spec.key in loaded_with_distance[1]
@@ -163,7 +163,6 @@ def test_zero_point_source_does_not_crash():
 
 # ──────────────────────────────────────
 # 9. pool_metrics：distancesを渡すと各行にdistanceが入る。渡さなければキー自体が無い
-# （docs/c2c_panel_metric_plan.md §4.7の1）
 # ──────────────────────────────────────
 
 def test_pool_metrics_distance_key_only_when_distances_given():
@@ -177,7 +176,7 @@ def test_pool_metrics_distance_key_only_when_distances_given():
 
 
 # ──────────────────────────────────────
-# 10. pool_metrics：target_identに指定した行がDISTANCE_TARGET（§4.7の2）
+# 10. pool_metrics：target_identに指定した行がDISTANCE_TARGET
 # ──────────────────────────────────────
 
 def test_pool_metrics_target_ident_gets_sentinel():
@@ -187,7 +186,7 @@ def test_pool_metrics_target_ident_gets_sentinel():
 
 
 # ──────────────────────────────────────
-# 11. pool_metrics：distancesに無いident・値がNoneのidentはNoneで落ちない（0点プール想定、§4.7の3）
+# 11. pool_metrics：distancesに無いident・値がNoneのidentはNoneで落ちない（0点プール想定）
 # ──────────────────────────────────────
 
 def test_pool_metrics_missing_or_none_distance_is_none():
@@ -198,7 +197,7 @@ def test_pool_metrics_missing_or_none_distance_is_none():
 
 
 # ──────────────────────────────────────
-# 12. format_metric(METRIC_DISTANCE, ...)：整形（§4.7の4）
+# 12. format_metric(METRIC_DISTANCE, ...)：整形
 # ──────────────────────────────────────
 
 def test_format_metric_distance():
@@ -209,7 +208,7 @@ def test_format_metric_distance():
 
 
 # ──────────────────────────────────────
-# 13. loaded_metrics：Falseで現行の2件と同一、Trueで3件・先頭がProg.・末尾が距離（§4.7の5）
+# 13. loaded_metrics：Falseで現行の2件と同一、Trueで3件・先頭がProg.・末尾が距離
 # ──────────────────────────────────────
 
 def test_loaded_metrics_toggle():
@@ -224,7 +223,7 @@ def test_loaded_metrics_toggle():
 
 # ──────────────────────────────────────
 # 14. sorted_ids：sort_field="name" 昇順・降順（旧RightPanel._sorted_ids、
-# docs/project_panel_treeview_plan.md §4.10の1）
+# の1）
 # ──────────────────────────────────────
 
 def test_sorted_ids_by_name_ascending_and_descending():
@@ -234,7 +233,7 @@ def test_sorted_ids_by_name_ascending_and_descending():
 
 
 # ──────────────────────────────────────
-# 15. sorted_ids：sort_field="metric" で全行が値を持つ場合（§4.10の2）
+# 15. sorted_ids：sort_field="metric" で全行が値を持つ場合
 # ──────────────────────────────────────
 
 def test_sorted_ids_by_metric_all_present():
@@ -245,7 +244,7 @@ def test_sorted_ids_by_metric_all_present():
 
 
 # ──────────────────────────────────────
-# 16. sorted_ids：sort_field="metric"で全行が値なし → 名前順のまま向きだけ従う（§4.10の3）
+# 16. sorted_ids：sort_field="metric"で全行が値なし → 名前順のまま向きだけ従う
 # ──────────────────────────────────────
 
 def test_sorted_ids_by_metric_all_missing_falls_back_to_name():
@@ -257,7 +256,7 @@ def test_sorted_ids_by_metric_all_missing_falls_back_to_name():
 
 # ──────────────────────────────────────
 # 17. sorted_ids：値あり・なしが混ざる → 値なしは昇順・降順どちらでも末尾、
-# その中は名前順（§4.10の4）
+# その中は名前順
 # ──────────────────────────────────────
 
 def test_sorted_ids_missing_values_sink_to_bottom_in_name_order():
@@ -273,7 +272,7 @@ def test_sorted_ids_missing_values_sink_to_bottom_in_name_order():
 
 
 # ──────────────────────────────────────
-# 18. sorted_ids：空の辞書で落ちない（§4.10の5）
+# 18. sorted_ids：空の辞書で落ちない
 # ──────────────────────────────────────
 
 def test_sorted_ids_empty_does_not_crash():

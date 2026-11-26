@@ -7,13 +7,12 @@ widgets.py
 ──────────────────────────────────────
 _make_separator  ：　区切り線(QFrame)を生成
 _group_check_state：　グループ見出しのチェックボックスの3状態を行の並びから決める純関数。
-                  `ui/select_pane.py: _GroupPane` が使う（docs/export_select_header_plan_v02.md §4.5）
+                  `ui/select_pane.py: _GroupPane` が使う
 _ColorSwatch     ：　クリック可能な色見本(QLabel)。clickedシグナルを発火する
 _show_palette_popup：　PALETTE_COLORSの色から選ぶポップアップを表示する。
                   `anchor_rect`を渡すと、その矩形の左下を基準に出す
                   （既定はNoneでanchor.rect()、`ui/loaded_tree.py`が
-                  `visualRect(index)`を渡すために追加、
-                  docs/loaded_panel_treeview_plan.md §4.5）
+                  `visualRect(index)`を渡すために追加）
 _load_icon       ：　assets/配下のPNGアイコンを読み込み、UIに合う色へ着色する
 _load_svg_icon   ：　assets/配下のSVGアイコンを読み込み、指定色で塗ったQIconを返す
 _EyeToggle       ：　目アイコンで表示/非表示を切り替えるトグルボタン(QPushButton)
@@ -23,8 +22,7 @@ _keep_cell_widgets_positioned：　setCellWidgetで置いた実ウィジェッ�
                   ドラッグリサイズ中も現在位置に追従させる。
                   いまの利用者は`ui/loaded_table_dialog.py`のeye列だけ
                   （`ui/advance_table_dialog.py`の操作列はデリゲート描画に変わり
-                  実ウィジェットが無くなったため呼ばなくなった、
-                  docs/advance_open_speed_plan.md）
+                  実ウィジェットが無くなったため呼ばなくなった）
 """
 
 from __future__ import annotations
@@ -56,7 +54,7 @@ def _make_separator() -> QFrame:
 
 def _group_check_state(flags: list[bool]) -> Qt.CheckState:
     """グループ見出しのチェックボックスの3状態を、そのグループの行のチェック状態の
-    並びから決める（docs/export_select_header_plan_v02.md §4.5）。
+    並びから決める。
 
     空（そのグループの行が無い）なら Unchecked。全部 True なら Checked。
     混ざっていれば PartiallyChecked。
@@ -66,8 +64,8 @@ def _group_check_state(flags: list[bool]) -> Qt.CheckState:
 
     呼び出し側が「数に入れる行」を選んでから渡す。`ui/select_pane.py: _GroupPane` は
     無効な行が無いので全行を渡す。`ui/adjacent_load_dialog.py` は
-    ロード済み（無効）の行を除いてから渡す独自の `_group_check_state` を
-    今のところ別に持っている（docs/adjacent_select_header_plan.md §6）。
+    ロード済み（無効）の行を除いてから渡す。空になったグループは呼び出し側で
+    チェックボックスごと無効にする。
     """
     if not flags:
         return Qt.Unchecked
@@ -130,8 +128,8 @@ def _show_palette_popup(anchor: QWidget, on_pick: Callable[[list[float]], None],
     """PALETTE_COLORSの色を選択肢としたポップアップをanchorの下に表示する。
     currentを渡すと、それと一致する色のセルに×を重ねて現在色を識別する。
     anchor_rectを渡すと、anchor自身の矩形の代わりにその矩形の左下を基準にする
-    （`ui/loaded_tree.py`が色見本セルの`visualRect(index)`を渡すため、
-    docs/loaded_panel_treeview_plan.md §4.5）。"""
+    （`ui/loaded_tree.py`が色見本セルの`visualRect(index)`を渡すため）。
+    """
     menu = QMenu(anchor)
     menu.setStyleSheet("QMenu { background-color: #1e1e1e; border: 1px solid #555; }")
 

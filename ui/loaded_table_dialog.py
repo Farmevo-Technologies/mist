@@ -2,56 +2,54 @@
 loaded_table_dialog.py
 ========================
 「ロード済み」グループ見出しの「Advance」ボタンから開く、いまメモリにあるプール
-（未分類プール・個体プール）の実測値を一覧するモーダルダイアログ
-（docs/loaded_advance_table_plan.md §4.3）。
+（未分類プール・個体プール）の実測値を一覧するモーダルダイアログ。
 
 行データは `core/object_table.py` の `build_loaded_rows`（GUI非依存）がプールの
 `xyz` から実測して組み立てる。永続層（`project.json` / `revs/` / `data/`）にも
-`.npy` にも一切触らず、読むのは既にメモリにある配列だけである（§1.1）。
+`.npy` にも一切触らず、読むのは既にメモリにある配列だけである。
 行の操作は表示 / 非表示（eye）と、行右端の**操作**列のアンロードボタンの2つ
-（後者は docs/loaded_advance_unload_button_plan.md で追加）。eyeの実処理はここでは
+（後者は  で追加）。eyeの実処理はここでは
 行わず `sig_visibility_requested(kind, ident, visible)` を出して `main.py` の既存
-ハンドラ（`_on_source_visibility` / `_on_tree_visibility`）へ委ねる（§1）。アンロードは
+ハンドラ（`_on_source_visibility` / `_on_tree_visibility`）へ委ねる。アンロードは
 シグナルではなく**コールバック** `unload_fn(kind, ident) -> bool`（コンストラクタ引数、
 省略不可）— 降りたかどうかを呼び出し側が知る必要があるため、`distance_fn` と同じ理由
-（同計画§3.1・§6）。
+（同）。
 
 コンストラクタは `TreeStore` を取らない。実測に時間がかかる（プール数本で1秒に
-届きうる、§3.2）ため、行と表示フラグは `main.py` が busy ダイアログの中で組んで渡す。
+届きうる）ため、行と表示フラグは `main.py` が busy ダイアログの中で組んで渡す。
 「開いている間プールは変わらない」という前提は、アンロードボタンを足したことで崩れた
 ― が、その崩れた前提を可変の `store` を抱え込む形で埋めるのではなく、`unload_fn` と
 いう「呼ぶと降りたかどうかを返す関数」を1本持つだけにしてある
-（`store`を持たせる案はdocs/loaded_advance_unload_button_plan.md §6で検討して却下）。
+（`store`を持たせる案はで検討して却下）。
 **アンロードに成功した行はテーブルから消える**（`_remove_row`）― この表は「いま
 メモリにあるプール」の一覧で、降りた対象の実測値は何も指さない数字になるため。
 
 数値列は `ui.advance_table_dialog` の `_NumItem` / `_TABLE_STYLE` をそのまま import
-して使い、同じクラスを定義し直さない（計画§2.4）。**操作列のボタン描画
+して使い、同じクラスを定義し直さない。**操作列のボタン描画
 （`_ActionDelegate` / `_ActionSpec`）とそのアイコンキャッシュ（`_action_icon`）、
 識別子アイテム（`_IdentItem`）もプロジェクト側 `ui/advance_table_dialog.py` と共有
 している** — あちらは2ボタン（ロード/アンロード・隣接...）、こちらは1ボタン
-（アンロードのみ）で、`_ActionDelegate` はボタン本数を可変に持てるよう一般化されている
-（docs/loaded_advance_unload_button_plan.md §4.1）。
+（アンロードのみ）で、`_ActionDelegate` はボタン本数を可変に持てるよう一般化されている。
 eye セルは `ui.widgets._EyeToggle` で、クロージャは行番号ではなく `source_id` /
-`tree_id` で束縛する（ソートで行が動くため、§3.5）。eyeセルは実ウィジェット
+`tree_id` で束縛する（ソートで行が動くため）。eyeセルは実ウィジェット
 （`setCellWidget`）なので、`_build_tab` の末尾で
 `ui.widgets._keep_cell_widgets_positioned(table, 0)` をヘッダーの `sectionResized` に
 直結し、列/行境界のドラッグリサイズ中も位置を追従させている（`ui/advance_table_dialog.py`
 の操作列ボタンと同じ理由・同じ対処）。行を消しても`_keep_cell_widgets_positioned`の
-クロージャは毎回`rowCount()`を読み直すので壊れない（実測済み、同計画§3.3）。
+クロージャは毎回`rowCount()`を読み直すので壊れない（実測済み、同）。
 
-タブと要約ラベルの間には C2C（点群間距離）の帯がある（`distance_fn` が渡されたときのみ、
-docs/c2c_distance_plan.md §5.3）。対象を選んで「計算」を押すと `distance_fn(kind, ident)`
+タブと要約ラベルの間には C2C（点群間距離）の帯がある（`distance_fn` が渡されたときのみ）。
+対象を選んで「計算」を押すと `distance_fn(kind, ident)`
 を呼び、返ってきた `{(kind, ident): float | None}` を `距離(m)` 列へ書き込んで両タブを
 昇順に並べ替える。計算そのものはここでは行わない（コンストラクタで受け取った
-コールバックに委ねるだけ、計画§6）。`TreeStore` は今回も受け取らない — 可変状態を
+コールバックに委ねるだけ）。`TreeStore` は今回も受け取らない — 可変状態を
 持ち込まず、`distance_fn` という「渡すと数値の dict が返る関数」だけを持つ。
 実際の`distance_fn`（`MistApp._compute_c2c_distances`）は大きい点群を約10%に
-ストライド間引きしてから計算する（計画§12）。このダイアログは間引きの有無を意識しない —
+ストライド間引きしてから計算する。このダイアログは間引きの有無を意識しない —
 「計算」ボタンのツールチップで固定文言として案内するのみで、`distance_fn`の戻り値の
 形は変えていない。**アンロードが1件でも成功すると距離(m)列は両タブとも空に戻り、
 対象コンボも組み直される**（`_clear_c2c`）― プールの構成が変わった以上「どの時点の
-距離か」を説明できないため（docs/loaded_advance_unload_button_plan.md §3.3）。
+距離か」を説明できないため。
 
 関数一覧：
 ──────────────────────────────────────
@@ -63,7 +61,6 @@ LoadedTableDialog._remove_row        ：　identの行をテーブルと行リ�
 LoadedTableDialog._update_tab_labels ：　タブ名の件数を現在の行リストに合わせる
 LoadedTableDialog._update_summary    ：　下部の要約ラベル（件数・表示数・点数・実メモリ）を更新する
 LoadedTableDialog._make_c2c_bar      ：　下部のC2C帯（対象コンボ・計算ボタン・状態ラベル）を作る
-                          （docs/c2c_distance_plan.md §5.3）
 LoadedTableDialog._on_c2c_clicked    ：　計算ボタン押下。distance_fnを呼び結果を両タブへ書き込む
 LoadedTableDialog._apply_c2c_results ：　距離列を書き替えて昇順に並べ替える（IDはUserRoleから引く）
 LoadedTableDialog._clear_c2c         ：　アンロードで構成が変わったとき距離(m)列と対象コンボを捨てる
@@ -111,7 +108,7 @@ class LoadedTableDialog(QDialog):
         self.setWindowTitle("Advance (Loaded)")
         self._source_rows = source_rows
         self._tree_rows = tree_rows
-        # 開いた時点の値を自分の写しとして持つ（以後どちらが真かで迷わない、§4.3）
+        # 開いた時点の値を自分の写しとして持つ（以後どちらが真かで迷わない）
         self._source_visible = dict(source_visible)
         self._tree_visible = dict(tree_visible)
         self._unload_fn = unload_fn
@@ -161,7 +158,7 @@ class LoadedTableDialog(QDialog):
                 on_click=self._on_unload_clicked),
         ])
         table.setItemDelegateForColumn(_ACTION_COL, delegate)
-        self._delegates[kind] = delegate  # 行を消したあとhoverを落とすのに要る（§3.2）
+        self._delegates[kind] = delegate  # 行を消したあとhoverを落とすのに要る
 
         for row, r in enumerate(rows):
             cell = self._make_eye_cell(kind, r.ident, visible.get(r.ident, True))
@@ -184,12 +181,12 @@ class LoadedTableDialog(QDialog):
         table.resizeColumnsToContents()
         table.resizeRowsToContents()
         table.horizontalHeader().setStretchLastSection(False)
-        table.setSortingEnabled(True)  # 行を入れ終えてから立てる（Qtの定石、§4.3）
+        table.setSortingEnabled(True)  # 行を入れ終えてから立てる（Qtの定石）
         _keep_cell_widgets_positioned(table, 0)  # eyeセルをドラッグ中も追従させる
         return table
 
     def _make_eye_cell(self, kind: str, ident: int, visible: bool) -> QWidget:
-        """行左端のeye。クロージャは行番号ではなくIDで束縛する（§3.5）。"""
+        """行左端のeye。クロージャは行番号ではなくIDで束縛する。"""
         cell = QWidget()
         h = QHBoxLayout(cell)
         h.setContentsMargins(0, 0, 0, 0)
@@ -209,15 +206,15 @@ class LoadedTableDialog(QDialog):
         """操作列のアンロードボタン。
 
         実処理は `unload_fn`（＝`MistApp._on_loaded_unload_requested`）に委ねる。
-        busy・未保存個体の警告・パネル再構築・再描画はすべてそちらの既存経路に乗る
-        （docs/loaded_advance_unload_button_plan.md §4.5）。**降りたときだけ**行を消す
+        busy・未保存個体の警告・パネル再構築・再描画はすべてそちらの既存経路に乗る。
+        **降りたときだけ**行を消す
         ― 未保存の個体は `TreeStore` に拒否されて降りないため、押した＝消えた、
-        とは限らない（同計画§3.1）。
+        とは限らない（同）。
         """
         if not self._unload_fn(kind, ident):
             return                      # 警告はmain.py側が出している
         self._remove_row(kind, ident)
-        self._clear_c2c()               # プールの構成が変わった＝距離は捨てる（§3.3）
+        self._clear_c2c()               # プールの構成が変わった＝距離は捨てる
         self._update_summary()
 
     def _remove_row(self, kind: str, ident: int):
@@ -225,8 +222,8 @@ class LoadedTableDialog(QDialog):
 
         行は `Name` セルの `Qt.UserRole` から引く ― 並べ替えで行番号は動くため
         （`_apply_c2c_results` と同じ理由）。`editorEvent` の中から同期的に
-        `removeRow` してよいことは実測済み（同計画§3.1）。消したあとはデリゲートの
-        hover を落とす ― 消えた行番号に焼き付いたまま残るため（同計画§3.2）。
+        `removeRow` してよいことは実測済み（同）。消したあとはデリゲートの
+        hover を落とす ― 消えた行番号に焼き付いたまま残るため（同）。
         """
         table = self._source_table if kind == "source" else self._tree_table
         for row in range(table.rowCount()):
@@ -268,7 +265,7 @@ class LoadedTableDialog(QDialog):
             "color: red;" if total_bytes > _MEMORY_WARN_BYTES else "")
 
     # ──────────────────────────────────────
-    # C2C（点群間距離、docs/c2c_distance_plan.md §5.3）
+    # C2C（点群間距離）
     # ──────────────────────────────────────
 
     def _make_c2c_bar(self) -> QWidget:
@@ -327,7 +324,7 @@ class LoadedTableDialog(QDialog):
 
     def _apply_c2c_results(self, results: dict, target_key: tuple[str, int]):
         for kind, table in (("source", self._source_table), ("tree", self._tree_table)):
-            table.setSortingEnabled(False)          # 書き込みの前に必ず切る（§5.5の1）
+            table.setSortingEnabled(False)          # 書き込みの前に必ず切る
             for row in range(table.rowCount()):
                 ident = table.item(row, _NAME_COL).data(Qt.UserRole)
                 key = (kind, ident)
@@ -345,8 +342,8 @@ class LoadedTableDialog(QDialog):
 
         プールの構成が変わった以上「どの時点の距離か」を説明できないため捨てる。
         `main.py` も `_after_load_change` → `_invalidate_c2c` で同じ判断をしている
-        （docs/c2c_panel_metric_plan.md §1.1・§2.5）ので、放っておくと表だけが
-        古い数字を出し続けることになる（docs/loaded_advance_unload_button_plan.md §4.4）。
+        ので、放っておくと表だけが
+        古い数字を出し続けることになる。
         """
         if self._c2c_combo is None:     # distance_fnが無い＝帯を作っていない
             return

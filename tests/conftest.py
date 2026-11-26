@@ -41,7 +41,7 @@ def _make_bbox(xyz: np.ndarray) -> ps.BBox:
 def write_raw_xyz(folder: Path, source_id: int, xyz: np.ndarray):
     """raw/sources/<sid>/xyz.npy を直接書く（import_las_to_npyを経由しない合成データ用）。
 
-    `raw/` は版を持たず、インポート時に一度だけ書かれて以後不変（§2.1）。
+    `raw/` は版を持たず、インポート時に一度だけ書かれて以後不変（v3 §2.1）。
     """
     path = ps.raw_xyz_path(folder, source_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,7 +76,7 @@ def built_project(tmp_path: Path) -> BuiltProject:
 
     folder = tmp_path / "project"
     # 最初の世代（インポート直後 + 分類済みに相当）を1つ作る。
-    # すべてのオブジェクトが同じrevを参照する状態から始まる（§2.2）
+    # すべてのオブジェクトが同じrevを参照する状態から始まる（v3 §2.2）
     rev = ps.new_rev_id(None)
 
     source_xyz = {1: xyz1, 2: xyz2}

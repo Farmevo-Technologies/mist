@@ -150,14 +150,14 @@ def test_import_empty_las(tmp_path, empty_cat):
 
 
 # ──────────────────────────────────────
-# 中断したインポートのやり直し（§10.1）
+# 中断したインポートのやり直し（v3 §10.1）
 # ──────────────────────────────────────
 
 def test_import_reclaims_raw_of_a_sid_absent_from_the_catalog(las_file, tmp_path, empty_cat):
     """目録に載っていないsidの raw/ は、これから使うIDとして回収してから書き直す。
 
     中断したインポートでは目録がコミットされておらず next_source_id も進んでいないため、
-    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（§5.3）なので、
+    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（v3 §5.3）なので、
     回収しないとユーザーが手で消すまでやり直しが必ず失敗する。
     """
     path, xyz = las_file
@@ -174,8 +174,7 @@ def test_import_reclaims_raw_of_a_sid_absent_from_the_catalog(las_file, tmp_path
 
 
 def test_import_las_into_legacy_project(las_file, built_project):
-    """大文字（`raw/Sources`）で作られた既存プロジェクトへのインポートは大文字側に入る
-    （docs/lowercase_pool_dirs_plan.md §7.2 テスト5）。
+    """大文字（`raw/Sources`）で作られた既存プロジェクトへのインポートは大文字側に入る。
     """
     path, xyz = las_file
     folder = built_project.folder
@@ -185,12 +184,12 @@ def test_import_las_into_legacy_project(las_file, built_project):
 
     assert result["n_points"] == len(xyz)
     assert (folder / "raw" / "Sources" / "0003" / "xyz.npy").exists()
-    # `raw/` 直下に新しい綴りのディレクトリが増えていないこと（実名で確認、§7.2）
+    # `raw/` 直下に新しい綴りのディレクトリが増えていないこと（実名で確認）
     assert {p.name for p in (folder / "raw").iterdir()} == {"Sources"}
 
 
 def test_import_never_deletes_raw_of_a_sid_in_the_catalog(las_file, tmp_path, built_project):
-    """目録に載っているsidの raw/ は、いかなる場合も削除しない（§10.1）。"""
+    """目録に載っているsidの raw/ は、いかなる場合も削除しない（v3 §10.1）。"""
     path, _ = las_file
     folder = built_project.folder
     raw_path = ps.raw_xyz_path(folder, 1)  # 目録に載っているソース

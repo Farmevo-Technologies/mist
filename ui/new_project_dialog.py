@@ -1,7 +1,7 @@
 """
 new_project_dialog.py
 ======================
-「New Project」で作成先のフォルダを決めるダイアログ（docs/project_open_close_plan.md §11）。
+「New Project」で作成先のフォルダを決めるダイアログ。
 
 プロジェクト名（フォルダ名になる）と作成先の場所を1画面で入力させる。実際の
 `mkdir` はこのダイアログの責務ではなく、呼び出し側（`MistApp._on_new_project`）が
@@ -84,7 +84,7 @@ class NewProjectDialog(QDialog):
         return Path(self._location_edit.text()) / self._name_edit.text().strip()
 
     def accept(self):
-        """OK押下時の検証。不正な名前なら閉じずに警告する（§11）。"""
+        """OK押下時の検証。不正な名前なら閉じずに警告する。"""
         name = self._name_edit.text().strip()
         if not ps.is_valid_project_name(name):
             QMessageBox.warning(

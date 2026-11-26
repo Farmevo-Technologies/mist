@@ -1,7 +1,7 @@
 """
 test_text_match.py
 ====================
-core/text_match.py（GUI非依存の名前検索ロジック、docs/advance_search_plan.md §7）のテスト。
+core/text_match.py（GUI非依存の名前検索ロジック）のテスト。
 """
 
 from __future__ import annotations

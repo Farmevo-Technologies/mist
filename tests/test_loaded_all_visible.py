@@ -1,5 +1,4 @@
-"""MistApp._on_all_visible がパネルを作り直さないことの確認
-（docs/loaded_all_eye_refresh_plan.md §6）。
+"""MistApp._on_all_visible がパネルを作り直さないことの確認。
 
 偽ストア・偽パネルで `MistApp._on_all_visible` を単体で呼ぶだけなので、GUI/GLは一切起動しない
 （tests/test_scene_flush.py と同じ考え方）。
@@ -58,7 +57,7 @@ def test_all_visible_writes_every_loaded_pool():
 
 
 def test_all_visible_does_not_rebuild_panels():
-    """作り直すと列幅が一瞬変わる（§2.2）。行のeyeはビュー側が直すので再構築は不要。"""
+    """作り直すと列幅が一瞬変わる。行のeyeはビュー側が直すので再構築は不要。"""
     app = _make_app()
     main.MistApp._on_all_visible(app, True)
     assert "refresh_source_panel" not in type(app).calls

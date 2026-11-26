@@ -1,7 +1,7 @@
-"""ui/adjacent_load_dialog.py の行遮断理由の確認（docs/adjacent_skip_empty_plan.md §6.1）。
+"""ui/adjacent_load_dialog.py の行遮断理由の確認。
 
 `_row_block_reason` は `Qt` すら使わないモジュール関数で、`QApplication` を立てずに
-呼び出せる（tests/test_adjacent_group_check.py と同じ立ち位置）。
+呼び出せる。
 """
 
 from __future__ import annotations

@@ -2,7 +2,7 @@
 panel_metrics.py
 ================
 右パネル（プロジェクト／ロード済み）の行の右端に出す値を、プロパティ名 → 値の
-辞書に畳むGUI非依存の純関数（docs/panel_metric_column_plan.md §4.1）。
+辞書に畳むGUI非依存の純関数。
 
 Qt も core.tree_store.TreeStore も import しない（`tests/` の「core/ のみを
 ユニットテストする」方針に載せるため）。未分類%の式はここでは書き直さない ―
@@ -11,7 +11,7 @@ Qt も core.tree_store.TreeStore も import しない（`tests/` の「core/ の
 点数の整形は core.format_utils.format_point_count を使う。
 
 距離（C2C）だけは目録でもプールでもなく、ロード済みAdvanceのC2C計算の結果を
-呼び出し側（main.py）が控えたものをそのまま受け取る（docs/c2c_panel_metric_plan.md）。
+呼び出し側（main.py）が控えたものをそのまま受け取る。
 
 関数一覧：
 ──────────────────────────────────────
@@ -20,14 +20,12 @@ catalog_source_metrics  ：　目録のSourceEntry群からprog/points/unassigne
 catalog_tree_metrics    ：　目録のTreeEntry群からpointsを組む（prog/unassignedはNone）
 pool_metrics            ：　ロード済みプールの実測点数からpointsを組む
                           （unclassified_pctを渡したときだけprogにも値が入る。
-                          distancesを渡したときだけdistanceキーが入る、
-                          docs/c2c_panel_metric_plan.md §4.1）
+                          distancesを渡したときだけdistanceキーが入る）
 loaded_metrics          ：　ロード済みパネルの⇅候補。直近のC2C結果があるときだけ
-                          「距離」を末尾に足す（docs/c2c_panel_metric_plan.md §4.1）
+                          「距離」を末尾に足す
 format_metric           ：　値を列見出し・行に出す文字列へ整形する（"12.3%" / "5.2M pt" / "対象" / ""）
 sorted_ids              ：　行の並び順（旧RightPanel._sorted_ids。プロジェクト/ロード済み
-                          計4箇所の呼び出しで共有するためここへ移設、
-                          docs/project_panel_treeview_plan.md §4.5）
+                          計4箇所の呼び出しで共有するためここへ移設）
 """
 
 from __future__ import annotations
@@ -78,8 +76,8 @@ DISTANCE_METRIC = MetricSpec(
 
 
 def loaded_metrics(distance_available: bool) -> tuple[MetricSpec, ...]:
-    """ロード済みパネルの候補。直近のC2C結果があるときだけ末尾に「距離」を足す
-    （docs/c2c_panel_metric_plan.md §4.1）。LOADED_METRICS自体は常に2件のまま。"""
+    """ロード済みパネルの候補。直近のC2C結果があるときだけ末尾に「距離」を足す。
+    LOADED_METRICS自体は常に2件のまま。"""
     return LOADED_METRICS + (DISTANCE_METRIC,) if distance_available else LOADED_METRICS
 
 
@@ -94,7 +92,7 @@ def metric_spec(specs: tuple[MetricSpec, ...], key: str) -> MetricSpec:
 def catalog_source_metrics(cat: Catalog,
                             unclassified_pct: dict[int, float],
                             ) -> dict[int, dict[str, float | int | None]]:
-    """目録の全ソースについて prog/points/unassigned を組む（未ロードも同じ情報量、§4.1）。"""
+    """目録の全ソースについて prog/points/unassigned を組む（未ロードも同じ情報量）。"""
     return {
         sid: {
             METRIC_PROG: unclassified_pct.get(sid),
@@ -127,8 +125,8 @@ def pool_metrics(pool_lens: dict[int, int],
     unclassified_pct を渡したときだけ prog にも値が入る（ロード済みSourceパネル用）。
     渡さなければ prog は None（ロード済みTreeパネル用。個体はProg.を持たない）。
 
-    distances を渡したときだけ distance キーが入る（直近のC2C計算結果、
-    docs/c2c_panel_metric_plan.md §4.1）。渡さなければ "distance" キー自体を
+    distances を渡したときだけ distance キーが入る（直近のC2C計算結果）。
+    渡さなければ "distance" キー自体を
     入れない ―― 未計算なら候補にも値にもならないことをこの型で表す。
     target_ident に一致する ident には DISTANCE_TARGET（対象の番兵）を入れ、
     distances に無い ident（0点プールなど、測れなかった行）には None を入れる。
@@ -150,11 +148,11 @@ def pool_metrics(pool_lens: dict[int, int],
 def format_metric(key: str, value: float | int | None) -> str:
     """値を列見出し・行に表示する文字列へ整形する。
 
-    None → ""（値の無い行にも空文字のラベルは置くこと、呼び出し側の役割 §4.6の2）。
+    None → ""（値の無い行にも空文字のラベルは置くこと、呼び出し側の役割）。
     prog は 0 なら "Done"、それ以外は "12.3%"。points/unassigned は
     core.format_utils.format_point_count で "5.2M pt" 形式にする。distance は
-    対象の番兵なら "対象"、それ以外は "12.345 m"（Advanceテーブルと同じ3桁、
-    docs/c2c_panel_metric_plan.md §4.1）。未知のキーは "" 。
+    対象の番兵なら "対象"、それ以外は "12.345 m"（Advanceテーブルと同じ3桁）。
+    未知のキーは "" 。
     """
     if value is None:
         return ""
@@ -172,10 +170,10 @@ def sorted_ids(display_names: dict[int, str],
                 metric_key: str, sort_field: str, ascending: bool) -> list[int]:
     """行の並び順。`metric`指定でも、そのフォルダが選択中のプロパティの値を
     1件も持たないとき（Prog.のTreeなど）は名前順のまま向きだけ従う
-    （docs/panel_metric_column_plan.md §1、両パネル4箇所の呼び出しで共通化）。
+    （両パネル4箇所の呼び出しで共通化）。
 
-    値がある行と無い行が混ざるとき（距離：0点プールは値なし、
-    docs/c2c_panel_metric_plan.md §4.2）、値の無い行は昇順・降順どちらでも
+    値がある行と無い行が混ざるとき（距離：0点プールは値なし）、
+    値の無い行は昇順・降順どちらでも
     末尾に固定し、その中は名前順にする ―― 測れなかった行が「いちばん近い」
     位置に紛れて誤読されるのを防ぐ。既存のプロパティ（全行が値なし／全行が
     値あり）ではこの分岐を通っても結果は変わらない。

@@ -3,44 +3,43 @@ project_tree.py
 ================
 プロジェクトパネルの本体（Source/Treeの2フォルダ＋行）を1つの `QTreeView` で描く
 （行ウィジェットの `QScrollArea` 方式から置き換え、2202行で6.4秒→数十ms
-（Linuxでの計測は7ms、Windows実機は§10参照）、docs/project_panel_treeview_plan.md）。
+（Linuxでの計測は7ms、Windows実機は参照））。
 
 `ProjectTreeView` は自分のデータ（直近の names/metrics/loaded 引数）・並び順・
 表示プロパティ（⇅で選ぶ値）・展開状態・選択・スクロール位置を全部自分で持つ。
 `ui/right_panel.py` はグループ見出し（`_GroupHeader`、Advance/⇅ボタン）とシグナルの
-中継だけを行う（§4.1・§4.2）。
+中継だけを行う。
 
 モデルは `QStandardItemModel`（2列: 名前 / 値）。Source・Treeはトップレベルの2項目
 （「フォルダ」）、その子が実際の行。並び替えは `core.panel_metrics.sorted_ids` に
-Python側で任せ、`QSortFilterProxyModel` も `view.setSortingEnabled` も使わない
-（§1.2）。ソートの矢印は `QHeaderView` の標準インジケータ（`setSortIndicator`）を
+Python側で任せ、`QSortFilterProxyModel` も `view.setSortingEnabled` も使わない。
+ソートの矢印は `QHeaderView` の標準インジケータ（`setSortIndicator`）を
 自分で呼んで表示するだけで、クリックでの自動並べ替えには使わない。
 
 行数が変わるたび（ロード/アンロード・個体作成・改名・プロパティ切替・ヘッダー
 クリック）に `refresh()` でモデルを作り直す。フォルダ項目は**モデルに挿す前に
-子を全部 `appendRow` する**（§4.7の1。逆順だと1行ごとにシグナルが飛び、7msが
+子を全部 `appendRow` する**（逆順だと1行ごとにシグナルが飛び、7msが
 出ない）。作り直しをまたいで、フォルダの展開状態・選択中の行・スクロール位置を
-保つ（§4.7の6・7）。
+保つ（7）。
 
 ロード状態のドットは `__init__` で作った `QIcon` 2枚（緑/グレー）を子行の
 `DecorationRole` に載せるだけで、行ごとの `setStyleSheet` は1回も呼ばない。
 フォルダ行の三角（▾/▸）は `_FolderArrowDelegate` が左端の固定幅ガターに描く
 （アイコン→三角→名前ではなく、三角→アイコン→名前の順にするため）。`expanded`/
-`collapsed` シグナルは三角の状態そのものではなく再描画のトリガーとして使う
-（§1.5）。
+`collapsed` シグナルは三角の状態そのものではなく再描画のトリガーとして使う。
 
 個体の改名は名前セル（Treeの行のみ編集可）のダブルクリック／右クリックメニューの
 「名前を変更」（`edit_tree_name`）から `QTreeView` 標準のインライン編集で行う。
 確定は `model.itemChanged` を拾うが、**モデルを作り直している最中
-（`_building` フラグ）は無視する**（§4.7の3。忘れると作り直しのたびに全個体が
+（`_building` フラグ）は無視する**（忘れると作り直しのたびに全個体が
 改名扱いになる）。確定シグナル（`sig_tree_renamed`）は `QTimer.singleShot(0, ...)`
-でイベントループに戻してから出す（§4.7の4。呼び出し側がその場でパネルを作り直す
+でイベントループに戻してから出す（呼び出し側がその場でパネルを作り直す
 ため、`itemChanged` の処理中に再入させないための遅延）。
 
 右クリックメニューの組み立て（項目・順序・出す条件）は `ui/right_panel.py` の
 `_show_load_menu` にそのまま残す。ここでは行の識別（フォルダかどうか・
 source/tree・id・ロード状態）と、メニューを出す前にその行を選択状態にする
-（§1.3）ところまでを担当し、`sig_context_menu_requested` で右パネルへ委譲する。
+ところまでを担当し、`sig_context_menu_requested` で右パネルへ委譲する。
 
 クラス一覧：
 ──────────────────────────────────────
@@ -87,7 +86,7 @@ from PyQt5.QtWidgets import QHeaderView, QStyledItemDelegate, QStyleOptionViewIt
 from core.panel_metrics import PROJECT_METRICS, format_metric, metric_spec, sorted_ids
 from ui.widgets import _load_svg_icon
 
-_ITEM_INDENT = 14   # ui/right_panel.py の _ITEM_INDENT と同じ値（子行の字下げ、§1.5）
+_ITEM_INDENT = 14   # ui/right_panel.py の _ITEM_INDENT と同じ値（子行の字下げ）
 
 _ROLE_KIND = Qt.UserRole + 1       # "source" / "tree" / _KIND_FOLDER
 _ROLE_IDENT = Qt.UserRole + 2      # source_id / tree_id（フォルダ項目には無い）
@@ -116,7 +115,7 @@ QHeaderView::section:last, QHeaderView::section:only-one { border-right: none; }
 class _FolderArrowDelegate(QStyledItemDelegate):
     """フォルダ行だけ、三角（▾/▸）を左端の_ITEM_INDENT幅ガターに描いてから
     super().paint()する。ガターぶんの背景も_FOLDER_BGで塗る（setRootIsDecorated(False)
-    の理由と同じく、ネイティブの余白が_FOLDER_BGの外に出ないようにするため、§1.5）。"""
+    の理由と同じく、ネイティブの余白が_FOLDER_BGの外に出ないようにするため）。"""
 
     def paint(self, painter, option, index):
         if index.data(_ROLE_KIND) != _KIND_FOLDER or index.column() != 0:
@@ -175,8 +174,8 @@ class ProjectTreeView(QTreeView):
         model.itemChanged.connect(self._on_item_changed)
         self.setModel(model)
 
-        self.setUniformRowHeights(True)        # 行高を一定にして描画を軽くする（§3.3）
-        self.setRootIsDecorated(False)         # 三角はdelegateが左端ガターに描く（§1.5）
+        self.setUniformRowHeights(True)        # 行高を一定にして描画を軽くする
+        self.setRootIsDecorated(False)         # 三角はdelegateが左端ガターに描く
         self.setIndentation(_ITEM_INDENT)      # 子行の字下げは現行と同じ14px
         self.setSelectionMode(QTreeView.SingleSelection)
         self.setSelectionBehavior(QTreeView.SelectRows)
@@ -187,7 +186,7 @@ class ProjectTreeView(QTreeView):
 
         header = self.header()
         header.setSectionResizeMode(0, QHeaderView.Stretch)
-        header.setSectionResizeMode(1, QHeaderView.Interactive)   # ResizeToContentsは§4.7の5で禁止
+        header.setSectionResizeMode(1, QHeaderView.Interactive)   # ResizeToContentsはで禁止
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.setStretchLastSection(False)
@@ -266,7 +265,7 @@ class ProjectTreeView(QTreeView):
         self.edit(index)
 
     def refresh(self):
-        """モデルを作り直す。展開状態・選択中の行・スクロール位置を保つ（§4.7の6・7）。"""
+        """モデルを作り直す。展開状態・選択中の行・スクロール位置を保つ（7）。"""
         self._building = True
         try:
             model = self.model()
@@ -289,10 +288,10 @@ class ProjectTreeView(QTreeView):
             src_names, src_metrics, src_loaded = self._source_args or ({}, {}, {})
             tree_names, tree_metrics, tree_loaded = self._tree_args or ({}, {}, {})
             # Path(name).stemと同じ結果を、2202件規模でも軽いos.path.splitextで求める
-            # （§3.3の計測で2202行の描画時間の1/4近くをPathオブジェクト構築が占めていた）
+            # （計測では2202行の描画時間の1/4近くをPathオブジェクト構築が占めていた）
             src_display = {sid: os.path.splitext(name)[0] for sid, name in src_names.items()}
 
-            # フォルダ項目はモデルに挿す前に子を全部appendRowする（§4.7の1）
+            # フォルダ項目はモデルに挿す前に子を全部appendRowする
             src_folder, src_count = self._build_folder(
                 "source", "Source", self._source_icon,
                 src_display, src_metrics, src_loaded, self._source_name_items)
@@ -312,9 +311,9 @@ class ProjectTreeView(QTreeView):
                 Qt.AscendingOrder if self._sort_ascending else Qt.DescendingOrder)
 
             self._restore_selection(sel)
-            self.resizeColumnToContents(1)   # モデルを作り終えてから1回だけ（§4.7の5）
+            self.resizeColumnToContents(1)   # モデルを作り終えてから1回だけ
 
-            self.updateGeometries()           # setValueの前にレイアウトを確定させる（§4.7の7）
+            self.updateGeometries()           # setValueの前にレイアウトを確定させる
             self.verticalScrollBar().setValue(scroll_val)
         finally:
             self._building = False
@@ -390,7 +389,7 @@ class ProjectTreeView(QTreeView):
 
     def _on_row_clicked(self, index):
         """フォルダ行はどこをクリックしても開閉する（`setExpandsOnDoubleClick(False)`なので
-        ダブルクリックは個体の改名だけに効く、§4.7の8）。"""
+        ダブルクリックは個体の改名だけに効く）。"""
         item = self.model().itemFromIndex(index.siblingAtColumn(0))
         if item is None or item.data(_ROLE_KIND) != _KIND_FOLDER:
             return
@@ -423,7 +422,7 @@ class ProjectTreeView(QTreeView):
 
     def _on_context_menu(self, pos):
         """行の右クリック。その行を選択状態にしてから`sig_context_menu_requested`を出す
-        （§1.3。メニュー自体の組み立てはRightPanel._show_load_menuに任せる）。"""
+        （メニュー自体の組み立てはRightPanel._show_load_menuに任せる）。"""
         index = self.indexAt(pos)
         if not index.isValid():
             return
@@ -441,7 +440,7 @@ class ProjectTreeView(QTreeView):
 
     def _on_item_changed(self, item: QStandardItem):
         """個体名セルの編集確定。モデルを作り直している最中（`_building`）は無視する
-        （§4.7の3。忘れると作り直しのたびに全個体ぶんのsig_tree_renamedが飛ぶ）。"""
+        （忘れると作り直しのたびに全個体ぶんのsig_tree_renamedが飛ぶ）。"""
         if self._building:
             return
         if item.column() != 0 or item.data(_ROLE_KIND) != "tree":
@@ -458,5 +457,5 @@ class ProjectTreeView(QTreeView):
             return
         item.setData(new_name, _ROLE_OLD_NAME)
         item.setToolTip(new_name)
-        # イベントループに戻してから出す（§4.7の4。呼び出し側がここでパネルを作り直すため）
+        # イベントループに戻してから出す（呼び出し側がここでパネルを作り直すため）
         QTimer.singleShot(0, lambda tid=tree_id, name=new_name: self.sig_tree_renamed.emit(tid, name))

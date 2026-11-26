@@ -1,7 +1,7 @@
 """raw/ と data/ の npy 読み書きに関するテスト（docs/developer_guide.md §2.4, §4.3, §7.1）。
 
-パス解決は必ず目録（Catalog）経由で行う（§4.3）。ここではその解決結果が
-実際に書いたファイルを指していること、dtype が §2.4 の表どおりであること、
+パス解決は必ず目録（Catalog）経由で行う（v3 §4.3）。ここではその解決結果が
+実際に書いたファイルを指していること、dtype が v3 §2.4 の表どおりであること、
 書き出し時の並び順の約束（source_id 昇順）を確認する。
 """
 
@@ -32,12 +32,12 @@ def test_raw_path_uses_zero_padded_4digit_id(built_project):
 
 
 def test_id_dirname_widens_beyond_4_digits(tmp_path):
-    # ID が9999を超えても切り捨てられず、桁が自然に増える（§2.3）
+    # ID が9999を超えても切り捨てられず、桁が自然に増える（v3 §2.3）
     assert ps.raw_xyz_path(tmp_path, 12345).parent.name == "12345"
 
 
 def test_version_dir_is_the_ref_not_the_current_rev(built_project):
-    """パスの <rev> は「その版が書かれた世代」であって、現在の世代ではない（§2.2）。"""
+    """パスの <rev> は「その版が書かれた世代」であって、現在の世代ではない（v3 §2.2）。"""
     folder = built_project.folder
     old_rev = built_project.meta.rev
 
@@ -73,7 +73,7 @@ def test_tree_roundtrip_and_dtype(built_project):
 
 
 def test_tree_arrays_are_sorted_by_source_id_ascending_on_write(tmp_path):
-    # source_idが降順(2,1,2,1)で渡されても、書き出し後は昇順にグルーピングされる（§7.1末尾）
+    # source_idが降順(2,1,2,1)で渡されても、書き出し後は昇順にグルーピングされる（v3 §7.1末尾）
     xyz = np.arange(12, dtype=np.float64).reshape(4, 3)
     source_id_arr = np.array([2, 1, 2, 1], dtype=np.uint16)
     local_id_arr = np.array([10, 20, 11, 21], dtype=np.int32)

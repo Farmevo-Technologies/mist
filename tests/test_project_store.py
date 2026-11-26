@@ -4,7 +4,7 @@ test_project_store.py
 core/project_store.py（docs/developer_guide.md, json_version: 3）のテスト。
 
 永続層だけを対象とし、`TreeStore` には依存しない。`_save()` は
-`TreeStore.save()` が行う手順（設計書 §5.2）をテスト用に模したものであり、
+`TreeStore.save()` が行う手順（v3 §5.2）をテスト用に模したものであり、
 project_store の公開APIではない。`TreeStore` 側から見た保存の検証は
 tests/test_tree_store.py が行う。
 """
@@ -15,7 +15,6 @@ import json
 import os
 from pathlib import Path
 
-import laspy
 import numpy as np
 import pytest
 
@@ -23,7 +22,7 @@ from core import project_store as ps
 
 
 # ──────────────────────────────────────
-# テスト用の組み立てヘルパー（TreeStore.save/openの手順を模す、§5.2/§6.1）
+# テスト用の組み立てヘルパー（TreeStore.save/openの手順を模す、v3 §5.2/§6.1）
 # ──────────────────────────────────────
 
 def _bbox(xyz: np.ndarray) -> ps.BBox:
@@ -80,7 +79,7 @@ def _save(folder: Path, cat: ps.Catalog, *,
           dirty_trees: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
           pending: dict[int, list[tuple[np.ndarray, int]]] | None = None,
           run_gc: bool = True) -> ps.Catalog:
-    """§5.2の保存手順を模す。dirty_treesは{tid: (xyz,source_id,local_id)}、
+    """v3 §5.2の保存手順を模す。dirty_treesは{tid: (xyz,source_id,local_id)}、
     pendingは{source_id: [(local_id配列, new_tree_id), ...]}。両方空なら何もしない。
     """
     dirty_trees = dirty_trees or {}
@@ -434,96 +433,6 @@ def test_check_refs_detects_missing_file(tmp_path):
 
 
 # ──────────────────────────────────────
-# LASインポート
-# ──────────────────────────────────────
-
-def _write_synthetic_las(path: Path, xyz: np.ndarray):
-    header = laspy.LasHeader(point_format=3, version="1.2")
-    header.offsets = xyz.min(axis=0)
-    header.scales = [0.001, 0.001, 0.001]
-    las = laspy.LasData(header)
-    las.x = xyz[:, 0]
-    las.y = xyz[:, 1]
-    las.z = xyz[:, 2]
-    las.write(str(path))
-
-
-def test_import_las_to_npy_writes_raw_and_data(tmp_path):
-    rng = np.random.default_rng(7)
-    xyz = rng.random((25, 3)) * 50 + 5
-
-    las_path = tmp_path / "import_me.las"
-    _write_synthetic_las(las_path, xyz)
-
-    folder = tmp_path / "project"
-    rev = ps.new_rev_id(None)
-    progress_calls = []
-    result = ps.import_las_to_npy(
-        las_path, folder, ps.empty_catalog(rev), source_id=1, rev=rev,
-        on_progress=lambda done, total: progress_calls.append((done, total)),
-    )
-
-    assert result["n_points"] == 25
-    lo, hi = result["bbox"]
-    assert all(a <= b for a, b in zip(lo, hi))
-    assert progress_calls  # 進捗コールバックが呼ばれている
-    assert progress_calls[-1] == (25, 25)
-
-    raw_xyz = ps.load_source_xyz(folder, 1)
-    assert raw_xyz.shape == (25, 3)
-    assert raw_xyz.dtype == np.float64
-    # laspyのスケール量子化を通っているため、許容誤差付きで比較する
-    np.testing.assert_allclose(np.sort(raw_xyz[:, 0]), np.sort(xyz[:, 0]), atol=1e-2)
-
-    assignment_path = ps._source_data_dir(folder, 1, rev) / "assignment.npy"
-    assignment = np.load(assignment_path)
-    assert assignment.shape == (25,)
-    assert assignment.dtype == np.int32
-    assert np.all(assignment == 0)
-
-
-def test_import_las_to_npy_refuses_to_overwrite_raw_of_a_catalogued_source(tmp_path):
-    """目録に載っているソースの raw/ は上書きも削除もしない（§10.1）。"""
-    folder, cat, _ = _make_synthetic_project(tmp_path)
-    rng = np.random.default_rng(3)
-    las_path = tmp_path / "a.las"
-    _write_synthetic_las(las_path, rng.random((5, 3)) * 10)
-
-    before = ps.raw_xyz_path(folder, 1).read_bytes()
-    with pytest.raises(FileExistsError):
-        ps.import_las_to_npy(las_path, folder, cat, source_id=1, rev=ps.new_rev_id(cat.rev))
-    assert ps.raw_xyz_path(folder, 1).read_bytes() == before
-
-
-def test_import_las_to_npy_retries_after_an_interrupted_import(tmp_path):
-    """目録をコミットせずにインポートした直後、同じsidで再インポートできる（§10.1）。
-
-    中断したインポートでは目録が変わっていないので next_source_id も同じsidを返す。
-    そのsidは現在の目録に存在しないため、残骸を回収してから書き直す。
-    """
-    rng = np.random.default_rng(11)
-    xyz = rng.random((12, 3)) * 10
-    las_path = tmp_path / "a.las"
-    _write_synthetic_las(las_path, xyz)
-
-    folder = tmp_path / "project"
-    cat = ps.empty_catalog(ps.new_rev_id(None))
-
-    # 1回目：ファイルは書かれたが、目録はコミットされていない（＝中断した想定）
-    ps.import_las_to_npy(las_path, folder, cat, source_id=1, rev=ps.new_rev_id(cat.rev))
-    assert ps.raw_xyz_path(folder, 1).exists()
-    assert 1 not in cat.sources  # 目録は変わっていない
-
-    # 2回目：同じsidでやり直せる
-    rev2 = ps.new_rev_id(cat.rev)
-    result = ps.import_las_to_npy(las_path, folder, cat, source_id=1, rev=rev2)
-    assert result["n_points"] == 12
-    np.testing.assert_allclose(
-        np.sort(ps.load_source_xyz(folder, 1)[:, 0]), np.sort(xyz[:, 0]), atol=1e-2)
-    assert np.all(np.load(ps._source_data_dir(folder, 1, rev2) / "assignment.npy") == 0)
-
-
-# ──────────────────────────────────────
 # 目録のオブジェクトキー
 # ──────────────────────────────────────
 
@@ -571,7 +480,7 @@ def test_write_tree_arrays_rejects_mismatched_lengths(tmp_path):
 
 
 # ──────────────────────────────────────
-# find_latest_rev（§6.3: project.json を失った場合の再構成）
+# find_latest_rev（v3 §6.3: project.json を失った場合の再構成）
 # ──────────────────────────────────────
 
 def test_find_latest_rev_returns_highest_sequence_number(tmp_path):
@@ -584,7 +493,7 @@ def test_find_latest_rev_returns_highest_sequence_number(tmp_path):
 
     assert ps.find_latest_rev(folder) == cat3.rev
     assert cat3.rev.split("-")[0] == "000003"
-    # その目録の parent が1つ前の世代になる（§6.3）
+    # その目録の parent が1つ前の世代になる（v3 §6.3）
     assert ps.load_catalog(folder, cat3.rev).parent == cat2.rev
 
 
@@ -605,7 +514,7 @@ def test_find_latest_rev_returns_none_without_revs(tmp_path):
 
 
 def test_pointer_can_be_regenerated_from_the_latest_catalog(tmp_path):
-    """project.json を失っても、連番最大の目録から等価なポインタを作り直せる（§6.3）。"""
+    """project.json を失っても、連番最大の目録から等価なポインタを作り直せる（v3 §6.3）。"""
     folder, cat, _ = _make_synthetic_project(tmp_path)
     cat2 = _save(folder, cat, pending={1: [(np.array([0], dtype=np.int32), 1)]})
     before = ps.load_pointer(folder)
@@ -622,7 +531,7 @@ def test_pointer_can_be_regenerated_from_the_latest_catalog(tmp_path):
 
 
 # ──────────────────────────────────────
-# 保存しないもの（§4.2）
+# 保存しないもの（v3 §4.2）
 # ──────────────────────────────────────
 
 def test_colors_and_view_state_are_not_persisted(tmp_path):
@@ -636,7 +545,7 @@ def test_colors_and_view_state_are_not_persisted(tmp_path):
 
 
 # ──────────────────────────────────────
-# looks_like_project（docs/project_open_close_plan.md §4.1/§7）
+# looks_like_project
 # ──────────────────────────────────────
 
 def test_looks_like_project_false_for_nonexistent_path(tmp_path):
@@ -655,7 +564,7 @@ def test_looks_like_project_true_for_a_real_project(tmp_path):
 
 
 def test_looks_like_project_true_when_only_project_json_is_missing(tmp_path):
-    """project.json だけを消したフォルダ → True（revs/に目録が残っている＝§6.3の復旧対象）。"""
+    """project.json だけを消したフォルダ → True（revs/に目録が残っている＝v3 §6.3の復旧対象）。"""
     folder, _cat, _raw = _make_synthetic_project(tmp_path)
     (folder / ps.PROJECT_JSON_NAME).unlink()
     assert ps.looks_like_project(folder) is True
@@ -692,7 +601,7 @@ def test_looks_like_project_false_for_folder_with_only_a_las_file(tmp_path):
 
 
 def test_looks_like_project_true_for_old_format_project(tmp_path):
-    """json_version: 2 の project.json があるフォルダ → True（形式は見ない、§3.5）。"""
+    """json_version: 2 の project.json があるフォルダ → True（形式は見ない）。"""
     folder = tmp_path / "project"
     _write_pointer_json(folder, {"json_version": 2, "next_source_id": 1, "next_tree_id": 1,
                                   "sources": {}, "trees": {}})
@@ -700,7 +609,7 @@ def test_looks_like_project_true_for_old_format_project(tmp_path):
 
 
 # ──────────────────────────────────────
-# is_valid_project_name（docs/project_open_close_plan.md §11）
+# is_valid_project_name
 # ──────────────────────────────────────
 
 def test_is_valid_project_name_accepts_an_ordinary_name():
@@ -739,7 +648,7 @@ def test_is_valid_project_name_rejects_control_characters():
 
 
 # ──────────────────────────────────────
-# ディレクトリ名の綴りの後方互換（docs/lowercase_pool_dirs_plan.md §7.2）
+# ディレクトリ名の綴りの後方互換
 # ──────────────────────────────────────
 
 def _rename_to_legacy(folder: Path) -> None:
@@ -761,7 +670,7 @@ def _case_sensitive(tmp_path: Path) -> bool:
 
 
 def test_new_project_creates_lowercase_dirs(tmp_path):
-    """新規プロジェクトはディスク上に小文字のディレクトリを作る（実名で確かめる、§7.2）。"""
+    """新規プロジェクトはディスク上に小文字のディレクトリを作る（実名で確かめる）。"""
     folder, cat, _ = _make_synthetic_project(tmp_path)
     assert {p.name for p in (folder / "data").iterdir()} == {"sources", "trees"}
     assert {p.name for p in (folder / "raw").iterdir()} == {"sources"}
@@ -791,7 +700,7 @@ def test_legacy_uppercase_project_is_readable(tmp_path):
 
 
 def test_saving_into_legacy_project_stays_uppercase(tmp_path):
-    """大文字の既存プロジェクトへ保存しても、小文字のディレクトリは増えない（§3.2）。"""
+    """大文字の既存プロジェクトへ保存しても、小文字のディレクトリは増えない。"""
     folder, cat, raw = _make_synthetic_project(tmp_path)
     _rename_to_legacy(folder)
 
@@ -804,7 +713,7 @@ def test_saving_into_legacy_project_stays_uppercase(tmp_path):
 
 
 def test_garbage_collection_works_on_legacy_project(tmp_path):
-    """大文字の既存プロジェクトでもゴミ回収が働く（§2.4の直し忘れを捕まえる）。"""
+    """大文字の既存プロジェクトでもゴミ回収が働く（パス判定の直し忘れを捕まえる）。"""
     folder, cat0, raw = _make_synthetic_project(tmp_path)
     _rename_to_legacy(folder)
     xyz1, sid1, lid1 = raw["tree_arrays"][1]

@@ -2,8 +2,7 @@
 test_tree_store_height_edit.py
 ===============================
 core/tree_store.py: visible_indices_ignoring_height() と visible_pool_z_bounds()（Height Clipの
-下部バーでEdit中に範囲外を暗く描き、全内/全外を短絡するための読み取り専用API、
-docs/height_clip_bottom_bar_plan.md §4.3/§5.6、docs/height_clip_edit_polish_plan.md §4.4.1）。
+下部バーでEdit中に範囲外を暗く描き、全内/全外を短絡するための読み取り専用API）。
 """
 
 from __future__ import annotations
@@ -90,7 +89,7 @@ def test_ignoring_height_no_stale_results_after_unload(built_project):
 
 
 # ──────────────────────────────────────
-# visible_pool_z_bounds（docs/height_clip_edit_polish_plan.md §4.4.1）
+# visible_pool_z_bounds
 # ──────────────────────────────────────
 
 
