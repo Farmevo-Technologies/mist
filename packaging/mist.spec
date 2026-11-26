@@ -47,10 +47,11 @@ a = Analysis(
     [str(ROOT / "main.py")],
     pathex=[str(ROOT)],
     datas=[
-        # ui/widgets.py・ui/left_panel.py は <ui の親>/assets を、main.py は <main の隣>/icon.png を
-        # 読む。_internal/ 直下に同じ並びで置けばコードは開発時と同じパスで動く
+        # ui/widgets.py・ui/left_panel.py は <ui の親>/assets を、ui/startup_splash.py は
+        # <ui の親>/fig/icon.png を読む。_internal/ 直下に同じ並びで置けばコードは開発時と同じパスで動く
+        # （fig/ の他の画像は README 用なので入れない）
         (str(ROOT / "assets"), "assets"),
-        (str(ROOT / "icon.png"), "."),
+        (str(ROOT / "fig" / "icon.png"), "fig"),
         (str(ROOT / "LICENSE"), "."),
         (str(GENERATED / "THIRD_PARTY_LICENSES.txt"), "."),
         # vispy はシェーダ（vispy/glsl/*.glsl）等をパッケージ内のファイルから読む。

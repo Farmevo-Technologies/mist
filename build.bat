@@ -53,7 +53,7 @@ echo === [3/6] Generating icon and license notices ===
 if exist build rmdir /s /q build
 if exist dist rmdir /s /q dist
 mkdir build\packaging
-"%PY%" packaging\make_icon.py icon.png build\packaging\mist.ico || goto :fail
+"%PY%" packaging\make_icon.py fig\icon.png build\packaging\mist.ico || goto :fail
 "%PY%" packaging\collect_licenses.py build\packaging\THIRD_PARTY_LICENSES.txt || goto :fail
 
 rem ---- 4. PyInstaller (onedir: dist\MIST) ----

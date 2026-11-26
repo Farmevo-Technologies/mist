@@ -30,8 +30,8 @@ from PyQt5.QtWidgets import QApplication, QSplashScreen
 
 from version import __version__
 
-# exe では _internal/ 直下（packaging/mist.spec）
-_ICON_PATH = Path(__file__).resolve().parent.parent / "icon.png"
+# exe では _internal/fig/ 直下（packaging/mist.spec）
+_ICON_PATH = Path(__file__).resolve().parent.parent / "fig" / "icon.png"
 
 SPLASH_WIDTH = 360            # スプラッシュの大きさ（論理px）
 SPLASH_HEIGHT = 200

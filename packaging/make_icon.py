@@ -1,7 +1,7 @@
 """
 make_icon.py
 ============
-icon.png から、exe とインストーラーに埋め込む Windows アイコン（.ico）を作る。
+fig/icon.png から、exe とインストーラーに埋め込む Windows アイコン（.ico）を作る。
 
 使い方：python packaging/make_icon.py <icon.png> <out.ico>
 

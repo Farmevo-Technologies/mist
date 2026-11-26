@@ -19,7 +19,7 @@ setup.exe と zip は**同じ PyInstaller の出力（`dist\MIST`）**から作�
 version.py ─┐
             ├─ build.bat ─┬─ .venv-build（毎回作り直す。開発用 .venv は触らない）
             │             ├─ pytest
-            │             ├─ packaging/make_icon.py        icon.png → build/packaging/mist.ico
+            │             ├─ packaging/make_icon.py        fig/icon.png → build/packaging/mist.ico
             │             ├─ packaging/collect_licenses.py → build/packaging/THIRD_PARTY_LICENSES.txt
             │             ├─ PyInstaller packaging/mist.spec → dist/MIST/（onedir）
             │             ├─ Inno Setup  packaging/mist.iss  → release/MIST-<ver>-setup.exe
@@ -36,7 +36,7 @@ version.py ─┐
 - vispy のシェーダ（`vispy/glsl/*.glsl`）は PyInstaller のフックが無いので `mist.spec` で
   `collect_data_files("vispy")` を明示している。lazrs は laspy が try-import するだけなので
   `hiddenimports` に入れている。
-- `assets/` と `icon.png` は `_internal/` 直下に開発時と同じ並びで置くので、コードは
+- `assets/` と `fig/icon.png` は `_internal/` 直下に開発時と同じ並びで置くので、コードは
   `Path(__file__)` 基準のまま変更不要。
 
 ## 3. ログ（落ちたときの原因）
