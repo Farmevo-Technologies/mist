@@ -1,33 +1,48 @@
 <p align="center">
-  <img src="fig/icon.png" alt="MIST logo" width="200">
+  <img src="fig/icon.png" alt="MIST logo" width="144">
 </p>
 
-# MIST
+<h1 align="center">MIST</h1>
 
-MIST (Manual Individual tree Segmentation Tool) is a Windows application for interactively
-inspecting and correcting individual-tree segmentation results in 3D.
+<p align="center">
+  Manual Individual tree Segmentation Tool
+</p>
 
-- ☁️ **On-demand loading:** Work with large LiDAR datasets by loading only the clouds you need.
-- 🧊 **3D inspection:** Inspect tree boundaries and overlaps with neighboring trees in 3D.
-- ✂️ **Interactive editing:** Select points with polygons from different viewpoints, hide
-  obstructing points, and limit the visible height range.
+<p align="center">
+  <strong>A 3D tool dedicated to manual correction of individual-tree segmentation results.</strong><br>
+  Lightweight and intuitive, it provides the essential tools for the task.
+</p>
+
+<p align="center">
+  <a href="https://github.com/junpei-kariyazono/mist/releases">📦 Download</a> ·
+  <a href="docs/manual/03-quick-start.md">🚀 Quick Start</a> ·
+  <a href="docs/manual/README.md">📚 User Manual</a> ·
+  <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
+</p>
 
 ![MIST interface showing point-cloud inspection, polygon selection, and tree isolation in 3D](fig/mist_overview.png)
 
-## 📦 Download and install
+## 🌲 Key features
 
-**Stable:** [Download](#)
+- ☁️ **On-demand loading:** Work with large LiDAR datasets by loading only the clouds you need.
+- 🧊 **3D inspection:** Check tree boundaries and overlaps with neighboring trees from
+  different viewpoints to find segmentation errors.
+- ✂️ **Manual correction:** Select and reassign points with polygons. Hide obstructing
+  points and limit the visible height range to isolate the tree you are correcting.
+
+## 📦 Download and install
 
 Requires **Windows 10 / 11 (64-bit)** and **OpenGL 2.1 or later**.
 Python and administrator rights are not required.
 
-Download `MIST-<version>-setup.exe` and run it.
+Download `MIST-<version>-setup.exe` from the
+[Releases page](https://github.com/junpei-kariyazono/mist/releases) and run it.
 See the [installation guide](docs/manual/02-installation.md) for Windows security
 prompts, the ZIP version, and updates.
 
 ## 🚀 Quick start
 
-> 🔔 **Note**  
+> [!IMPORTANT]
 > In the current version, import initial tree segmentation results as **one LAS/LAZ file per tree**.
 > Splitting point clouds during import is planned for a future release.
 
@@ -52,14 +67,24 @@ MIST has been used to process a **1-ha TLS dataset (~64 GB)** with the following
 | Processor | Intel Core i5 |
 | Memory | 16 GB RAM |
 
-✨ Clouds are loaded on demand, so **the full dataset does not need to fit in memory!**
+> [!TIP]
+> Clouds are loaded on demand, so **the full dataset does not need to fit in memory**.
+>
+> Loading is controlled per file, so we recommend splitting the remaining unsegmented
+> point cloud into **small tiles** before import.
 
 ## 💬 Help and feedback
 
 Report bugs or ask questions on [GitHub Issues](https://github.com/junpei-kariyazono/mist/issues).
-If MIST shows an error or closes unexpectedly, include what you were doing and the newest
-log file from `%LOCALAPPDATA%\MIST\logs`. You can also open that folder with **Open Log Folder**
-in the error dialog.
+If MIST shows an error or closes unexpectedly, include what you were doing and the newest log file.
+
+<details>
+<summary><strong>📋 Where to find your log file</strong></summary>
+
+Paste `%LOCALAPPDATA%\MIST\logs` into the File Explorer address bar, or click
+**Open Log Folder** in the error dialog. Attach the newest file to your issue.
+
+</details>
 
 ## 📄 License
 
