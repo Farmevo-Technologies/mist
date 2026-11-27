@@ -94,5 +94,5 @@ MIST is distributed under the [GNU General Public License v3](LICENSE).
 Third-party library licenses are included in `_internal\THIRD_PARTY_LICENSES.txt`
 in the installation folder.
 
-Development setup and internal specifications are documented separately in the
+Internal specifications (code layout and project file format) are documented separately in the
 [developer guide](docs/developer_guide.md).

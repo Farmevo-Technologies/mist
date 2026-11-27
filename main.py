@@ -19,8 +19,8 @@ MistApp._open_project         ：　プロジェクトフォルダを開く（js
 MistApp._close_current_project ：　開いているプロジェクトを閉じて起動直後の状態に戻す
                           （New/Open/Closeの共通前段。保存が失敗したら閉じない）
 MistApp._open_with_prev_generation：　目録の参照先が欠けていたとき「1つ前の世代で開く / 中止」を尋ねる
-                          （developer_guide.md §6.1 手順4）
-MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最大の目録からの再生成を尋ねる（v3 §6.3）
+                          （developer_guide.md §5.1 手順4）
+MistApp._regenerate_pointer   ：　project.jsonを失ったとき、連番最大の目録からの再生成を尋ねる（v3 §5.3）
 MistApp._redraw                ：　visible_indices + 選択状態をレイヤーに反映し、
                           その場で1フレーム描き切る。
                           `_draw_cache` でgatherコピーの再実行を避ける。
@@ -91,7 +91,7 @@ MistApp._on_source_color_changed：　ソースの色見本クリックによる
 MistApp._on_tree_color_changed  ：　個体の色見本クリックによる色変更
 MistApp._on_tree_renamed        ：　個体名の変更（同名は拒否）
 MistApp._on_tree_unassign_requested：　個体を未分類に戻す
-MistApp._on_source_delete_requested：　全点未分類のソースを削除する（v3 §5.8）
+MistApp._on_source_delete_requested：　全点未分類のソースを削除する（v3 §4.6）
 MistApp._on_clip_undo        ：　クリップをUndo
 MistApp._on_clip_reset       ：　クリップを全表示にリセット
 MistApp._on_height_range_changed：　高さクリップを適用
@@ -526,7 +526,7 @@ class MistApp(QMainWindow):
 
     def _open_project(self, folder: Path, rev: str | None = None,
                       created: bool = False):
-        """プロジェクトフォルダを開く（json_version:3 のみ、developer_guide.md §8）。
+        """プロジェクトフォルダを開く（json_version:3 のみ、developer_guide.md §7.1）。
 
         点群は遅延ロードのため、ここで読むのは`project.json`と目録の2ファイルだけである。
         ソース・個体はすべて未ロードの状態で一覧に並び、右クリックメニューでロードすると
@@ -534,8 +534,8 @@ class MistApp(QMainWindow):
 
         `TreeStore.open` が投げる2つの復旧可能なエラーは、それぞれ専用の確認ダイアログへ
         振り分ける（どちらも**自動では書き込まない**）:
-          - 目録の参照先が欠けている → 「1つ前の世代で開く / 中止」（v3 §6.1 手順4）
-          - project.json が無い（目録は残っている） → ポインタ再生成の可否（v3 §6.3）
+          - 目録の参照先が欠けている → 「1つ前の世代で開く / 中止」（v3 §5.1 手順4）
+          - project.json が無い（目録は残っている） → ポインタ再生成の可否（v3 §5.3）
 
         呼び出し元（`_on_open_project` / `_on_new_project`）が先に
         `_close_current_project()` を通しているので、ここに来る時点で前のプロジェクトは
@@ -602,7 +602,7 @@ class MistApp(QMainWindow):
             )
 
     def _orphan_raw_note(self) -> str:
-        """ゴミ回収が見つけたraw/の孤児をステータスに一言添える（v3 §5.4）。
+        """ゴミ回収が見つけたraw/の孤児をステータスに一言添える（v3 §4.3）。
 
         `raw/`はプロジェクト内で唯一、失うと元のLASからの再インポートが必要になる
         データなので自動削除しない。中断したインポートの残骸である可能性が高いが、
@@ -615,11 +615,11 @@ class MistApp(QMainWindow):
         return f" (raw/ still holds source(s) {ids} that the catalog does not reference)"
 
     def _open_with_prev_generation(self, folder: Path, err: "ProjectRefsMissingError"):
-        """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（v3 §6.1 手順4）。
+        """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（v3 §5.1 手順4）。
 
         `prev_rev`が`null`の場合、またはそれで開くのも失敗した場合は中止する。
         「1つ前の世代で開く」を選んだ場合は`project.json`もその世代を指すように
-        書き換える（v3 §7.2 の手動復旧と同じ状態にし、以後の世代の親を確定させるため）。
+        書き換える（v3 §6.2 の手動復旧と同じ状態にし、以後の世代の親を確定させるため）。
         """
         detail = "\n".join(err.missing[:10])
         if len(err.missing) > 10:
@@ -665,7 +665,7 @@ class MistApp(QMainWindow):
         self._open_project(folder)
 
     def _regenerate_pointer(self, folder: Path, latest_rev: str):
-        """project.jsonを失ったときのポインタ再生成（v3 §6.3）。
+        """project.jsonを失ったときのポインタ再生成（v3 §5.3）。
 
         連番が最大の目録を現在の世代とみなし、その`parent`を1つ前として扱う。
         **自動では書き込まず、再生成の可否をユーザーに確認する。**
@@ -748,7 +748,7 @@ class MistApp(QMainWindow):
                 or self.store.project_bbox())
 
     def _on_import_las(self):
-        """LASファイルをインポートする（developer_guide.md §10.1）。
+        """LASファイルをインポートする（developer_guide.md §8.1）。
 
         複数ファイルの一括インポートも**まとめて1つの世代**にする。世代の採番・目録の
         組み立て・コミットは`TreeStore.import_las_files`が行い、ここは進捗表示だけを担う。
@@ -837,7 +837,7 @@ class MistApp(QMainWindow):
         """ロード状態と無関係に、プロジェクトフォルダのnpyから直接読んで出力する。
 
         メモリモデル（ロード済みプール）には一切触れないので、未ロードのソースを
-        開かずに個体をエクスポートできる（v3 §10.2）。自動保存下ではディスクが
+        開かずに個体をエクスポートできる（v3 §8.2）。自動保存下ではディスクが
         常に最新の状態なので、未保存の変更を気にする必要はない。v3で変わるのは
         パス解決が目録（`self.store.meta`）経由になった点だけである。
         """
@@ -1772,7 +1772,7 @@ class MistApp(QMainWindow):
         return any(n == name for tid, n in self.store.tree_names.items() if tid != exclude_id)
 
     def _on_tree_renamed(self, tree_id: int, new_name: str):
-        """個体名を変更する（v3 §5.6: 目録の1フィールド更新のみ、npyには触れない）。
+        """個体名を変更する（v3 §4.4: 目録の1フィールド更新のみ、npyには触れない）。
 
         目録は不変なのでリネームの反映にも新しい世代が要るが、書くのは目録だけで
         データの書き込みはゼロである。未保存の変更があるときは世代を作らず次回の保存に
@@ -1844,7 +1844,7 @@ class MistApp(QMainWindow):
         )
 
     def _on_source_delete_requested(self, source_id: int):
-        """ソース行の右クリック「Delete Source」から呼ばれる（v3 §5.8）。
+        """ソース行の右クリック「Delete Source」から呼ばれる（v3 §4.6）。
 
         削除できるのは全点が未分類のソースだけ。判定は目録の`n_assigned`で行うので、
         ロードしていないソースでもその場で答えられる。条件を満たさなければ理由を

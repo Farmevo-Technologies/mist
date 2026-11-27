@@ -1,4 +1,4 @@
-"""LASインポート import_las_to_npy に関するテスト（docs/developer_guide.md §10.1）。
+"""LASインポート import_las_to_npy に関するテスト（docs/developer_guide.md §8.1）。
 
 インポートの出口は `raw/sources/<sid>/xyz.npy`（不変・版を持たない）と、
 ゼロ埋めの `data/sources/<sid>/<rev>/assignment.npy`（全点未分類）の2つ。
@@ -150,14 +150,14 @@ def test_import_empty_las(tmp_path, empty_cat):
 
 
 # ──────────────────────────────────────
-# 中断したインポートのやり直し（v3 §10.1）
+# 中断したインポートのやり直し（v3 §8.1）
 # ──────────────────────────────────────
 
 def test_import_reclaims_raw_of_a_sid_absent_from_the_catalog(las_file, tmp_path, empty_cat):
     """目録に載っていないsidの raw/ は、これから使うIDとして回収してから書き直す。
 
     中断したインポートでは目録がコミットされておらず next_source_id も進んでいないため、
-    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（v3 §5.3）なので、
+    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（v3 §4.2）なので、
     回収しないとユーザーが手で消すまでやり直しが必ず失敗する。
     """
     path, xyz = las_file
@@ -189,7 +189,7 @@ def test_import_las_into_legacy_project(las_file, built_project):
 
 
 def test_import_never_deletes_raw_of_a_sid_in_the_catalog(las_file, tmp_path, built_project):
-    """目録に載っているsidの raw/ は、いかなる場合も削除しない（v3 §10.1）。"""
+    """目録に載っているsidの raw/ は、いかなる場合も削除しない（v3 §8.1）。"""
     path, _ = las_file
     folder = built_project.folder
     raw_path = ps.raw_xyz_path(folder, 1)  # 目録に載っているソース

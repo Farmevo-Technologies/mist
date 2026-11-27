@@ -12,7 +12,7 @@ GUIには一切依存しない。tests/conftest.py の `built_project` フィク
 検証の柱:
 - 未分類プールから個体を作る … 両プールの点数と pending / dirty_trees の内容
 - 個体の点を別個体へ移す     … 由来ソースが一度もロードされていなくても成立すること
-- 保存 → 読み直し            … project_store と結合したラウンドトリップ（v3 §5.2）
+- 保存 → 読み直し            … project_store と結合したラウンドトリップ（v3 §4.1）
 - 世代                       … 保存が1世代を作り、dirtyでないオブジェクトを書かないこと
 - 不変条件11                 … 2つのプールが点として交わらない
 """
@@ -371,7 +371,7 @@ def test_save_roundtrip(built_project):
     # ディスク側: 新しい版の assignment.npy が新しい個体IDになっている
     for sid, local_id in expected:
         assert ps.load_source_assignment(folder, store.meta, sid)[local_id] == tree_id
-    # raw/ の xyz.npy は不変（v3 §2.1）
+    # raw/ の xyz.npy は不変（v3 §1.1）
     assert np.array_equal(ps.load_source_xyz(folder, 1), built_project.source_xyz[1])
 
     # 読み直し: 名前・点数・未分類%が一致する
@@ -391,7 +391,7 @@ def test_save_roundtrip(built_project):
     reopened.load_source(1)
     reopened.load_source(2)
     assert_pools_disjoint(reopened)
-    # 目録が参照するファイルはすべて実在する（不変条件12、v3 §6.2）
+    # 目録が参照するファイルはすべて実在する（不変条件12、v3 §5.2）
     assert ps.check_refs(folder, reopened.meta) == []
 
 
@@ -417,7 +417,7 @@ def test_save_roundtrip_tree_to_tree(built_project):
 
 def test_save_interrupted_before_commit_point_changes_nothing(built_project, monkeypatch):
     """コミット点（project.jsonの置換）より前で中断すると、ディスクの状態は変わらない
-    （v3 §5.2）。
+    （v3 §4.1）。
 
     v3の保存は既存のファイルに一切触れないので、中断しても中間状態は生まれない。
     書きかけの版はどちらの目録にも載らない孤児として残るだけで、次のゴミ回収で消える。
@@ -456,7 +456,7 @@ def test_save_interrupted_before_commit_point_changes_nothing(built_project, mon
 
 def test_save_creates_one_generation_and_writes_only_dirty_objects(built_project):
     """保存は1つの世代を作り、dirtyでないオブジェクトのファイルは1バイトも書かない
-    （v3 §5.2 / §5.5）。"""
+    （v3 §4.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -491,7 +491,7 @@ def test_save_creates_one_generation_and_writes_only_dirty_objects(built_project
 
 
 def test_save_without_changes_creates_no_generation(built_project):
-    """pendingもdirty_treesも空なら、保存は何も書かない（v3 §5.2）。"""
+    """pendingもdirty_treesも空なら、保存は何も書かない（v3 §4.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     rev_before = store.meta.rev
@@ -506,7 +506,7 @@ def test_save_without_changes_creates_no_generation(built_project):
 
 
 def test_repeated_saves_keep_only_two_generations(built_project):
-    """3回保存しても、各オブジェクトのディレクトリに版は2つまでしか残らない（v3 §5.4）。"""
+    """3回保存しても、各オブジェクトのディレクトリに版は2つまでしか残らない（v3 §4.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -531,7 +531,7 @@ def test_repeated_saves_keep_only_two_generations(built_project):
 
 def test_edit_tree_of_an_unloaded_source_survives_a_reopen(built_project):
     """未ロードのソースに属する個体を編集 → 保存 → 読み直し → そのソースをロードしても、
-    移した点は未分類プールに現れない（v3 §5.2 手順3）。"""
+    移した点は未分類プールに現れない（v3 §4.1 手順3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_tree(1)          # ソースは一度もロードしない
@@ -555,7 +555,7 @@ def test_edit_tree_of_an_unloaded_source_survives_a_reopen(built_project):
 
 
 def test_open_with_prev_rev_after_a_broken_reference(built_project):
-    """目録の参照先が欠けていると開けないが、1つ前の世代でなら開ける（v3 §6.1 手順4）。"""
+    """目録の参照先が欠けていると開けないが、1つ前の世代でなら開ける（v3 §5.1 手順4）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     prev_rev = store.meta.rev
@@ -582,7 +582,7 @@ def test_open_with_prev_rev_after_a_broken_reference(built_project):
 
 
 def test_open_without_pointer_reports_the_latest_rev(built_project):
-    """project.jsonを失うと、再構成に使うrev IDを添えて例外になる（v3 §6.3）。
+    """project.jsonを失うと、再構成に使うrev IDを添えて例外になる（v3 §5.3）。
 
     自動では書き込まない。再生成の可否は呼び出し側（GUI）がユーザーに確認する。
     """
@@ -599,7 +599,7 @@ def test_open_without_pointer_reports_the_latest_rev(built_project):
 
 
 def test_open_with_a_corrupt_pointer_reports_the_latest_rev(built_project):
-    """project.jsonが壊れている場合も、無い場合と同じ再構成の経路に乗る（v3 §6.1 手順1）。"""
+    """project.jsonが壊れている場合も、無い場合と同じ再構成の経路に乗る（v3 §5.1 手順1）。"""
     folder = built_project.folder
     (folder / ps.PROJECT_JSON_NAME).write_text("{ this is not json", encoding="utf-8")
 
@@ -609,7 +609,7 @@ def test_open_with_a_corrupt_pointer_reports_the_latest_rev(built_project):
 
 
 def test_open_with_a_pointer_to_a_missing_catalog_reports_the_latest_rev(built_project):
-    """ポインタが指す目録が失われていても、残っている目録から再構成できる（v3 §6.3）。"""
+    """ポインタが指す目録が失われていても、残っている目録から再構成できる（v3 §5.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -635,7 +635,7 @@ def test_open_still_rejects_a_legacy_pointer_even_with_revs_present(built_projec
 
 
 def test_import_las_files_makes_one_generation(built_project, tmp_path):
-    """複数ファイルの一括インポートは、まとめて1つの世代になる（v3 §10.1）。"""
+    """複数ファイルの一括インポートは、まとめて1つの世代になる（v3 §8.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -659,7 +659,7 @@ def test_import_las_files_makes_one_generation(built_project, tmp_path):
 
 
 def test_import_las_files_rolls_back_memory_on_failure(built_project, tmp_path):
-    """途中で失敗したインポートは、ディスクにもメモリにも残らない（v3 §10.1）。"""
+    """途中で失敗したインポートは、ディスクにもメモリにも残らない（v3 §8.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -1057,7 +1057,7 @@ def test_add_source_registers_without_loading(built_project):
 
 
 def test_rename_tree_commits_a_catalog_only_generation(built_project):
-    """未保存の変更が無いリネームは、その場で目録だけの新しい世代を作る（v3 §5.6）。"""
+    """未保存の変更が無いリネームは、その場で目録だけの新しい世代を作る（v3 §4.4）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -1079,7 +1079,7 @@ def test_rename_tree_commits_a_catalog_only_generation(built_project):
 
 
 def test_rename_tree_rides_along_with_the_next_save_when_dirty(built_project):
-    """未保存の変更があるリネームは世代を作らず、次の保存に相乗りする（v3 §5.6）。
+    """未保存の変更があるリネームは世代を作らず、次の保存に相乗りする（v3 §4.4）。
 
     目録のサマリがnpyより先に進むのを防ぐため。
     """
@@ -1207,7 +1207,7 @@ def test_unassign_an_empty_tree_commits_a_catalog_only_generation(built_project)
 
 
 def test_unassign_tree_keeps_next_tree_id(built_project):
-    """削除したtree_idを再利用しない（v3 §5.7）。"""
+    """削除したtree_idを再利用しない（v3 §4.5）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     next_before = store.meta.next_tree_id
@@ -1245,7 +1245,7 @@ def test_unassign_tree_does_not_return_points_to_the_previous_tree(built_project
 
 def test_unassign_tree_keeps_data_for_one_generation_then_collects_it(built_project):
     """戻した直後の1世代だけはdata/Trees/<tid>/が残り、手動の切り戻しが効く。
-    次の保存で参照されなくなり回収される（v3 §5.7のゴミ回収境界）。"""
+    次の保存で参照されなくなり回収される（v3 §4.5のゴミ回収境界）。"""
     folder = built_project.folder
     original_ref = built_project.meta.trees[1].ref
     tree_data_dir = folder / ps.DATA_DIRNAME / ps.TREES_DIRNAME / "0001" / original_ref
@@ -1262,7 +1262,7 @@ def test_unassign_tree_keeps_data_for_one_generation_then_collects_it(built_proj
 
 
 # ──────────────────────────────────────
-# ソースの削除（v3 §5.8）
+# ソースの削除（v3 §4.6）
 # ──────────────────────────────────────
 
 def _import_unassigned_source(store: TreeStore, tmp_path, name: str = "extra.las") -> int:
@@ -1296,7 +1296,7 @@ def test_delete_source_commits_a_catalog_only_generation(built_project, tmp_path
 
 def test_delete_source_keeps_data_for_one_generation_then_collects_it(built_project, tmp_path):
     """削除直後は1つ前の世代がまだ参照しているのでdata/・raw/が残り、その世代で開ける。
-    次の世代で両方とも回収される（raw/はsid < next_source_idの規則、v3 §5.4）。"""
+    次の世代で両方とも回収される（raw/はsid < next_source_idの規則、v3 §4.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     sid = _import_unassigned_source(store, tmp_path)
@@ -1384,7 +1384,7 @@ def test_delete_source_leaves_everything_unchanged_when_the_commit_fails(
 
 def test_deleted_source_name_can_be_imported_again(built_project, tmp_path):
     """名前の重複検査は現在の目録しか見ないので、削除したソースと同名のLASを
-    再インポートでき、新しいsidが振られる（v3 §5.8）。"""
+    再インポートでき、新しいsidが振られる（v3 §4.6）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     sid = _import_unassigned_source(store, tmp_path)

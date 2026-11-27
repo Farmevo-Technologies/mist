@@ -4,7 +4,7 @@ tree_store.py
 メモリ上の点群と表示状態の管理（メモリモデルは developer_guide.md「コード構成」）。
 
 **2プール構成**。旧実装（ソース -> 全点xyz ＋ 同じ長さのassignment配列）は流用していない。
-点は「未分類プール」か「個体プール」のどちらか一方にだけ存在し、両者は交わらない（v3 §7.1 不変条件11）。
+点は「未分類プール」か「個体プール」のどちらか一方にだけ存在し、両者は交わらない（v3 §6.1 不変条件11）。
 
     未分類プール（ソース単位）              個体プール（個体単位）
     loaded_sources[sid] = SourcePool(       loaded_trees[tid] = TreePool(
@@ -73,7 +73,7 @@ source_name_key        ：　ソース名の同一性キー（拡張子を落と
 find_duplicate_sources ：　目録・入力どうしで同名になるファイルを検出する
 
 [カタログ（目録 revs/<rev>.json 由来。ロード状態と無関係に答えられる）]
-TreeStore.open         ：　プロジェクトフォルダを開く（ポインタ → 目録 → 存在確認、v3 §6.1）
+TreeStore.open         ：　プロジェクトフォルダを開く（ポインタ → 目録 → 存在確認、v3 §5.1）
 TreeStore.source_names ：　source_id -> ファイル名（property）
 TreeStore.tree_names   ：　tree_id -> 個体名（property）
 TreeStore.unclassified_percent：　各ソースの未分類点の割合(%)。未ロードのソースでも返る
@@ -91,7 +91,7 @@ TreeStore.visible_pool_z_bounds：　visible_indices_ignoring_heightと同じプ
                           Edit中の全内/全外の短絡判定に使う読み取り専用API。view_stateは変更しない、
                           _pool_xyz_boundsの_xyz_cacheに相乗りする
 TreeStore.add_source   ：　インポート済みソースをmetaに登録しsource_idを発行する（ロードはしない）
-TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §10.1）。
+TreeStore.import_las_files：　複数のLASを「まとめて1つの世代」としてインポートする（v3 §8.1）。
                           同名は弾く（`find_duplicate_sources`）
 
 [ロード / アンロード]
@@ -115,20 +115,20 @@ TreeStore.undo_clip / reset_clip
 [編集]
 TreeStore.create_tree  ：　選択点を両プールから抜き取り、新しい個体プールへ移す
 TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない）
-TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（v3 §5.7）
-TreeStore.delete_source：　全点が未分類のソースを目録から取り除く（v3 §5.8）
+TreeStore.unassign_tree：　個体を削除し全点を由来ソースの未分類点へ戻す（v3 §4.5）
+TreeStore.delete_source：　全点が未分類のソースを目録から取り除く（v3 §4.6）
 TreeStore.set_source_color / set_tree_color
 
-[保存（v3 §5）]
+[保存（v3 §4）]
 TreeStore.has_unsaved_changes：　pending / dirty_trees が空でないか
 TreeStore.save         ：　dirty_treesの全書き換え → pendingのassignment書き戻し → 目録 → ポインタ
-                          の順に新しい世代を1つ作る（v3 §5.2）。既存ファイルには一切触れない
+                          の順に新しい世代を1つ作る（v3 §4.1）。既存ファイルには一切触れない
 
 [内部メソッド]
-TreeStore._commit_generation：　目録を書きポインタを置換して新しい世代を確定させる（v3 §5.2手順4-5）。
+TreeStore._commit_generation：　目録を書きポインタを置換して新しい世代を確定させる（v3 §4.1手順4-5）。
                           _unassigned_tree_snapshotがあればprev_cat側にだけ一時的に戻す
                           （unassign_treeが削除した個体をGCから1世代だけ保護するため）
-TreeStore._collect_garbage：　2世代から参照されない版を削除する（v3 §5.4。失敗は無視する）
+TreeStore._collect_garbage：　2世代から参照されない版を削除する（v3 §4.3。失敗は無視する）
 TreeStore._sync_catalog ：　metaに載っている全ソース・個体の色と表示フラグを初期化する
 TreeStore._record_pending：　pendingに (local_id配列, 新tree_id) を1件積む
 TreeStore._shrink_source_pool / _shrink_tree_pool：　プールから行を抜き、clip_maskを縮小する
@@ -157,7 +157,7 @@ from core.project_store import Catalog, SourceEntry, TreeEntry
 
 
 class ProjectPointerMissingError(Exception):
-    """project.jsonが無い（または壊れている）が、revs/に目録が残っている場合（v3 §6.3）。
+    """project.jsonが無い（または壊れている）が、revs/に目録が残っている場合（v3 §5.3）。
 
     ポインタは再生成できるが、**自動では書き込まず可否をユーザーに確認する**と決まって
     いるため、TreeStore側では再生成せずこの例外で呼び出し側（GUI）へ委ねる。
@@ -172,10 +172,10 @@ class ProjectPointerMissingError(Exception):
 
 
 class ProjectRefsMissingError(Exception):
-    """目録が参照するファイルが実在しない（不変条件12違反、v3 §6.2）。
+    """目録が参照するファイルが実在しない（不変条件12違反、v3 §5.2）。
 
     `prev_rev`（＝目録のparent）で開き直せる可能性があるため、呼び出し側が
-    「1つ前の世代で開く / 中止」を選べるように両方を持たせる（v3 §6.1 手順4）。
+    「1つ前の世代で開く / 中止」を選べるように両方を持たせる（v3 §5.1 手順4）。
     """
 
     def __init__(self, rev: str, missing: list[str], prev_rev: str | None):
@@ -332,16 +332,16 @@ class TreeStore:
 
     def __init__(self, folder: str | Path | None = None, meta: Catalog | None = None):
         self.folder: Path | None = Path(folder) if folder is not None else None
-        # 現在の世代の目録。`meta.rev`が現在の世代、各エントリの`ref`がその版（v3 §4.2）
+        # 現在の世代の目録。`meta.rev`が現在の世代、各エントリの`ref`がその版（v3 §3.2）
         self.meta: Catalog = meta if meta is not None else ps.empty_catalog(ps.UNWRITTEN_REF)
-        # ゴミ回収が見つけた、どちらの目録にも載っていないraw/のsid（削除せず報告のみ、v3 §5.4）
+        # ゴミ回収が見つけた、どちらの目録にも載っていないraw/のsid（削除せず報告のみ、v3 §4.3）
         self.orphan_raw_source_ids: list[int] = []
         # unassign_treeがmeta.treesから即座に取り除いた個体のエントリ（tree_id -> 削除前のTreeEntry）。
         # self.meta.treesの削除はここでしか起きない。削除を直接self.meta.treesへ反映すると、
         # 次に_commit_generationが呼ばれたとき（このメソッド自身の即時コミット経路でも、
         # 後続のsave()経由でも）prev_cat（=self.meta）も同じオブジェクトなので既に削除済みに
         # なってしまい、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを見失って
-        # 実体をその場で消してしまう（v3 §5.7 の「戻せるのは1世代だけ」が
+        # 実体をその場で消してしまう（v3 §4.5 の「戻せるのは1世代だけ」が
         # 壊れる）。ここに退避しておき、_commit_generationがprev_cat側にだけ一時的に
         # 戻してからGCへ渡す（new_cat側には反映しないので削除自体は正しく効く）
         self._unassigned_tree_snapshot: dict[int, TreeEntry] = {}
@@ -390,7 +390,7 @@ class TreeStore:
 
     @classmethod
     def open(cls, folder: str | Path, rev: str | None = None) -> "TreeStore":
-        """プロジェクトフォルダを開く（v3 §6.1: ポインタ → 目録 → 存在確認 → ゴミ回収）。
+        """プロジェクトフォルダを開く（v3 §5.1: ポインタ → 目録 → 存在確認 → ゴミ回収）。
 
         v3では保存が既存ファイルに触れずコミット点も1つしかないため、中断した保存の
         復旧処理（v2のマニフェスト方式）は不要になった。読むのは`project.json`と
@@ -537,7 +537,7 @@ class TreeStore:
 
         目録のbboxはプール全体の範囲なので、Height Clipやポリゴンクリップ（clip_mask）は
         反映されない。実際に描かれている点より枠がやや大きく出ることがあるが、
-        npyを読まないための意図的な妥協である（v3 §5.3）。
+        npyを読まないための意図的な妥協である（v3 §4.2）。
         """
         bboxes = [self.meta.sources[sid].bbox for sid in self.loaded_sources
                   if sid in self.meta.sources and self.view_state["source_visible"].get(sid, True)]
@@ -630,8 +630,8 @@ class TreeStore:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
 
         xyzは受け取らない。インポートの出口は raw/sources/NNNN/xyz.npy であり、
-        インポートは常にアンロード状態で完了する（v3 §10.1）。
-        `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §4.3）。
+        インポートは常にアンロード状態で完了する（v3 §8.1）。
+        `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §3.3）。
         """
         source_id = self.meta.next_source_id
         self.meta.next_source_id += 1
@@ -647,7 +647,7 @@ class TreeStore:
         on_file: Callable[[int, Path], None] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
     ) -> list[int]:
-        """複数のLASを**まとめて1つの世代**としてインポートする（v3 §10.1）。
+        """複数のLASを**まとめて1つの世代**としてインポートする（v3 §8.1）。
 
         手順は  のとおり: rev IDを1つ採番 → 各LASを
         `raw/sources/<sid>/xyz.npy` と `data/sources/<sid>/<rev>/assignment.npy` へ書く
@@ -787,7 +787,7 @@ class TreeStore:
         xyz = np.empty((len(local_id), 3), dtype=np.float64)
         for s in range(0, len(local_id), _GATHER_CHUNK):
             xyz[s:s + _GATHER_CHUNK] = mm[local_id[s:s + _GATHER_CHUNK]]
-        del mm  # mmapのファイルハンドルを掴み続けない（v3 §5.3 のWindows注意）
+        del mm  # mmapのファイルハンドルを掴み続けない（v3 §4.2 のWindows注意）
 
         self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id)
         self._init_source_state(source_id)
@@ -1174,14 +1174,14 @@ class TreeStore:
         から ==0 を取るため、自然に未分類点として現れる）。
 
         個体プールが source_id / local_id を自分で持っているため、**由来ソースを1つも
-        ロードしていなくても実行できる**（v3 §5.2 手順3 と同じ性質）。個体そのものは local_id が
+        ロードしていなくても実行できる**（v3 §4.1 手順3 と同じ性質）。個体そのものは local_id が
         要るので、未ロードならここでロードする（load_treeは冪等）。
 
         奪われた点は元の持ち主へは戻らない。個体Bが個体Aから奪った点を含む場合、
         Bを戻すとその点は未分類（0）になり、Aには帰らない。「un-assign」の意味どおり。
 
         目録から個体の行が消えるため、反映には新しい世代が必要になる。規則は
-        `rename_tree` と同じ（v3 §5.6 / §5.7）:
+        `rename_tree` と同じ（v3 §4.4 / §4.5）:
           - 未保存の変更が残らない場合（0点の個体）… その場で目録だけの世代を作る
           - 未保存の変更がある場合 … 次の save() に相乗りさせる
 
@@ -1193,7 +1193,7 @@ class TreeStore:
         削除済みになり、ゴミ回収が「1つ前の世代もこの個体を参照していた」ことを
         見失って実データを1世代早く消してしまう。削除した`TreeEntry`は
         `_unassigned_tree_snapshot`に退避し、`_commit_generation`側で`prev_cat`にだけ
-        一時的に戻す（v3 §5.7）。
+        一時的に戻す（v3 §4.5）。
 
         Returns
         -------
@@ -1245,7 +1245,7 @@ class TreeStore:
         return True
 
     def delete_source(self, source_id: int):
-        """全点が未分類のソースを目録から取り除く（v3 §5.8）。
+        """全点が未分類のソースを目録から取り除く（v3 §4.6）。
 
         個体から1点も参照されていないソースに限るので、個体・assignmentの整合性
         （不変条件4〜6）に影響しない。未保存の変更があると`n_assigned`がまだ保存値
@@ -1286,7 +1286,7 @@ class TreeStore:
         self._collect_garbage(prev_cat)
 
     def rename_tree(self, tree_id: int, new_name: str) -> bool:
-        """個体名を変更する。npyには一切触れない（v3 §5.6）。
+        """個体名を変更する。npyには一切触れない（v3 §4.4）。
 
         目録は不変なので、リネームの反映にも新しい世代の作成が必要になる。ただし
         書くのは目録だけで、すべてのオブジェクトの`ref`は前の世代から引き継がれるため
@@ -1321,7 +1321,7 @@ class TreeStore:
         return bool(self.pending or self.dirty_trees)
 
     def save(self) -> bool:
-        """変更されたオブジェクトだけを新しい版として書き、1つの世代を作る（v3 §5.2）。
+        """変更されたオブジェクトだけを新しい版として書き、1つの世代を作る（v3 §4.1）。
 
         手順:
           1. 新しいrev ID `R` を採番する
@@ -1387,13 +1387,13 @@ class TreeStore:
         return True
 
     # ──────────────────────────────────────
-    # 世代の確定とゴミ回収（v3 §5.2 手順4-5）
+    # 世代の確定とゴミ回収（v3 §4.1 手順4-5）
     # ──────────────────────────────────────
 
     def _commit_generation(self, rev: str,
                            sources: dict[int, SourceEntry] | None = None,
                            trees: dict[int, TreeEntry] | None = None) -> Catalog | None:
-        """新しい目録を書き`project.json`を置換して世代を確定させる（v3 §5.2 手順4-5）。
+        """新しい目録を書き`project.json`を置換して世代を確定させる（v3 §4.1 手順4-5）。
 
         目録は差分ではなくその世代の完全な状態なので変更のなかった
         オブジェクトのエントリも前の世代からそのまま書き写す。`sources`/`trees`を

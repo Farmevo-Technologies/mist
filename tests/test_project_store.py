@@ -4,7 +4,7 @@ test_project_store.py
 core/project_store.py（docs/developer_guide.md, json_version: 3）のテスト。
 
 永続層だけを対象とし、`TreeStore` には依存しない。`_save()` は
-`TreeStore.save()` が行う手順（v3 §5.2）をテスト用に模したものであり、
+`TreeStore.save()` が行う手順（v3 §4.1）をテスト用に模したものであり、
 project_store の公開APIではない。`TreeStore` 側から見た保存の検証は
 tests/test_tree_store.py が行う。
 """
@@ -22,7 +22,7 @@ from core import project_store as ps
 
 
 # ──────────────────────────────────────
-# テスト用の組み立てヘルパー（TreeStore.save/openの手順を模す、v3 §5.2/§6.1）
+# テスト用の組み立てヘルパー（TreeStore.save/openの手順を模す、v3 §4.1/§5.1）
 # ──────────────────────────────────────
 
 def _bbox(xyz: np.ndarray) -> ps.BBox:
@@ -79,7 +79,7 @@ def _save(folder: Path, cat: ps.Catalog, *,
           dirty_trees: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] | None = None,
           pending: dict[int, list[tuple[np.ndarray, int]]] | None = None,
           run_gc: bool = True) -> ps.Catalog:
-    """v3 §5.2の保存手順を模す。dirty_treesは{tid: (xyz,source_id,local_id)}、
+    """v3 §4.1の保存手順を模す。dirty_treesは{tid: (xyz,source_id,local_id)}、
     pendingは{source_id: [(local_id配列, new_tree_id), ...]}。両方空なら何もしない。
     """
     dirty_trees = dirty_trees or {}
@@ -334,7 +334,7 @@ def test_garbage_collection_does_not_delete_raw_orphans(tmp_path):
 
 def test_garbage_collection_deletes_raw_of_a_deleted_source(tmp_path):
     """どちらの目録にも無く sid < next_source_id の raw/ は、一度コミットされた後に
-    削除されたソースなので回収する（v3 §5.4, §5.8）。"""
+    削除されたソースなので回収する（v3 §4.3, §4.6）。"""
     folder, cat, _ = _make_synthetic_project(tmp_path)
     assert 2 < cat.next_source_id
     cat_without_2 = ps.Catalog(
@@ -480,7 +480,7 @@ def test_write_tree_arrays_rejects_mismatched_lengths(tmp_path):
 
 
 # ──────────────────────────────────────
-# find_latest_rev（v3 §6.3: project.json を失った場合の再構成）
+# find_latest_rev（v3 §5.3: project.json を失った場合の再構成）
 # ──────────────────────────────────────
 
 def test_find_latest_rev_returns_highest_sequence_number(tmp_path):
@@ -493,7 +493,7 @@ def test_find_latest_rev_returns_highest_sequence_number(tmp_path):
 
     assert ps.find_latest_rev(folder) == cat3.rev
     assert cat3.rev.split("-")[0] == "000003"
-    # その目録の parent が1つ前の世代になる（v3 §6.3）
+    # その目録の parent が1つ前の世代になる（v3 §5.3）
     assert ps.load_catalog(folder, cat3.rev).parent == cat2.rev
 
 
@@ -514,7 +514,7 @@ def test_find_latest_rev_returns_none_without_revs(tmp_path):
 
 
 def test_pointer_can_be_regenerated_from_the_latest_catalog(tmp_path):
-    """project.json を失っても、連番最大の目録から等価なポインタを作り直せる（v3 §6.3）。"""
+    """project.json を失っても、連番最大の目録から等価なポインタを作り直せる（v3 §5.3）。"""
     folder, cat, _ = _make_synthetic_project(tmp_path)
     cat2 = _save(folder, cat, pending={1: [(np.array([0], dtype=np.int32), 1)]})
     before = ps.load_pointer(folder)
@@ -531,7 +531,7 @@ def test_pointer_can_be_regenerated_from_the_latest_catalog(tmp_path):
 
 
 # ──────────────────────────────────────
-# 保存しないもの（v3 §4.2）
+# 保存しないもの（v3 §3.2）
 # ──────────────────────────────────────
 
 def test_colors_and_view_state_are_not_persisted(tmp_path):
@@ -564,7 +564,7 @@ def test_looks_like_project_true_for_a_real_project(tmp_path):
 
 
 def test_looks_like_project_true_when_only_project_json_is_missing(tmp_path):
-    """project.json だけを消したフォルダ → True（revs/に目録が残っている＝v3 §6.3の復旧対象）。"""
+    """project.json だけを消したフォルダ → True（revs/に目録が残っている＝v3 §5.3の復旧対象）。"""
     folder, _cat, _raw = _make_synthetic_project(tmp_path)
     (folder / ps.PROJECT_JSON_NAME).unlink()
     assert ps.looks_like_project(folder) is True

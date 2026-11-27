@@ -1,4 +1,4 @@
-"""書き込みの規律に関するテスト（docs/developer_guide.md §5.3）。
+"""書き込みの規律に関するテスト（docs/developer_guide.md §4.2）。
 
 v3の規律は v2 と異なり、対象ごとに方法が分かれる。
 
@@ -37,7 +37,7 @@ def test_write_new_npy_writes_final_path_without_tmp_file(tmp_path):
 
 
 def test_write_new_npy_refuses_to_overwrite(tmp_path):
-    """既存ファイルへの書き込みは拒否する（版は不変、v3 §5.3）。"""
+    """既存ファイルへの書き込みは拒否する（版は不変、v3 §4.2）。"""
     path = tmp_path / "x.npy"
     ps._write_new_npy(path, np.array([1, 2, 3], dtype=np.int32))
     with pytest.raises(FileExistsError):
@@ -63,7 +63,7 @@ def test_writing_a_new_version_leaves_the_old_version_untouched(built_project):
 
 
 def test_writing_a_new_version_does_not_touch_raw(built_project):
-    """assignmentの新しい版を書いても raw/ の xyz.npy には触れない（raw は不変、v3 §2.1）。"""
+    """assignmentの新しい版を書いても raw/ の xyz.npy には触れない（raw は不変、v3 §1.1）。"""
     folder = built_project.folder
     raw_path = ps.raw_xyz_path(folder, 1)
     mtime_before = raw_path.stat().st_mtime_ns
