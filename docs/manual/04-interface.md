@@ -3,7 +3,7 @@
 The window has three parts: the **left panel** with tools, the **3D view** in the center,
 and the **right panel** with your sources and trees.
 
-📷 *Screenshot: the whole window with the three areas labeled (`interface-overview.png`)*
+![The main window: left panel, 3D view, and right panel](images/interface-overview.png)
 
 ## Left panel
 

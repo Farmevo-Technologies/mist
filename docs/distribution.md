@@ -58,7 +58,7 @@ exe にはコンソールが無いので、`crash_log.py` が起動ごとにロ�
 ### 前提（ビルドする PC に一度だけ）
 
 - Python 3.12（`py -3.12` で起動できること。別の Python を使うなら環境変数 `MIST_PYTHON`）
-- Inno Setup 6（https://jrsoftware.org/isdl.php 。標準の場所に無ければ環境変数 `MIST_ISCC` に
+- Inno Setup 7（6 でも可。https://jrsoftware.org/isdl.php 。標準の場所に無ければ環境変数 `MIST_ISCC` に
   `ISCC.exe` のフルパス）
 - インターネット接続（ビルド用 venv にパッケージを入れるため）
 

@@ -33,7 +33,7 @@
 ## 📦 Download and install
 
 Requires **Windows 10 / 11 (64-bit)** and **OpenGL 2.1 or later**.
-Python and administrator rights are not required.
+No complicated setup required—just download and run the installer.
 
 Download `MIST-<version>-setup.exe` from the
 [Releases page](https://github.com/junpei-kariyazono/mist/releases) and run it.
@@ -54,6 +54,8 @@ Use the buttons in the left panel:
 3. **Start** — Draw a polygon around the points of one tree in the 3D view.
 4. **Create Tree** — Save the selection as a corrected tree.
 5. **Export LAS** — Export the corrected trees.
+
+![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 
 See the [Quick Start guide](docs/manual/03-quick-start.md) for detailed selection steps, or
 browse the [User Manual](docs/manual/README.md) for the full workflow and controls.

@@ -1,6 +1,6 @@
 ; mist.iss
 ; ========
-; Inno Setup 6 script for MIST-<version>-setup.exe. build.bat runs:
+; Inno Setup 7 (or 6) script for MIST-<version>-setup.exe. build.bat runs:
 ;   ISCC.exe /DAppVersion=<version> packaging\mist.iss
 ; It packs dist\MIST (the PyInstaller output, the same folder the zip is made from).
 ; Per-user install: no administrator rights needed (docs/distribution.md).

@@ -1,7 +1,7 @@
 @echo off
 rem build.bat - Build the MIST Windows release (setup.exe + zip) from one PyInstaller build.
 rem
-rem   Prerequisites: Python 3.12 (py launcher) and Inno Setup 6. See docs/distribution.md.
+rem   Prerequisites: Python 3.12 (py launcher) and Inno Setup 7 (or 6). See docs/distribution.md.
 rem   Output:        release\MIST-<ver>-setup.exe, release\MIST-<ver>-win64.zip, release\SHA256SUMS.txt
 rem
 rem   Optional environment variables:
@@ -16,11 +16,14 @@ if not defined MIST_PYTHON set "MIST_PYTHON=py -3.12"
 
 rem ---- Find Inno Setup first, so a missing tool fails before the long build ----
 if defined MIST_ISCC set "ISCC=%MIST_ISCC%"
+if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe"
 if not defined ISCC if exist "%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
-if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not defined ISCC if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
 if not defined ISCC (
-    echo [ERROR] Inno Setup 6 ^(ISCC.exe^) was not found.
+    echo [ERROR] Inno Setup 7 or 6 ^(ISCC.exe^) was not found.
     echo         Install it from https://jrsoftware.org/isdl.php or set MIST_ISCC.
     goto :fail
 )
