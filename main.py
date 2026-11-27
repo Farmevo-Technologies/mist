@@ -182,6 +182,9 @@ HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # ハイライト時の点群色（白）
 _EXPORT_CHUNK = 1_000_000  # エクスポート時にxyz.npyから拾うチャンクの点数
 _DUP_PREVIEW = 10  # 同名インポート警告ダイアログの本文に並べる最大件数
 _EMPTY_XYZ = np.empty((0, 3), dtype=np.float32)  # Height Clip Edit中、空レイヤをset_layerへ渡す用
+# 作業状態（session/、developer_guide.md §10）を書くまでの待ち。操作が続く間は延び、
+# 止まってからこの時間後に1回だけ書く
+SESSION_SAVE_DELAY_MS = 2000
 
 
 class MistApp(QMainWindow):
@@ -211,6 +214,15 @@ class MistApp(QMainWindow):
         self._c2c_target: tuple[str, int] | None = None                       # そのときの対象
                                         # （ロード構成が
                                         # 変わると_invalidate_c2cで捨てる）
+
+        # 作業状態（session/）の書き出し。_schedule_session_saveがデバウンスする
+        self._session_timer = QTimer(self)
+        self._session_timer.setSingleShot(True)
+        self._session_timer.setInterval(SESSION_SAVE_DELAY_MS)
+        self._session_timer.timeout.connect(self._write_session_snapshot)
+        # Trueの間は書かない。開いた直後に「再開するか」を聞く前・再開の途中で、
+        # 前回の作業状態を空や途中の状態で上書きしないため
+        self._session_hold = False
 
         self._setup_ui()
 
@@ -270,6 +282,7 @@ class MistApp(QMainWindow):
             on_selection_cancelled=self._on_selection_cancelled,
             on_center_pick=self._on_center_pick,
             on_identify_pick=self._on_identify_pick,
+            on_camera_settled=self._schedule_session_save,
         )
         splitter.addWidget(self.scene.canvas.native)
         self.scene.attach_bottom_overlay(self.panel.height_clip_bar)
@@ -477,7 +490,7 @@ class MistApp(QMainWindow):
             answer = QMessageBox.question(
                 self, "Close project",
                 f"Closing the project will unload {n} loaded item(s). Continue?\n"
-                "You will have to load them again next time.",
+                "You can resume this state the next time you open the project.",
                 QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel,
             )
             if answer != QMessageBox.Yes:
@@ -496,7 +509,11 @@ class MistApp(QMainWindow):
                 return False
             dlg.close()
 
+        self._write_session_snapshot(clean_exit=True)
+
         # __init__ と同じ初期状態に戻す
+        self._session_timer.stop()
+        self._session_hold = False
         self.store = TreeStore()
         self.project_folder = None
         self._selected = {}
@@ -572,6 +589,8 @@ class MistApp(QMainWindow):
 
         self.store = store
         self.project_folder = folder
+        # 再開するかを聞き終えるまで session/ を上書きしない（_offer_resume が解除する）
+        self._session_hold = True
         self._selected = {}
         self._highlighted_source_id = None
         self._highlighted_tree_id = None
@@ -601,12 +620,14 @@ class MistApp(QMainWindow):
                 f"Opened {len(self.store.meta.sources)} source(s) / "
                 f"{len(self.store.meta.trees)} tree(s) (not loaded){self._orphan_raw_note()}"
             )
-            QMessageBox.information(
-                self, "Project opened",
-                f"Opened {folder.name}.\n\n"
-                f"{len(self.store.meta.sources)} source(s) / "
-                f"{len(self.store.meta.trees)} tree(s) (not loaded yet).",
-            )
+            if not self._offer_resume(folder):
+                QMessageBox.information(
+                    self, "Project opened",
+                    f"Opened {folder.name}.\n\n"
+                    f"{len(self.store.meta.sources)} source(s) / "
+                    f"{len(self.store.meta.trees)} tree(s) (not loaded yet).",
+                )
+        self._session_hold = False
 
     def _orphan_raw_note(self) -> str:
         """ゴミ回収が見つけたraw/の孤児をステータスに一言添える（v3 §4.3）。
@@ -620,6 +641,137 @@ class MistApp(QMainWindow):
             return ""
         ids = ", ".join(f"{sid:04d}" for sid in orphans)
         return f" (raw/ still holds source(s) {ids} that the catalog does not reference)"
+
+    # ──────────────────────────────────────
+    # 作業状態（session/、developer_guide.md §10）
+    # ──────────────────────────────────────
+
+    def _schedule_session_save(self):
+        """作業状態の書き出しを予約する（デバウンス）。状態が変わり得る所から気軽に呼んでよい。
+
+        `_redraw`（Hide / Undo / ロード / eye / lock / 高さ / 選択 / Create Tree はすべて
+        ここを通る）と、シーンのカメラ操作の終了（`on_camera_settled`）から呼ばれる。
+        """
+        if self.project_folder is None or self._session_hold:
+            return
+        self._session_timer.start()
+
+    def _write_session_snapshot(self, clean_exit: bool = False):
+        """作業状態を `session/` へ書く。失敗してもログに残すだけで作業は止めない。
+
+        `clean_exit=True` は正常に閉じるときだけ（Close / Open / New Project、ウィンドウを
+        閉じる）。次に開いたとき False のまま残っていれば、前回は異常終了だったとわかる。
+        Height ClipのEdit中のプレビュー値は書かない（確定値の height_range だけ）。
+        """
+        self._session_timer.stop()
+        if self.project_folder is None or self._session_hold:
+            return
+        try:
+            info, masks = self.store.export_view_snapshot(self._selected)
+            info["clean_exit"] = bool(clean_exit)
+            info["saved_at"] = ps.utc_now_iso()
+            info["camera"] = self.scene.camera_state()
+            ps.write_session(self.project_folder, info, masks)
+        except Exception as e:
+            print(f"[Session] could not write the work state: {e!r}")
+
+    def _offer_resume(self, folder: Path) -> bool:
+        """前回の作業状態があれば再開するかを聞き、選ばれたら復元する。
+
+        聞いたかどうか（＝「Project opened」の完了ダイアログを代わりに出したか）を返す。
+        「再開しない」を選んでも session/ は消さない（次に何か操作すれば上書きされる）。
+        """
+        loaded = ps.load_session(folder)
+        if loaded is None:
+            return False
+        info, masks = loaded
+        n_src = len(info.get("sources", []))
+        n_tree = len(info.get("trees", []))
+        if n_src == 0 and n_tree == 0:
+            return False
+
+        when = str(info.get("saved_at", "")).replace("T", " ").replace("Z", " UTC")
+        if info.get("clean_exit"):
+            head = f"Opened {folder.name}.\n\nResume the work state from when it was last closed?"
+        else:
+            head = (f"Opened {folder.name}.\n\nMIST did not exit normally last time.\n"
+                    "Resume the work state from just before that?")
+        answer = QMessageBox.question(
+            self, "Resume previous work",
+            f"{head}\n\n"
+            f"{n_src} source(s) / {n_tree} tree(s) loaded, with their hidden points, "
+            f"eye / lock, height clip, selection and camera.\nSaved: {when}",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes,
+        )
+        if answer == QMessageBox.Yes:
+            self._restore_session(info, masks)
+        return True
+
+    def _restore_session(self, info: dict, masks: dict):
+        """作業状態を復元する。ロードは通常のロードと同じ TreeStore.load_* を順に呼ぶ。
+
+        目録から消えたソース・個体は飛ばし、合わなかったマスクと合わせてステータスに出す。
+        途中で失敗しても、そこまでにロードできたものはそのまま残す。
+        """
+        meta = self.store.meta
+        try:
+            sids = [int(e["id"]) for e in info.get("sources", [])]
+            tids = [int(e["id"]) for e in info.get("trees", [])]
+        except (TypeError, KeyError, ValueError):
+            QMessageBox.warning(self, "Resume previous work", "The saved work state is unreadable.")
+            return
+        todo = [("source", sid) for sid in sids if sid in meta.sources] + \
+               [("tree", tid) for tid in tids if tid in meta.trees]
+        n_gone = len(sids) + len(tids) - len(todo)
+
+        dlg = self._show_busy("Restoring...")
+        selected: dict = {}
+        skipped: list[str] = []
+        try:
+            for i, (kind, ident) in enumerate(todo, 1):
+                name = (meta.sources[ident].name if kind == "source" else meta.trees[ident].name)
+                dlg.setLabelText(f"Loading {kind} {i}/{len(todo)}: {name}")
+                QApplication.processEvents()
+                if kind == "source":
+                    self.store.load_source(ident)
+                else:
+                    self.store.load_tree(ident)
+            selected, skipped = self.store.restore_view_state(info, masks)
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Resume previous work",
+                                 f"Could not restore the work state completely:\n{e}")
+            dlg = self._show_busy("Updating view...")
+        dlg.setLabelText("Updating view...")
+        QApplication.processEvents()
+        self._after_load_change(was_empty=True)   # 選択はここで一度捨てられる
+        self._selected = selected
+        self.panel.set_hide_button_enabled(bool(selected))
+        camera = info.get("camera")
+        if camera:
+            try:
+                self.scene.set_camera_state(camera)
+            except (TypeError, KeyError, ValueError):
+                pass
+        self._redraw()
+        dlg.close()
+        # 復元できた状態を、異常終了の印（clean_exit=False）つきで書き直しておく
+        self._session_hold = False
+        self._schedule_session_save()
+
+        note = ""
+        dropped = n_gone + len([s for s in skipped if "(not loaded)" not in s])
+        if dropped:
+            note = f" ({dropped} item(s) could not be restored — the project changed since)"
+        self.panel.set_status(
+            f"Resumed {len(todo)} loaded item(s) — {self._visible_point_count():,} pts visible"
+            + (f", {self._selection_count():,} selected" if selected else "") + note
+        )
+
+    def closeEvent(self, event):
+        """ウィンドウを閉じる＝正常終了。作業状態を clean_exit=True で書いてから閉じる。"""
+        self._write_session_snapshot(clean_exit=True)
+        super().closeEvent(event)
 
     def _open_with_prev_generation(self, folder: Path, err: "ProjectRefsMissingError"):
         """目録の参照先が欠けているときの「1つ前の世代で開く / 中止」（v3 §5.1 手順4）。
@@ -939,6 +1091,7 @@ class MistApp(QMainWindow):
         Height ClipのEdit中（`_height_edit_range is not None`）は`_redraw_height_edit`へ
         分岐する（範囲外の点も暗く描く）。
         """
+        self._schedule_session_save()
         if self._height_edit_range is not None:
             self._redraw_height_edit()
             return
@@ -1759,9 +1912,11 @@ class MistApp(QMainWindow):
 
     def _on_source_lock_changed(self, source_id: int, locked: bool):
         self.store.set_source_locked(source_id, locked)
+        self._schedule_session_save()   # 描画は変わらないので_redrawを通らない
 
     def _on_tree_lock_changed(self, tree_id: int, locked: bool):
         self.store.set_tree_locked(tree_id, locked)
+        self._schedule_session_save()
 
     def _on_source_highlighted(self, sid: int | None):
         self._identify_active = False  # パネル由来のハイライトに切替（Escでは消さない）

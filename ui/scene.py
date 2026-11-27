@@ -79,6 +79,10 @@ PointCloudScene.end_overlay_interaction  ：　begin_overlay_interactionを解�
 PointCloudScene.set_view_preset  ：　azimuth/elevationをプリセット値にする（bbox指定時は続けてfit）
 PointCloudScene.zoom_to_fit      ：　現在の向きのままbboxに合わせてcenter/distanceを調整
 PointCloudScene.set_camera_center：　回転中心（カメラcenter）を設定
+PointCloudScene.camera_state     ：　center/distance/azimuth/elevationをJSONにできるdictで返す（作業状態の保存用）
+PointCloudScene.set_camera_state ：　camera_stateの結果を適用する（scale_factorはdistanceから再計算）
+PointCloudScene.on_camera_settled：　カメラ操作（ドラッグ/ホイール/アニメ/プリセット/Fit）が
+                                    落ち着いたときに呼ぶコールバック（引数なし、Noneなら呼ばない）
 PointCloudScene.is_pick_mode_active：　ポリゴン選択/中心ピック/所属ピックのいずれかが
                                     モード中か（property。main.pyにprivate属性を触らせないため）
 PointCloudScene.screen_projection_matrix：　ワールド→スクリーンの合成同次変換行列(4,4)を取得
@@ -229,7 +233,9 @@ class PointCloudScene:
     def __init__(self, on_polygon_selected: Optional[Callable] = None,
                  on_selection_cancelled: Optional[Callable] = None,
                  on_center_pick: Optional[Callable] = None,
-                 on_identify_pick: Optional[Callable] = None):
+                 on_identify_pick: Optional[Callable] = None,
+                 on_camera_settled: Optional[Callable] = None):
+        self.on_camera_settled = on_camera_settled
         self.on_polygon_selected = on_polygon_selected
         self.on_selection_cancelled = on_selection_cancelled
         self.on_center_pick = on_center_pick
@@ -470,6 +476,12 @@ class PointCloudScene:
         self._lod_holders.discard(holder)
         if not self._lod_holders and self._lod_needed:
             self._apply_layer_visibility()
+        if not self._lod_holders and holder != "overlay":
+            self._notify_camera_settled()
+
+    def _notify_camera_settled(self):
+        if self.on_camera_settled is not None:
+            self.on_camera_settled()
 
     def begin_overlay_interaction(self):
         """キャンバス上のQtオーバーレイ（下部バー等）の操作中、LOD表示を保持する。
@@ -687,6 +699,24 @@ class PointCloudScene:
         self.hide_pick_label()
         if self._center_marker.visible:
             self._update_center_marker()
+        self._notify_camera_settled()
+
+    def camera_state(self) -> dict:
+        """カメラの状態（作業状態の保存用）。fov と scale_factor は持たない（fovは固定、
+        scale_factorはdistanceから決まる、`_apply_camera`）。"""
+        cam = self.view.camera
+        return {
+            "center": [float(v) for v in cam.center],
+            "distance": float(cam.distance),
+            "azimuth": float(cam.azimuth),
+            "elevation": float(cam.elevation),
+        }
+
+    def set_camera_state(self, state: dict):
+        """`camera_state` の結果を適用する。"""
+        self.view.camera.azimuth = float(state["azimuth"])
+        self.view.camera.elevation = float(state["elevation"])
+        self._apply_camera(np.asarray(state["center"], dtype=float), float(state["distance"]))
 
     def set_camera_center(self, xyz: np.ndarray):
         target = np.array([float(xyz[0]), float(xyz[1]), float(xyz[2])])

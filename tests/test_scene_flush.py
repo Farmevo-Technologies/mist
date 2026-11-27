@@ -57,6 +57,7 @@ def _make_app(visible_indices: dict, xyz_by_key: dict) -> object:
     app._highlighted_source_id = None
     app._highlighted_tree_id = None
     app._height_edit_range = None
+    app._schedule_session_save = lambda: None   # 作業状態の保存予約（ここでは見ない）
     return app
 
 

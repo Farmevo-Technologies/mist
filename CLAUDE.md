@@ -61,9 +61,13 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Height Clip Edit exits only via `_end_height_edit` and never changes `height_range`.
 - Height clip changes keep `_selected`. Hide / Create Tree stop and offer a height reset while
   selected points are outside it. Invert ignores the height clip.
-- Colors, eye and lock are not saved.
-- On disk (`docs/developer_guide.md`) only `project.json` is ever replaced; the commit is
-  `project_store.commit_catalog`. Only `json_version: 3` opens. Dirty trees can't be unloaded.
+- Colors are not saved. The work state (loaded pools, Hide, eye/lock, height range, selection,
+  camera) goes to `session/` (developer_guide §10): `TreeStore.export_view_snapshot` /
+  `restore_view_state`, written by `MistApp._schedule_session_save` (debounced from `_redraw`).
+  Masks are stored in stable ids (source = local_id space, tree = rows + ref), never pool rows.
+  `session/` is outside the generations: opening a project never depends on it.
+- In the generational store (`docs/developer_guide.md`) only `project.json` is ever replaced; the
+  commit is `project_store.commit_catalog`. Only `json_version: 3` opens. Dirty trees can't be unloaded.
 - Draw only via `set_layer` + `commit_layers`. Project via `screen_projection_matrix`
   checked by `verify_projection_matrix`; never hand-roll MVP math.
 

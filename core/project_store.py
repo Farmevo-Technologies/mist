@@ -64,6 +64,10 @@ import_las_to_npy       ：　raw/Sources/<sid>/xyz.npy（open_memmapで直接�
 [検証（v3 §5.2）]
 check_refs              ：　目録が参照するファイルが実在するかだけを確認する。存在しないパスの一覧を返す
 
+[作業状態（session/、§10。世代管理の外）]
+write_session           ：　session/masks-<token>.npz（bitマスク）→ session/session.json の順に書く
+load_session            ：　session.jsonとmasksを読む。無い/壊れている/形式違いならNone
+
 [ゴミ回収（v3 §4.3）]
 collect_garbage         ：　rev/prev_revの2世代から参照されないrevs/*.json・data/配下の版を削除する。
                           raw/の孤児は削除済みソース（sid < next_source_id、v3 §4.6）だけ削除し、
@@ -836,3 +840,89 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                 orphan_raw_source_ids.append(sid)
 
     return sorted(orphan_raw_source_ids)
+
+
+# ──────────────────────────────────────
+# 作業状態（session/、developer_guide.md §10）
+# ──────────────────────────────────────
+#
+# 世代管理（project.json / revs / data / raw）の**外側**にある使い捨てのファイル。
+# プロジェクトを開く条件ではなく、`TreeStore.open` も `check_refs` も `collect_garbage` も
+# このフォルダを読まない。壊れていても無視するだけでプロジェクトは必ず開ける。
+#
+#   session/session.json        … 作業状態の本体。一時ファイル → fsync → os.replace で置換する
+#   session/masks-<token>.npz   … Hide / 選択の bit マスク。毎回新しい名前で書き、
+#                                 session.json が名前で指す。古いものは置換の後に消す
+
+SESSION_DIRNAME = "session"
+SESSION_JSON_NAME = "session.json"
+SESSION_FORMAT = 1
+_SESSION_MASKS_PREFIX = "masks-"
+_SESSION_MASK_LEN_SUFFIX = "__len"
+
+
+def session_dir(folder: str | Path) -> Path:
+    return Path(folder) / SESSION_DIRNAME
+
+
+def write_session(folder: str | Path, info: dict, masks: dict[str, np.ndarray]) -> None:
+    """作業状態を書く。`masks` は bool 配列（キーは英数字と `_` のみ）。
+
+    順序は masks → session.json。masks は毎回新しい名前で書くので、session.json の
+    置換より前に落ちても前の session.json は前の masks を指したまま完全に残る。
+    置換の後で、参照されなくなった masks を消す（失敗は無視する）。
+    """
+    d = session_dir(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(8)
+    masks_name = f"{_SESSION_MASKS_PREFIX}{token}.npz"
+
+    arrays: dict[str, np.ndarray] = {}
+    for key, mask in masks.items():
+        mask = np.asarray(mask, dtype=bool)
+        arrays[key] = np.packbits(mask)
+        arrays[key + _SESSION_MASK_LEN_SUFFIX] = np.array(len(mask), dtype=np.int64)
+    masks_path = d / masks_name
+    with open(masks_path, "wb") as f:
+        np.savez(f, **arrays)
+        f.flush()
+        os.fsync(f.fileno())
+
+    _atomic_write_json(d / SESSION_JSON_NAME,
+                       {**info, "format": SESSION_FORMAT, "masks_file": masks_name})
+
+    for entry in d.iterdir():
+        if (entry.name.startswith(_SESSION_MASKS_PREFIX) and entry.suffix == ".npz"
+                and entry.name != masks_name):
+            _unlink_ignore_errors(entry)
+
+
+def load_session(folder: str | Path) -> Optional[tuple[dict, dict[str, np.ndarray]]]:
+    """作業状態を読む。無い・壊れている・形式が違う場合は None。
+
+    session.json は読めたが masks が読めない場合は、masks を空にして返す
+    （ロード一覧・eye/lock・カメラだけでも戻せるほうが良いため）。
+    """
+    d = session_dir(folder)
+    try:
+        with open(d / SESSION_JSON_NAME, "r", encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict) or info.get("format") != SESSION_FORMAT:
+        return None
+
+    masks: dict[str, np.ndarray] = {}
+    masks_name = info.get("masks_file")
+    if isinstance(masks_name, str) and masks_name.startswith(_SESSION_MASKS_PREFIX):
+        try:
+            with np.load(d / masks_name, allow_pickle=False) as npz:
+                for key in npz.files:
+                    if key.endswith(_SESSION_MASK_LEN_SUFFIX):
+                        continue
+                    n = int(npz[key + _SESSION_MASK_LEN_SUFFIX])
+                    masks[key] = np.unpackbits(npz[key], count=n).astype(bool)
+        except Exception:
+            masks = {}
+    return info, masks
+

@@ -112,6 +112,13 @@ TreeStore.set_height_range     ：　表示するZ区間を設定（Noneで解�
 TreeStore.clip_by_indices_exclude：　指定行を非表示にする＝Hide（差分をUndo履歴へ積む）
 TreeStore.undo_clip / reset_clip
 
+[作業状態（session/、developer_guide.md §10）]
+TreeStore.export_view_snapshot：　ロード一覧・eye/lock・height_range・Hide・選択を、プールの行番号に
+                          依存しない形（ソース=local_id空間、個体=行+ref）で返す（読み取りのみ）
+TreeStore.restore_view_state：　ロード済みプールへ export_view_snapshot の結果を適用する
+                          （合わないものは捨てて報告する）
+TreeStore._snap_cache  ：　export_view_snapshotの変換結果のキャッシュ（`is`判定）
+
 [編集]
 TreeStore.create_tree  ：　選択点を両プールから抜き取り、新しい個体プールへ移す
 TreeStore.rename_tree  ：　meta上の個体名を変更する（npyには触れない）
@@ -362,6 +369,11 @@ class TreeStore:
         # （key -> (xyz, mask, idx)）。_vis_cache と同じく `is` 判定のみで当たる（不変条件V）。
         # アンロード時にpopすること。
         self._novh_cache: dict[PoolKey, tuple] = {}
+
+        # export_view_snapshot の変換結果のキャッシュ（(tag, key) -> (row_mask, local_id, out)）。
+        # _vis_cache と同じく `is` 判定のみで当たる（不変条件V）。ロードされていないプールの
+        # エントリは export_view_snapshot 自身が捨てる。
+        self._snap_cache: dict[tuple[str, PoolKey], tuple] = {}
 
         self.source_colors: dict[int, list[float]] = {}
         self.tree_colors: dict[int, list[float]] = {}
@@ -1031,6 +1043,161 @@ class TreeStore:
             self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
                 np.ones(len(pool.xyz), dtype=bool)
         self._update_visible_indices()
+
+    # ──────────────────────────────────────
+    # 作業状態（session/、developer_guide.md §10）
+    # ──────────────────────────────────────
+
+    @staticmethod
+    def _snap_key(tag: str, key: PoolKey) -> str:
+        """masks のキー（"hide_src_1" / "sel_tree_12"）。npz のメンバ名に使うので英数字と `_` だけ。"""
+        return f"{tag}_{key[0]}_{key[1]}"
+
+    def _stable_mask(self, tag: str, key: PoolKey, rows: np.ndarray, invert: bool) -> np.ndarray:
+        """プールの行マスクを保存用の形へ変換する（結果は `_snap_cache` に載る）。
+
+        - 未分類プール … 長さ `n_points` の local_id 空間。ロード順や `unassign_tree` の
+          追記で行番号が変わっても、世代が進んで他の点が個体へ移っても意味が変わらない
+        - 個体プール  … 行のまま（行が変わるのは版が変わるときだけで、復元側が ref で照合する）
+        `invert` は clip_mask（True=表示）を「True=隠した」へ反転するため。
+        """
+        kind, ident = key
+        local_id = self.loaded_sources[ident].local_id if kind == POOL_SOURCE else None
+        c = self._snap_cache.get((tag, key))
+        if c is not None and c[0] is rows and c[1] is local_id:
+            return c[2]
+        flagged = ~rows if invert else rows
+        if kind == POOL_SOURCE:
+            out = np.zeros(self.meta.sources[ident].n_points, dtype=bool)
+            out[local_id[flagged]] = True
+        else:
+            out = np.ascontiguousarray(flagged, dtype=bool)
+        self._snap_cache[(tag, key)] = (rows, local_id, out)
+        return out
+
+    def export_view_snapshot(self, selected: dict[PoolKey, np.ndarray] | None = None
+                             ) -> tuple[dict, dict[str, np.ndarray]]:
+        """作業状態を `project_store.write_session` に渡せる形で返す。view_state は変更しない。
+
+        Parameters
+        ----------
+        selected : PoolKey -> そのプール全長の bool マスク（`MistApp._selected`）
+
+        Returns
+        -------
+        (info, masks)
+            info  : JSON にできる dict（rev / sources / trees / height_range）
+            masks : "hide_<kind>_<id>" / "sel_<kind>_<id>" -> bool 配列。何も立っていない
+                    マスクは入れない（全表示・未選択が既定値）
+        """
+        vs = self.view_state
+        info = {
+            "rev": self.meta.rev,
+            "sources": [
+                {"id": int(sid),
+                 "visible": bool(vs["source_visible"].get(sid, True)),
+                 "locked": bool(vs["source_locked"].get(sid, False))}
+                for sid in self.loaded_sources if sid in self.meta.sources
+            ],
+            "trees": [
+                {"id": int(tid), "ref": self.meta.trees[tid].ref,
+                 "visible": bool(vs["tree_visible"].get(tid, True)),
+                 "locked": bool(vs["tree_locked"].get(tid, False))}
+                for tid in self.loaded_trees if tid in self.meta.trees
+            ],
+            "height_range": (None if vs["height_range"] is None
+                             else [float(vs["height_range"][0]), float(vs["height_range"][1])]),
+        }
+
+        masks: dict[str, np.ndarray] = {}
+        live: set[tuple[str, PoolKey]] = set()
+
+        def _put(tag: str, key: PoolKey, rows: np.ndarray, invert: bool):
+            kind, ident = key
+            if kind == POOL_SOURCE:
+                if ident not in self.loaded_sources or ident not in self.meta.sources:
+                    return
+            elif ident not in self.loaded_trees or ident not in self.meta.trees:
+                return
+            if len(rows) != self.pool_len(key):
+                return  # 呼び出し側の選択が古い（プール構成が変わった直後）
+            if (rows.all() if invert else not rows.any()):
+                return
+            live.add((tag, key))
+            masks[self._snap_key(tag, key)] = self._stable_mask(tag, key, rows, invert)
+
+        for key, mask in vs["clip_mask"].items():
+            _put("hide", key, mask, invert=True)
+        for key, mask in (selected or {}).items():
+            _put("sel", key, mask, invert=False)
+
+        for k in [k for k in self._snap_cache if k not in live]:
+            del self._snap_cache[k]
+        return info, masks
+
+    def restore_view_state(self, info: dict, masks: dict[str, np.ndarray]
+                           ) -> tuple[dict[PoolKey, np.ndarray], list[str]]:
+        """ロード済みプールへ作業状態を適用する。プールのロードは呼び出し側が先に済ませる。
+
+        適用するのは eye / lock / height_range / Hide（clip_mask）。選択は view_state ではないので
+        行マスクに戻して返し、`MistApp._selected` への代入は呼び出し側が行う。
+        ロードされていないプール・目録に無いもの・長さが合わないマスク・ref が変わった個体の
+        マスクは捨て、何を捨てたかを返す。Undo履歴は空にする（行番号の差分は持ち越せない）。
+
+        Returns
+        -------
+        (selected, skipped)
+            selected : PoolKey -> プール全長の bool マスク（True が1つ以上あるものだけ）
+            skipped  : 捨てたものの説明（ステータス表示用）
+        """
+        vs = self.view_state
+        skipped: list[str] = []
+        selected: dict[PoolKey, np.ndarray] = {}
+
+        def _rows(tag: str, key: PoolKey, ref_ok: bool) -> np.ndarray | None:
+            m = masks.get(self._snap_key(tag, key))
+            if m is None:
+                return None
+            kind, ident = key
+            if not ref_ok:
+                skipped.append(f"{tag} of tree {ident} (tree changed since)")
+                return None
+            if kind == POOL_SOURCE:
+                if len(m) != self.meta.sources[ident].n_points:
+                    skipped.append(f"{tag} of source {ident} (length mismatch)")
+                    return None
+                return m[self.loaded_sources[ident].local_id]
+            if len(m) != self.pool_len(key):
+                skipped.append(f"{tag} of tree {ident} (length mismatch)")
+                return None
+            return np.array(m, dtype=bool)
+
+        entries = [(POOL_SOURCE, e) for e in info.get("sources", [])] + \
+                  [(POOL_TREE, e) for e in info.get("trees", [])]
+        for kind, e in entries:
+            ident = int(e["id"])
+            loaded = self.loaded_sources if kind == POOL_SOURCE else self.loaded_trees
+            if ident not in loaded:
+                skipped.append(f"{'source' if kind == POOL_SOURCE else 'tree'} {ident} (not loaded)")
+                continue
+            key = (kind, ident)
+            prefix = "source" if kind == POOL_SOURCE else "tree"
+            vs[f"{prefix}_visible"][ident] = bool(e.get("visible", True))
+            vs[f"{prefix}_locked"][ident] = bool(e.get("locked", False))
+            ref_ok = kind == POOL_SOURCE or e.get("ref") == self.meta.trees[ident].ref
+
+            hidden = _rows("hide", key, ref_ok)
+            if hidden is not None:
+                vs["clip_mask"][key] = ~hidden  # 不変条件V: 新しい配列で差し替える
+            sel = _rows("sel", key, ref_ok)
+            if sel is not None and sel.any():
+                selected[key] = sel
+
+        hr = info.get("height_range")
+        vs["height_range"] = None if hr is None else (float(hr[0]), float(hr[1]))
+        vs["clip_history"].clear()
+        self._update_visible_indices()
+        return selected, skipped
 
     # ──────────────────────────────────────
     # 編集
