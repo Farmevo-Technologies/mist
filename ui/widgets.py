@@ -155,6 +155,7 @@ def _show_palette_popup(anchor: QWidget, on_pick: Callable[[list[float]], None],
     menu.addAction(action)
     rect = anchor.rect() if anchor_rect is None else anchor_rect
     menu.exec_(anchor.mapToGlobal(rect.bottomLeft()))
+    menu.deleteLater()   # 親付きのままだと開くたびにメニュー窓が残る（GDI/USERハンドルの消費）
 
 
 def _load_icon(filename: str, color: QColor) -> QIcon:

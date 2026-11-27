@@ -223,7 +223,14 @@ class MistApp(QMainWindow):
         return {key: np.flatnonzero(m).astype(np.int32) for key, m in self._selected.items()}
 
     def _show_busy(self, message: str) -> QProgressDialog:
+        """操作中ダイアログを出す。呼び出し側は必ず`close()`し、その後は触らないこと。
+
+        `WA_DeleteOnClose`は外せない。closeは隠すだけなので、無いと1操作ごとに
+        親付きのトップレベル窓（Windowsで GDI 2 / USER 3 ハンドル）が溜まり、
+        数千操作でプロセス上限（各10,000）に達して描画不能のまま落ちる。
+        """
         dlg = QProgressDialog(message, None, 0, 0, self._dialog_parent())
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
         dlg.setWindowTitle("Working")
         dlg.setWindowModality(Qt.WindowModal)
         dlg.setMinimumDuration(0)
@@ -773,6 +780,7 @@ class MistApp(QMainWindow):
             return
 
         progress = QProgressDialog("Reading LAS files...", None, 0, len(paths), self)
+        progress.setAttribute(Qt.WA_DeleteOnClose)   # _show_busyと同じ理由（closeだけでは窓が残る）
         progress.setWindowTitle("Reading")
         progress.setWindowModality(Qt.WindowModal)
         progress.setMinimumDuration(0)
@@ -1268,6 +1276,7 @@ class MistApp(QMainWindow):
         dlg.sig_load_requested.connect(self._on_object_load_requested)
         dlg.sig_adjacent_load_requested.connect(self._on_adjacent_load_requested)
         dlg.exec_()
+        dlg.deleteLater()   # 親付きのままだと閉じても窓とテーブルが残る（_show_busy参照）
 
     def _on_object_load_requested(self, kind: str, ident: int, load: bool):
         """(kind, ident) を既存のソース／個体のロードハンドラへ振り分ける。"""
@@ -1317,6 +1326,7 @@ class MistApp(QMainWindow):
                                  distance_fn=self._compute_c2c_distances)
         dlg.sig_visibility_requested.connect(self._on_object_visibility_requested)
         dlg.exec_()
+        dlg.deleteLater()   # 親付きのままだと閉じても窓とテーブルが残る（_show_busy参照）
         if self._c2c_results is not None:      # ダイアログ内で計算した距離をパネルへ出す
                                                 # （モーダルの裏では反映しない）
             # プロジェクト側2つ＋ロード済み1回
@@ -1630,7 +1640,9 @@ class MistApp(QMainWindow):
         box.addButton(QMessageBox.Cancel)
         box.setDefaultButton(btn_reset)
         box.exec_()
-        if box.clickedButton() is btn_reset:
+        reset = box.clickedButton() is btn_reset
+        box.deleteLater()
+        if reset:
             self.panel.reset_height_clip()
         return False
 
@@ -2309,6 +2321,11 @@ def main():
     crash_log.mark_started()
     # GLコンテキストは初回描画までに作られるので、イベントループに入ってから問い合わせる
     QTimer.singleShot(0, lambda: crash_log.log_gl_info(window.scene.canvas))
+    # GDI/USER ハンドル数の推移をログへ（破棄漏れで上限に達すると黙って落ちるため）
+    gui_res_timer = QTimer(window)
+    gui_res_timer.timeout.connect(crash_log.log_gui_resources)
+    gui_res_timer.start(crash_log.GUI_RESOURCE_LOG_MS)
+    QTimer.singleShot(0, crash_log.log_gui_resources)
 
     if len(sys.argv) > 1:
         folder = Path(sys.argv[1])

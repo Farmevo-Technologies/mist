@@ -153,6 +153,9 @@ class ExportSelectionDialog(QDialog):
                           tree_names: dict[int, str], tree_colors: dict[int, list[float]],
                           ) -> tuple[list[int], list[int]] | None:
         dialog = ExportSelectionDialog(parent, source_names, source_colors, tree_names, tree_colors)
-        if dialog.exec_() == QDialog.Accepted:
-            return dialog.selected_source_ids(), dialog.selected_tree_ids()
-        return None
+        try:
+            if dialog.exec_() == QDialog.Accepted:
+                return dialog.selected_source_ids(), dialog.selected_tree_ids()
+            return None
+        finally:
+            dialog.deleteLater()   # 親付きのままだと閉じても窓が残る（GDI/USERハンドルの消費）

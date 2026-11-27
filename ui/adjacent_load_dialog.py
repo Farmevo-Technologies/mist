@@ -352,6 +352,9 @@ class AdjacentLoadDialog(QDialog):
     def get_selection(parent, store: TreeStore, kind: str, ident: int, distance: float
                        ) -> tuple[list[int], list[int], float] | None:
         dialog = AdjacentLoadDialog(parent, store, kind, ident, distance)
-        if dialog.exec_() == QDialog.Accepted:
-            return dialog.selected_source_ids(), dialog.selected_tree_ids(), dialog._result_distance
-        return None
+        try:
+            if dialog.exec_() == QDialog.Accepted:
+                return dialog.selected_source_ids(), dialog.selected_tree_ids(), dialog._result_distance
+            return None
+        finally:
+            dialog.deleteLater()   # 親付きのままだと閉じても窓が残る（GDI/USERハンドルの消費）

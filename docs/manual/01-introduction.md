@@ -15,7 +15,7 @@ With MIST you can:
 - Save the selected points as a tree, and move points between trees
 - Export trees and the remaining unassigned points as LAS files
 
-📷 *Screenshot: main window with a few colored trees loaded (`main-window.png`)*
+![MIST main window with colored tree point clouds loaded](images/main-window.png)
 
 ## Key ideas
 

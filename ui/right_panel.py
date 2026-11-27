@@ -425,6 +425,7 @@ class RightPanel(QWidget):
             menu.addSeparator()
             act_delete = menu.addAction("Delete Source")
         chosen = menu.exec_(row.mapToGlobal(pos))
+        menu.deleteLater()   # 親付きのままだと右クリックのたびにメニュー窓が残る（GDI/USERハンドルの消費）
         if chosen is act_load:
             on_chosen(not loaded)
         elif chosen is act_adjacent:
@@ -572,6 +573,7 @@ class RightPanel(QWidget):
             group.addAction(act)
             act.triggered.connect(lambda _checked=False, k=spec.key: on_pick(k))
         menu.exec_(btn.mapToGlobal(btn.rect().bottomLeft()))   # _show_palette_popupと同じ出し方
+        menu.deleteLater()   # 親付きのままだと開くたびにメニュー窓が残る（GDI/USERハンドルの消費）
 
     def _update_loaded_metric_tooltip(self):
         """ロード済み⇅ボタンのツールチップを、`LoadedTreeView`が持つキー・候補から更新する

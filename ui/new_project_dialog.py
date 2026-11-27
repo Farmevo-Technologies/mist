@@ -100,6 +100,9 @@ class NewProjectDialog(QDialog):
     @staticmethod
     def get_new_project_folder(parent) -> Path | None:
         dialog = NewProjectDialog(parent)
-        if dialog.exec_() == QDialog.Accepted:
-            return dialog.folder()
-        return None
+        try:
+            if dialog.exec_() == QDialog.Accepted:
+                return dialog.folder()
+            return None
+        finally:
+            dialog.deleteLater()   # 親付きのままだと閉じても窓が残る（GDI/USERハンドルの消費）

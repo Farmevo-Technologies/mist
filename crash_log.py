@@ -11,6 +11,7 @@ crash_log.py
   - 未処理例外のトレースバック（メインスレッド・別スレッド）
   - ネイティブクラッシュ（OpenGLドライバ等）のPythonスタック（faulthandler）
   - Qtの警告メッセージ
+  - GDI/USER ハンドル数の推移（窓の破棄漏れによる枯渇の切り分け用）
 
 ログは `%LOCALAPPDATA%\\MIST\\logs\\mist-YYYYmmdd-HHMMSS.log`（起動ごとに1つ、新しい順に
 LOG_KEEP 個だけ残す）。
@@ -22,6 +23,8 @@ install          ：　ログファイルを開き、出力の差し替えと各
 install_qt       ：　Qtの警告をログへ流す（PyQt5のimport後に呼ぶ）
 mark_started     ：　メイン窓が出たことを記録する。以後の未処理例外は起動失敗として終了しない
 log_gl_info      ：　3Dビューの OpenGL の種類・版をログへ書く
+gui_resources    ：　このプロセスの GDI/USER ハンドル数（Windows以外は None）
+log_gui_resources：　GDI/USER ハンドル数を、前回から変わっていればログへ書く
 prune_logs       ：　古いログを消して新しい keep 個だけ残す
 """
 
@@ -37,12 +40,14 @@ from datetime import datetime
 from pathlib import Path
 
 LOG_KEEP = 10
+GUI_RESOURCE_LOG_MS = 60_000   # log_gui_resources を呼ぶ間隔（main.py のタイマー）
 _LOG_PREFIX = "mist-"
 
 _log_file = None      # install() が開いたログファイル（閉じずにプロセス終了まで持つ）
 _log_path: Path | None = None
 _in_hook = False      # ダイアログ表示中に再び例外が出たときの再入防止
 _started = False      # mark_started() 済み（メイン窓が出た）か。前なら起動失敗として終える
+_last_gui_resources: tuple[int, int] | None = None   # 直前に書いた (GDI, USER)
 
 
 def log_dir() -> Path:
@@ -144,6 +149,40 @@ def log_gl_info(canvas) -> None:
         print("[GL] " + "  ".join(f"{k[3:]}={v}" for k, v in info.items()))
     except Exception as e:
         print(f"[GL] failed to query OpenGL info: {e!r}")
+
+
+def gui_resources() -> tuple[int, int] | None:
+    """このプロセスの (GDI, USER) ハンドル数。Windows以外、または取得失敗なら None。
+
+    Windows は1プロセスあたり各 10,000 個が上限で、超えると GetDC/CreateDIBSection が
+    失敗して描画できなくなる（例外は出ずに固まって落ちる）。
+    HANDLE は 64bit なので argtypes を指定する（既定の int 変換だと上位が欠けて常に 0 が返る）。
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        u32.GetGuiResources.argtypes = (ctypes.c_void_p, ctypes.c_uint)
+        u32.GetGuiResources.restype = ctypes.c_uint
+        h = k32.GetCurrentProcess()
+        return int(u32.GetGuiResources(h, 0)), int(u32.GetGuiResources(h, 1))
+    except Exception:
+        return None
+
+
+def log_gui_resources() -> None:
+    """GDI/USER ハンドル数を、前回書いた値から変わっていればログへ書く。
+
+    操作のたびに増え続けるなら、どこかで窓（ダイアログ・メニュー）を破棄し忘れている。
+    """
+    global _last_gui_resources
+    res = gui_resources()
+    if res is None or res == _last_gui_resources:
+        return
+    _last_gui_resources = res
+    print(f"[GUI] GDI={res[0]}  USER={res[1]}")
 
 
 def _write_traceback(header: str, exc_type, exc, tb) -> None:
