@@ -12,7 +12,7 @@ about 1600×900, with a small sample dataset. Save as PNG with these names.
 | `quick-start-polygon.png` | A polygon being drawn around a tree | 03 |
 | `quick-start-tree.png` | The new tree in its own color and in the Project list | 03 |
 | `interface-overview.png` | Whole window with left panel / 3D view / right panel labeled | 04 |
-| `quick-start-btn-*.png` | Blank window with the step's button(s) boxed in orange | 03 |
+| `quick-start-btn-*.png` | Orange outlines mark each step’s button or Project list entry. New Project and Import LAS show the initial window. Later steps show a loaded point cloud. | 03 |
 | `load-neighbors.png` | Load Neighbors dialog after Search | 05 |
 | `height-clip.png` | Height bar over the 3D view during Edit | 05 |
 | `advance.png` | Advance window, Source tab | 05 |

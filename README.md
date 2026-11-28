@@ -46,14 +46,20 @@ prompts, the ZIP version, and updates.
 > In the current version, import initial tree segmentation results as **one LAS/LAZ file per tree**.
 > Splitting point clouds during import is planned for a future release.
 
-Use the buttons in the left panel:
-
 1. **New Project** — Create a project.
-2. **Import LAS** — Import LAS/LAZ files, then choose **Load** from the
-   **Project** list's context menu.
-3. **Start** — Draw a polygon around the points of one tree in the 3D view.
-4. **Create Tree** — Save the selection as a corrected tree.
-5. **Export LAS** — Export the corrected trees.
+2. **Import LAS** — Import the LAS/LAZ files. In the **Project** list, right-click
+   a source and choose **Load**.
+3. **Start** and **Hide** — Click **Start**, draw a polygon around points that obscure
+   the target tree, and right-click to finish. Click **Hide** to hide those points.
+   Rotate the view and repeat as needed.
+4. **Height Clip** (optional) — Click **Edit**, adjust the height range, and click **Apply**.
+   Use **Start** and **Hide** to clear obstructions in that range, then click **Reset**
+   under **Height Clip** to see the full tree again.
+5. **Create Tree** — Use **Start** to select the target tree’s points, then click
+   **Create Tree** to save them as a corrected tree.
+6. **Unload All** — Click **Unload All** at the bottom of the **Loaded** list to
+   clear the view. The corrected tree stays in the project.
+7. **Export LAS** — Select the corrected trees to export.
 
 ![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 
