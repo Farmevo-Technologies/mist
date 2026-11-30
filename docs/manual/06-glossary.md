@@ -1,4 +1,4 @@
-# 7. Glossary
+# 6. Glossary
 
 **Advance** — A table of all sources and trees with point counts, progress, size, and
 position. Opened from the table button in the right panel.
@@ -10,7 +10,8 @@ are *unassigned* and belong to their source.
 in **Advance (Loaded)**.
 
 **Clip** — Hiding points from view. MIST has two kinds: **Hide** (points you selected) and the
-**Height Clip** (points outside a height range). Neither deletes points, and neither is saved.
+**Height Clip** (points outside a height range). Neither deletes points or changes your
+trees. Both are kept in the work state and come back when you resume.
 
 **Eye** — The toggle that shows or hides a whole source or tree.
 
@@ -38,3 +39,8 @@ inside the shape is selected, at any depth.
 **Source** — One imported LAS/LAZ file inside the project.
 
 **Tree** — A set of points saved with **Create Tree**, representing one individual tree.
+
+**Work state / resume** — What you were in the middle of: loaded sources and trees, hidden
+points, eye and lock, the height clip, the selection, and the camera. MIST keeps it while a
+project is open and offers to resume it the next time you open the project. Colors and the
+Undo history are not kept.

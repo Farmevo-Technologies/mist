@@ -1,4 +1,4 @@
-# 6. Keyboard and Mouse Reference
+# 5. Keyboard and Mouse Reference
 
 ## Keyboard
 

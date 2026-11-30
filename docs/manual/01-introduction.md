@@ -20,7 +20,7 @@ With MIST you can:
 ## Key ideas
 
 A few concepts make the rest of this manual easier to follow. See the
-[Glossary](07-glossary.md) for short definitions.
+[Glossary](06-glossary.md) for short definitions.
 
 **Project.** All work happens inside a project folder. You create it once with
 **New Project**, then import LAS/LAZ files into it.
@@ -34,16 +34,19 @@ and trees to **load**, so you can work on a small area of a very large dataset.
 
 **Automatic saving.** There is no Save button. MIST saves the project every time you import
 files, create a tree, rename one, or return one to unassigned, so you can close the project
-at any time. View settings — colors, eye and lock toggles, hidden points, and the height
-clip — are not saved and return to their defaults when you reopen the project.
+at any time. Your work state — what is loaded, hidden points, eye and lock toggles, the height
+clip, the selection, and the camera — is kept separately, and MIST offers to resume it the
+next time you open the project, even after an unexpected exit. Colors are not kept.
 
 ## A typical workflow
 
 1. Create a project and import your LAS/LAZ files.
-2. Load one source (and its neighbors, if trees cross file boundaries).
+2. Load one source (and its neighbors, if trees cross file boundaries), then unload the
+   clouds you do not need.
 3. Draw polygons to select the points of one tree; hide points in the way as you go.
 4. Click **Create Tree**.
-5. Repeat until the source's progress reaches *Done*.
+5. Unload everything and repeat for the next tree, until the source's progress reaches
+   *Done*.
 6. Export the trees as LAS files.
 
-The [Quick Start](03-quick-start.md) walks through this once from start to finish.
+The [Workflow](04-workflow.md) chapter walks through each step in detail.

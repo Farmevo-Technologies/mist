@@ -673,40 +673,127 @@ session/
 └── masks-<token>.npz     # Hide / 選択の bit マスク（np.packbits）。毎回新しい名前
 ```
 
-`session.json` のキー: `format`（`1`）、`rev`（書いた時点の世代、参考）、`clean_exit`、
-`saved_at`、`masks_file`、`sources` / `trees`（ロード順。`id`・`visible`・`locked`、個体は
-`ref` も）、`height_range`、`camera`（`center`・`distance`・`azimuth`・`elevation`）。
-
 書く順序は **masks → session.json**。masks は毎回新しい名前なので、置換の前に落ちても
 前の `session.json` は前の masks を指したまま完全に残る。置換の後、参照されなくなった
 masks を消す（失敗は無視）。
 
-### 10.3 マスクの座標系
+1 回の書き出しは 3 か所で組み立てる。
 
-プールの行番号はロード順や `unassign_tree` の追記で変わるので、保存には使わない。
+| 担当 | 作るもの |
+|---|---|
+| `TreeStore.export_view_snapshot` | `rev`・`sources`・`trees`・`height_range` と、masks の中身（bool 配列） |
+| `MistApp._write_session_snapshot` | `clean_exit`・`saved_at`・`camera`（`PointCloudScene.camera_state`）を足す |
+| `project_store.write_session` | `format`・`masks_file` を足し、npz と JSON をディスクへ書く |
 
-| プール | 保存する形 | 復元の条件 |
+### 10.3 session.json
+
+```json
+{
+  "rev": "000012-a3f1",
+  "sources": [
+    { "id": 1, "visible": true,  "locked": false },
+    { "id": 2, "visible": false, "locked": false }
+  ],
+  "trees": [
+    { "id": 7, "ref": "000005-2b7c", "visible": true, "locked": true }
+  ],
+  "height_range": [12.5, 18.0],
+  "clean_exit": false,
+  "saved_at": "2026-11-30T04:12:09Z",
+  "camera": {
+    "center": [369490.2, 8074950.8, 25.1],
+    "distance": 63.4,
+    "azimuth": 45.0,
+    "elevation": 30.0
+  },
+  "format": 1,
+  "masks_file": "masks-9f2c4e01a7b3d856.npz"
+}
+```
+
+| キー | 型 | 意味 |
 |---|---|---|
-| 未分類プール | 長さ `n_points` の **local_id 空間**のマスク | 長さが目録の `n_points` と一致 |
-| 個体プール | 行のマスク | 目録の `ref` が保存時と一致 |
+| `format` | int | この形式の版数。`1` 以外なら `load_session` は丸ごと無視する |
+| `rev` | str | 書いた時点の世代の rev ID。**参考情報で、復元には使わない**（照合は個体ごとの `ref` で行う） |
+| `clean_exit` | bool | 正常に閉じたときだけ `true`。`false` が残っていれば前回は異常終了（§10.5） |
+| `saved_at` | str | 書いた時刻（UTC、RFC 3339、秒精度）。再開ダイアログに出すだけ |
+| `masks_file` | str | 同じフォルダの npz のファイル名。`masks-` で始まらなければ読まない |
+| `sources` | list | ロードしていたソース。**ロード順** |
+| `sources[].id` | int | source_id |
+| `sources[].visible` | bool | eye（`view_state["source_visible"]`） |
+| `sources[].locked` | bool | lock（`view_state["source_locked"]`） |
+| `trees` | list | ロードしていた個体。**ロード順** |
+| `trees[].id` | int | tree_id |
+| `trees[].ref` | str | 書いた時点の目録の `trees[tid].ref`。復元時に今の `ref` と比べ、違えばその個体のマスクを捨てる |
+| `trees[].visible` / `trees[].locked` | bool | eye / lock（`tree_visible` / `tree_locked`） |
+| `height_range` | [z_min, z_max] \| null | 確定済みの高さクリップ（点の Z 座標そのまま）。`null` は解除。Edit 中のプレビュー値は書かない |
+| `camera.center` | [x, y, z] | 回転中心（点群と同じ座標系。オフセットは引いていない） |
+| `camera.distance` | float | center からの距離。`scale_factor` はここから再計算する（`fov` は固定なので保存しない） |
+| `camera.azimuth` / `camera.elevation` | float | 向き（度） |
 
-未分類プールのマスクは、保存の後に世代が進んで他の点が個体へ移っていても同じ点を指す
-（移った点の bit は無視されるだけ）。個体は版が変わっていれば、その個体のマスクだけを
-捨てて全表示で載せる。キーは `hide_<kind>_<id>` / `sel_<kind>_<id>`、何も立っていない
-マスクは書かない。
+- 目録（§3.2）と違い、`sources` / `trees` は **ID をキーにした object ではなく配列**。ロード順を残すため。
+  `id` は JSON の数値で書く
+- 書くのはロード済みかつ目録に載っているものだけ。ロードしていないソース・個体は出てこない
+- 再開時のロードはソース全部 → 個体全部の順で、それぞれの配列の順に行う
+  （ソースと個体をまたいだロード順は戻らないが、表示には影響しない）
 
-### 10.4 いつ書くか・異常終了の判定
+### 10.4 `masks-<token>.npz`
+
+`np.savez`（非圧縮）で書き、`np.load(..., allow_pickle=False)` で読む。マスク 1 つにつき
+メンバが 2 つ並ぶ。
+
+| メンバ名 | dtype / 形 | 中身 |
+|---|---|---|
+| `<key>` | uint8 / (ceil(n/8),) | bool マスクを `np.packbits`（既定のビット順 `big`）で詰めたもの |
+| `<key>__len` | int64 / () | 元の長さ n。`np.unpackbits(..., count=n)` で戻すのに使う |
+
+`<key>` は `<tag>_<kind>_<id>`（`TreeStore._snap_key`）。
+
+| 部分 | 値 | 意味 |
+|---|---|---|
+| `tag` | `hide` | Hide で隠した点。**True = 隠した**（`clip_mask` の True=表示 を反転して書く） |
+|  | `sel` | 選択（`MistApp._selected`）。True = 選択中 |
+| `kind` | `src` / `tree` | PoolKey の種類（`POOL_SOURCE` / `POOL_TREE`） |
+| `id` | 10 進数（ゼロ埋めなし） | source_id / tree_id |
+
+例: `hide_src_1`、`hide_src_1__len`、`sel_tree_7`、`sel_tree_7__len`。
+
+**何も立っていないマスクは書かない。** メンバが無いことが既定値（全表示・未選択）を表すので、
+Hide も選択もしていなければ npz は空になる。npz が読めなかったときは masks を空として扱い、
+ロード一覧・eye / lock・高さ・カメラだけを戻す。
+
+#### マスクの座標系
+
+プールの行番号はロード順や `unassign_tree` の追記で変わるので、そのまま保存しない。
+
+| プール | マスクの長さ | i 番目の bit が指す点 | 復元（`restore_view_state`） | 捨てる条件 |
+|---|---|---|---|---|
+| 未分類プール | 目録の `sources[sid].n_points` | local_id = i の点 | `mask[pool.local_id]` で今のプールの行マスクへ引き直す | 長さが今の `n_points` と違う |
+| 個体プール | 個体プールの行数 | `data/trees/<tid>/<ref>/` の i 行目 | そのまま行マスクとして使う | `ref` が変わった、または長さが違う |
+
+未分類プールは local_id 空間なので、保存の後に世代が進んでも同じ点を指し続ける。
+
+- 保存後に個体へ移った点 … 今の未分類プールに無いので、その bit は読まれないだけ
+- 保存後に個体から戻ってきた点（`unassign_tree`）… 保存時はこのプールに無かったので bit は
+  False。表示・未選択で載る
+
+個体プールの行は版（`ref`）ごとに固定なので、`ref` が同じなら行マスクのままで正しい。版が
+変わっていれば、その個体の Hide と選択だけを捨てて全表示・未選択で載せる（ロード・eye / lock は戻す）。
+
+変換結果は `TreeStore._snap_cache` に `(tag, key) -> (rows, local_id, out)` で載り、`rows` と
+`local_id` が `is` で同じなら作り直さない（配列は差し替える規約なので、変わっていなければ同じ
+オブジェクトのまま）。そのときに書かなかったマスクのキャッシュは捨てる。
+
+### 10.5 いつ書くか・異常終了の判定
 
 - `MistApp._redraw`（Hide / Undo / ロード / eye / 高さ / 選択 / Create Tree はすべて通る）、
   lock の変更、カメラ操作の終了から `_schedule_session_save` を呼び、2 秒のデバウンスで書く
-- 変換結果は `TreeStore._snap_cache` に `is` 判定で載る（配列は差し替える規約）。`clip_mask` が
-  変わっていないプールは作り直さない
 - 開いている間は `clean_exit: false` で書く。Close / Open / New Project・ウィンドウを
   閉じたときに `clean_exit: true` で書く。**開いたとき `false` が残っていれば前回は異常終了**
 - 開いてから「再開するか」に答えるまでと、再開の途中は書かない（`_session_hold`）。
   前回の状態を空や途中の状態で上書きしないため
 
-### 10.5 再開
+### 10.6 再開
 
 開いたとき `session/` にロード済みのプールが 1 つ以上あれば「再開しますか」を聞く
 （異常終了だったかで文面が変わる）。再開は通常のロードと同じ `TreeStore.load_*` を順に呼び、

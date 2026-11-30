@@ -15,8 +15,8 @@
 
 <p align="center">
   <a href="https://github.com/junpei-kariyazono/mist/releases">📦 Download</a> ·
-  <a href="docs/manual/03-quick-start.md">🚀 Quick Start</a> ·
-  <a href="docs/manual/README.md">📚 User Manual</a> ·
+  <a href="docs/manual/04-workflow.md">🚀 Workflow</a> ·
+  <a href="docs/manual.md">📚 User Manual</a> ·
   <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
 </p>
 
@@ -63,8 +63,8 @@ prompts, the ZIP version, and updates.
 
 ![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 
-See the [Quick Start guide](docs/manual/03-quick-start.md) for detailed selection steps, or
-browse the [User Manual](docs/manual/README.md) for the full workflow and controls.
+See the [Workflow guide](docs/manual/04-workflow.md#step-5-select-and-isolate-one-tree) for detailed selection steps, or
+browse the [User Manual](docs/manual.md) for the full workflow and controls.
 
 ## 💻 Tested on everyday hardware
 

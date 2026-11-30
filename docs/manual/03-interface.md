@@ -1,4 +1,4 @@
-# 4. The Main Window
+# 3. The Main Window
 
 The window has three parts: the **left panel** with tools, the **3D view** in the center,
 and the **right panel** with your sources and trees.
@@ -71,7 +71,7 @@ Shows whether a height limit is applied (**Active** / **Inactive**) and the curr
 | **Edit** | Opens the height bar over the 3D view so you can set the range |
 | **Reset** | Removes the height limit |
 
-See [Limiting the view to a height range](05-tasks.md#limiting-the-view-to-a-height-range).
+See [Limiting the view to a height range](04-workflow.md#limiting-the-view-to-a-height-range).
 
 ### Status line
 
