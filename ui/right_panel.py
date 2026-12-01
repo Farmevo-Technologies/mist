@@ -110,7 +110,8 @@ sig_tree_visibility     ：　（ロード済み）個体の表示/非表示切�
 sig_tree_color_changed  ：　（ロード済み）個体の色見本クリックで色を変更 (tree_id, color)
 sig_tree_lock_changed   ：　（ロード済み）個体のロック状態切り替え (tree_id, locked)
 sig_tree_renamed        ：　個体のリネーム確定 (tree_id, new_name)。プロジェクト/ロード済み両方の行から発火しうる
-                          （ダブルクリックまたは右クリックメニューの「名前を変更」から）
+                          （プロジェクト行はダブルクリック／右クリック、ロード済み行は
+                          右クリックメニューの「名前を変更」から）
 sig_tree_unassign_requested：　個体を未分類に戻す要求 (tree_id)。個体行の右クリックメニュー「未分類に戻す」から
                           （プロジェクト/ロード済み両方の行から発火しうる）
 sig_source_delete_requested：　ソースの削除要求 (source_id)。ソース行の右クリックメニュー「Delete Source」から

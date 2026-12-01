@@ -67,6 +67,8 @@ LoadedTreeView._update_header_eye_icon：　列1（eye）のヘッダーアイ�
 LoadedTreeView._apply_sort_indicator：　ソートの矢印をName/値のうち`_sort_field`の列へ置き直す
                                       （Qtがクリックした列へ勝手に移すのを戻す）
 LoadedTreeView.mousePressEvent     ：　フォルダ開閉→トグル列→選択解除→標準選択、の順で判定する
+LoadedTreeView.mouseDoubleClickEvent：　2回目の押下もmousePressEventへ回す（連打で選択トグルが
+                                      飲まれないように。ダブルクリックでの改名はしない）
 LoadedTreeView._handle_toggle_click：　lock/eye/色見本クリックの処理（選択は動かさない）
 LoadedTreeView._on_selection_changed：　選択変更→sig_source_highlighted/sig_tree_highlighted
 LoadedTreeView._on_expanded        ：　フォルダの展開シグナル→三角の更新＋状態の記憶
@@ -237,7 +239,9 @@ class LoadedTreeView(QTreeView):
         self.setTextElideMode(Qt.ElideRight)
         self.setSelectionMode(QTreeView.SingleSelection)
         self.setSelectionBehavior(QTreeView.SelectRows)
-        self.setEditTriggers(QTreeView.DoubleClicked)   # 個体の名前セルだけ編集可
+        # 改名は右クリックメニューの「名前を変更」（edit_tree_name）だけ。
+        # ダブルクリックは選択トグルの連打に使うので編集を始めない（mouseDoubleClickEvent）
+        self.setEditTriggers(QTreeView.NoEditTriggers)
         self.setExpandsOnDoubleClick(False)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setItemDelegate(_FolderCountDelegate(self))
@@ -516,7 +520,7 @@ class LoadedTreeView(QTreeView):
             name_item.setData(display_name, _ROLE_OLD_NAME)
             flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
             if kind == "tree":
-                flags |= Qt.ItemIsEditable   # Sourceはダブルクリックしても編集できない
+                flags |= Qt.ItemIsEditable   # Treeの名前だけedit_tree_name（右クリック「名前を変更」）で編集できる
             name_item.setFlags(flags)
 
             metric_item = QStandardItem(format_metric(
@@ -639,6 +643,17 @@ class LoadedTreeView(QTreeView):
             self.setCurrentIndex(QModelIndex())
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """ダブルクリックも普通の押下として扱う（`super()`は呼ばない）。
+
+        Qtはダブルクリック間隔内の2回目の押下を`mousePressEvent`ではなくここへ届け、
+        標準の`QTreeView`は押した位置が`pressedIndex`と同じだと押下として扱わない。
+        `pressedIndex`は`super().mousePressEvent`を通ったときにしか更新されず、
+        `mousePressEvent`の選択解除の経路は`super()`を呼ばないので、選択→解除→すぐ選択の
+        3回目（や選択→すぐ解除の2回目）が飲まれて、間隔が過ぎるまで押せなくなっていた。
+        ここでは改名も始めない（`NoEditTriggers`。改名は`edit_tree_name`だけ）。"""
+        self.mousePressEvent(event)
 
     def _handle_toggle_click(self, index):
         """lock/eye/色見本クリックの処理。選択（＝3Dのハイライト）は動かさない
