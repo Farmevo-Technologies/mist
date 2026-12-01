@@ -1,4 +1,4 @@
-# 4. Workflow
+# 3. Workflow
 
 This chapter walks through the whole job, from an empty project to exported trees. The first
 time, follow the steps in order. With one LAS or LAZ file that contains at least one tree, your
@@ -14,7 +14,7 @@ first tree takes about five minutes. After that, use the steps as a reference.
 6. [Create the tree](#step-6-create-the-tree), then repeat Steps 3–6 for the next tree
 7. [Export LAS files](#step-7-export-las-files)
 
-For what each button does, see [The Main Window](03-interface.md).
+For what each button does, see [The Main Window](02-interface.md).
 
 ### Workflow at a glance
 
@@ -52,7 +52,8 @@ a project. Existing files in it are left alone.
 ### Opening a project
 
 1. Click **Open Project**.
-2. Select the folder that contains `project.json` (`mist_test` in the example below).
+2. Browse to the parent folder and select the project folder that contains `project.json`.
+   In the example below, open `C:\Users\kariyazono` and select `mist_test`.
 3. Click **Select Folder** to open the project.
 
 <img src="images/open-project.png" alt="Select a project folder dialog with mist_test selected" width="760">
@@ -171,7 +172,7 @@ cloud to your target. Use the distances to decide which clouds to inspect first.
 
 1. Click the **table icon** at the right of the **Loaded** header to open **Advance (Loaded)**.
 
-   ![Table icon in the Loaded header](images/c2c-advance.png)
+   <img src="images/c2c-advance.png" alt="Right side of the 3D view with Project above Loaded. The table icon in the Loaded header is outlined in orange." width="680">
 
 2. Under **C2C target**, choose the cloud you are working on (here, `Source / 3036`).
    Click **Compute**. The **C2C (m)** column marks that cloud as **Target** and shows
@@ -182,19 +183,19 @@ cloud to your target. Use the distances to decide which clouds to inspect first.
 3. In the **Loaded** header, click the **up/down arrows** next to the table icon and
    choose **C2C** to display the distances in the list.
 
-   ![Loaded column menu with the up/down arrows and C2C option outlined](images/c2c-metric.png)
+   <img src="images/c2c-metric.png" alt="The Loaded header beside the 3D view, with its up/down arrows and the C2C menu option outlined." width="680">
 
 4. Click the **C2C** column header to sort by distance. With the arrow pointing up,
    the nearest clouds appear first and the farthest are at the bottom.
 
-   ![Loaded list sorted by increasing C2C distance, with the target at the top](images/c2c-sort.png)
+   <img src="images/c2c-sort.png" alt="The Loaded list below Project, with the C2C column header outlined and distances increasing below the target." width="680">
 
 5. Start at the bottom of the sorted list. In this example, `2342` is farthest from
    the target at **5.481 m**. Click its name to highlight the cloud in the 3D view.
    If it contains no points you need for this tree, click its **eye icon** to hide it.
    Work upward, checking each cloud before hiding it.
 
-   ![Source 2342 at 5.481 m and its eye icon marked at the bottom of the Loaded list](images/c2c-review.png)
+   ![Source 2342 and its eye icon outlined at the bottom of the Loaded list. An arrow points up from that row to show the review order.](images/c2c-review.png)
 
 For large clouds, MIST samples about 10% of the points, so the reported distance can
 exceed the true minimum. Hidden clouds stay loaded. Loading or unloading a cloud clears
@@ -210,126 +211,67 @@ instead.
 
 ## Step 5. Select and isolate one tree
 
-1. Turn the view so that the tree you want is clearly separated from its neighbors.
-2. Click **Start** in the **Selection** section (or press **Space**). The button turns red.
-3. Click with the **left** mouse button around the tree to place the corners of a polygon.
-4. Click the **right** mouse button to finish. You need at least three corners.
+### 1. Hide unwanted points with a polygon
 
-![The Start button in the Selection section](images/quick-start-btn-start.png)
+**Draw the polygon.** Rotate the view until you can distinguish the target tree from its neighbors. Click **Start** (Space), then left-click to place at least three corners around the points you want to hide. In the example, the yellow outline encloses part of the neighboring tree on the right and the ground around the target. Right-click to finish, or press **Esc** to cancel.
 
-📷 *Screenshot: a polygon being drawn around a tree (`quick-start-polygon.png`)*
+![Start outlined in orange while a yellow polygon is drawn around neighboring points](images/polygon-draw.png)
 
-The points inside the polygon are highlighted. If you selected too much, press **D**
-(Deselect) and start again.
+**Check the selection, then click Hide.** Selected points turn red. The polygon reaches through the scene, so rotate the view to check whether it also picked up any branches of the target tree. If it did, press **D** to deselect and draw again. When the red points are the ones you want to remove from view, click **Hide** (H).
 
-A polygon selects everything inside it, at any depth, so neighbors in front of and behind the
-tree come along. A common way to isolate the tree first:
+![Selected points in red, with the Hide button outlined in orange](images/polygon-selected.png)
 
-1. Select the tree roughly with one polygon.
-2. Press **I** (or click **Invert**). Now everything *except* the tree is selected.
-3. Press **H** (or click **Hide**). Only the tree remains on screen.
-4. Rotate the view. If you see stray points, select them and press **H** again.
-5. When only the tree is left, select all of it with one large polygon.
+**Inspect what remains.** The selected ground points and the lower part of the neighboring tree have disappeared. Part of its yellow crown is still visible at the upper right. Rotate the view and repeat the polygon selection and **Hide** wherever unwanted points remain. To inspect one height range at a time, click **Edit** under **Height Clip** (outlined below).
 
-![The Hide and Invert buttons in the Selection section](images/quick-start-btn-invert-hide.png)
+![After Hide, the neighboring trunk and selected ground points are hidden while part of the yellow crown remains](images/polygon-hidden.png)
 
-### Selecting points
+**Undo** (Ctrl+Z) restores the last group you hid. **Reset** (R) in the **Selection** section restores all hidden points. Hiding points leaves the source data intact.
 
-Selection works on what you see on screen. A polygon selects every visible point inside it,
-**at any depth** — points in front of and behind your target are included. Press **Esc** to
-cancel a polygon you are drawing.
+<a id="limiting-the-view-to-a-height-range"></a>
 
-- **Each polygon adds to the selection.** Rotate the view and draw again to add more points.
-- **Press D** (Deselect) to clear the selection.
-- **Press I** (Invert) to swap the selection: everything selectable that was not selected
-  becomes selected, and the rest is deselected.
+### 2. Isolate the tree one height range at a time
 
-You can select points of existing trees as well as unassigned points.
+1. **Edit the first height range.** Click **Edit** under **Height Clip**. Start near the base, where you can identify the target trunk. Drag the two handles on the bottom slider until the trunk section lies between the blue and brown planes. Click **Apply**.
 
-Points are **never** selected if they are:
+   ![Height clip editor showing the lower trunk layer between two planes, with Apply outlined](images/height-clip-edit.png)
 
-- hidden (by **Hide**, the eye toggle, or the height clip), or
-- in a **locked** source or tree.
+2. **Check the active slice.** The left panel now shows **Active** and the height limits (−13.75 to −3.22 m in this example). Rotate the slice until you can distinguish the target trunk from its neighbors. Click **Start** to draw a polygon around unwanted points.
 
-> **Invert ignores the height clip.** It also selects points above and below the current
-> height range. MIST warns you about this before **Hide** or **Create Tree**.
+   ![Active lower slice showing several trunks and the ground, with Start outlined](images/height-clip-active.png)
 
-### Hiding points
+3. **Hide the selected points.** Right-click to finish the polygon. Check that the neighboring stems and ground you enclosed are red and that the target trunk is outside the selection. Click **Hide**.
 
-**Hide** takes the selected points out of view so you can see what is behind them. It does
-not delete anything.
+   ![Neighboring stems and ground selected in red beside the white target trunk, with Hide outlined](images/height-clip-selected.png)
 
-1. Select the points you want out of the way.
-2. Click **Hide** (or press **H**).
+4. **Isolate the target trunk in this slice.** Rotate the view and repeat **Start** and **Hide** until the target trunk stands on its own. Click **Edit** under **Height Clip** to move to the next layer.
 
-| To | Do this |
-|---|---|
-| Bring back the last hidden step | **Undo** (Ctrl+Z) |
-| Bring back all hidden points | **Reset** (R) |
+   ![The isolated trunk in the lower slice, with Height Clip Edit outlined](images/height-clip-trunk.png)
 
-**Undo** remembers the last 20 hide steps. Loading or unloading anything, creating a tree,
-or returning a tree to unassigned clears the selection and the Undo history. Points you hid
-before that stay hidden; use **Reset** to bring them back.
+5. **Move up to the branches.** Shift the height range upward, keeping a little overlap with the previous slice so you can follow the trunk into the branches. The next range shown here is −4.03 to 3.76 m. Click **Apply**, then repeat the polygon and hide operations in this slice. Continue upward through the crown.
 
-Hidden points are not part of the project and never change your trees. They are kept in the
-work state and come back when you [resume](#resuming-previous-work).
+   ![The next height range previewed across the lower branches, with Apply outlined](images/height-clip-next.png)
 
-### Limiting the view to a height range
+6. **Review the whole tree.** Click **Reset** under **Height Clip** to show all heights together. The points hidden with **Hide** stay hidden. Rotate the tree to check the trunk and crown, then click **Start** and enclose the whole tree for Step 6.
 
-**Height Clip** shows only the points between two heights. It is useful for separating crowns
-that touch, or for working on trunks without the canopy in the way.
+   ![The isolated tree from trunk base to crown with Height Clip inactive](images/height-clip-result.png)
 
-1. Click **Edit** in the **Height Clip** section. A height bar appears over the 3D view.
-2. Drag the lower and upper handles. The view updates as you drag.
-3. Click **Apply** to keep the range, or **Cancel** (Esc) to leave it unchanged.
-
-📷 *Screenshot: the height bar over the 3D view (`height-clip.png`)*
-
-For fine adjustment, click a handle and use the keyboard:
-
-| Key | Moves the handle |
-|---|---|
-| ← / → | One small step down / up |
-| Home / End | To the lowest / highest point |
-
-When a range is applied, the left panel shows **Active** with the **MIN** and **MAX** heights.
-Click **Reset** to remove the limit.
-
-Changing the height range keeps your selection. If part of the selection is outside the
-range (and therefore not visible), **Hide** and **Create Tree** stop and offer
-**Reset Height Clip** so you can review the whole selection first. After resetting, check
-the selection and click the button again.
-
-### Showing, locking, and coloring
-
-Each row in the **Loaded** list has three toggles.
-
-**Eye — show or hide.** Hides a whole source or tree. Use it to look at one tree on its own.
-Click the eye in the list header to show or hide everything.
-
-**Lock — protect from selection.** Points in a locked source or tree cannot be selected,
-even when they are visible. Lock finished trees so your next polygon cannot take points
-from them by accident.
-
-**Color swatch — change the color.** Click it and choose a color.
-
-Eye and lock settings come back when you [resume](#resuming-previous-work). Colors are never
-kept; they return to their defaults each time you open the project.
+Changing the height range preserves your selection. **Invert** (I) also acts outside the current range. If selected points lie outside the clip, **Hide** or **Create Tree** prompts you to **Reset Height Clip**. Review the full selection before continuing.
 
 ---
 
 ## Step 6. Create the tree
 
-1. With the points of the tree selected, click **Create Tree**.
-2. Enter a name (the default is `tree_` followed by the next number, such as `tree_001`) and
-   click **OK**.
+1. **Select the whole tree.** Click **Start** and draw a polygon around the isolated tree, from the trunk base to the outermost branches. Right-click to finish. Check that the whole tree is highlighted in red.
 
-![The Create Tree button in the left panel](images/quick-start-btn-create-tree.png)
+   ![A yellow selection polygon encloses the trunk and crown](images/create-tree-select.png)
 
-The selected points move into the new tree. It gets a new color and appears under **Tree**
-in the **Project** list. The project is saved automatically.
+2. **Create and name the tree.** Click **Create Tree**. In the dialog, keep the suggested name or enter your own (here, `final_3036`), then click **OK**.
 
-📷 *Screenshot: the new tree in its own color and in the Project list (`quick-start-tree.png`)*
+   ![The selected tree in red and the Create Tree dialog with final_3036 entered](images/create-tree-name.png)
+
+3. **Confirm the new entry under Loaded → Tree.** Look for the name you entered. In this example, the new row reads **final_3036**, and its brown color swatch matches the tree in the 3D view. MIST saves the tree to the project automatically.
+
+   ![The Tree group and its new final_3036 row outlined in orange in the Loaded panel](images/create-tree-added.png)
 
 If the selection includes points that already belong to another tree, those points move to
 the new tree, and the other tree is saved without them. This is how you split a tree or move
@@ -346,19 +288,27 @@ branches from one tree to another.
 
 ## Step 7. Export LAS files
 
-1. Click **Export LAS**.
-2. In **Select Clouds to Export**, check the sources and trees you want. Use the checkbox on
-   a group header to select or clear the whole group.
-3. Click **OK** and choose an output folder.
+1. **Open the export dialog.** Click **Export LAS** in the left panel. You can export a saved tree even after **Unload All**.
 
-![The Export LAS button in the left panel](images/quick-start-btn-export-las.png)
+   ![The Export LAS button outlined in orange with the Loaded list empty](images/export-open.png)
 
-MIST writes:
+2. **Select the tree.** Under **Tree**, check `final_3036`, the tree created in Step 6. Leave **Source** unchecked to export just this tree, then click **OK**. To export a whole group, check its header.
 
-| Selected | Written to | Contents |
-|---|---|---|
-| A tree | `trees\<tree name>.las` | All points of the tree |
-| A source | `sources\<source name>.las` | Only the source's **unassigned** points |
+   ![The checked final_3036 row and the OK button in Select Clouds to Export](images/export-select-tree.png)
+
+3. **Choose the output folder.** Select a destination (here, `export_data`) and confirm with **Select Folder**.
+
+   ![The folder field showing export_data and the button to confirm the destination](images/export-destination.png)
+
+The example above exports `trees/final_3036.las`. If you also check `3036.las` under **Source**, MIST saves the remaining unassigned points from that source to `sources/3036.las`.
+
+```text
+export_data/
+├── trees/
+│   └── final_3036.las   # All points assigned to this tree
+└── sources/
+    └── 3036.las         # Remaining unassigned points (if this source is checked)
+```
 
 You do not need to load anything before exporting; MIST reads directly from the project.
 Trees or sources with no points are skipped.

@@ -15,7 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/junpei-kariyazono/mist/releases">📦 Download</a> ·
-  <a href="docs/manual/04-workflow.md">🚀 Workflow</a> ·
+  <a href="docs/manual/03-workflow.md">🚀 Workflow</a> ·
   <a href="docs/manual.md">📚 User Manual</a> ·
   <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
 </p>
@@ -37,10 +37,12 @@ No complicated setup required—just download and run the installer.
 
 Download `MIST-<version>-setup.exe` from the
 [Releases page](https://github.com/junpei-kariyazono/mist/releases) and run it.
-See the [installation guide](docs/manual/02-installation.md) for Windows security
+See the [installation guide](docs/manual/01-installation.md) for Windows security
 prompts, the ZIP version, and updates.
 
 ## 🚀 Quick start
+
+![MIST workflow: load sources, select points, save a tree to the project, and export it as LAS](docs/manual/images/workflow-session.png)
 
 > [!IMPORTANT]
 > In the current version, import initial tree segmentation results as **one LAS/LAZ file per tree**.
@@ -63,7 +65,7 @@ prompts, the ZIP version, and updates.
 
 ![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 
-See the [Workflow guide](docs/manual/04-workflow.md#step-5-select-and-isolate-one-tree) for detailed selection steps, or
+See the [Workflow guide](docs/manual/03-workflow.md#step-5-select-and-isolate-one-tree) for detailed selection steps, or
 browse the [User Manual](docs/manual.md) for the full workflow and controls.
 
 ## 💻 Tested on everyday hardware
@@ -71,9 +73,10 @@ browse the [User Manual](docs/manual.md) for the full workflow and controls.
 MIST has been used to process a **1-ha TLS dataset (~64 GB)** with the following hardware:
 
 | Component | Tested configuration |
-|---|---|
-| Processor | Intel Core i5 |
-| Memory | 16 GB RAM |
+|-----------|---------------------|
+| Processor | Intel Core i5 14400 |
+| Memory    | 16 GB RAM           |
+| Graphics  | Intel UHD Graphics 730|
 
 > [!TIP]
 > Clouds are loaded on demand, so **the full dataset does not need to fit in memory**.

@@ -1,4 +1,4 @@
-# 6. Glossary
+# 5. Glossary
 
 **Advance** — A table of all sources and trees with point counts, progress, size, and
 position. Opened from the table button in the right panel.
