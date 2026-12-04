@@ -13,10 +13,19 @@
   <a href="manual/01-installation.md">📦 Installation</a> ·
   <a href="manual/03-workflow.md">🚀 Workflow</a> ·
   <a href="manual/04-shortcuts.md">⌨️ Shortcuts</a> ·
+  <a href="https://youtu.be/KYfKILkBxAU">▶️ Video</a> ·
   <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
 </p>
 
 ![MIST interface showing point-cloud inspection, polygon selection, and tree isolation in 3D](../fig/mist_overview.png)
+
+## 🎬 Demo video
+
+<p align="center">
+  <a href="https://youtu.be/KYfKILkBxAU">
+    <img src="https://i.ytimg.com/vi/KYfKILkBxAU/maxresdefault.jpg" alt="Watch the MIST tutorial video on YouTube" width="640">
+  </a>
+</p>
 
 ## 📚 Explore the manual
 

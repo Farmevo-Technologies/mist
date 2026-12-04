@@ -15,6 +15,7 @@
 
 <p align="center">
   <a href="https://github.com/junpei-kariyazono/mist/releases">📦 Download</a> ·
+  <a href="https://youtu.be/KYfKILkBxAU">▶️ Video</a> ·
   <a href="docs/manual/03-workflow.md">🚀 Workflow</a> ·
   <a href="docs/manual.md">📚 User Manual</a> ·
   <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
@@ -67,6 +68,14 @@ prompts, the ZIP version, and updates.
 
 See the [Workflow guide](docs/manual/03-workflow.md#step-5-select-and-isolate-one-tree) for detailed selection steps, or
 browse the [User Manual](docs/manual.md) for the full workflow and controls.
+
+## 🎬 Demo video
+
+<p align="center">
+  <a href="https://youtu.be/KYfKILkBxAU">
+    <img src="https://i.ytimg.com/vi/KYfKILkBxAU/maxresdefault.jpg" alt="Watch the MIST tutorial video on YouTube" width="640">
+  </a>
+</p>
 
 ## 💻 Tested on everyday hardware
 
