@@ -122,10 +122,30 @@ Paste `%LOCALAPPDATA%\MIST\logs` into the File Explorer address bar, or click
 
 </details>
 
-## 📝 Citation
+## 📖 Citation
 
-If you use MIST in your research, please cite it. Click **Cite this repository** on the
-GitHub repository page to get APA or BibTeX, generated from [`CITATION.cff`](CITATION.cff).
+If you use MIST in your research, please cite the software as follows:
+
+> Kariyazono, J., & Kumagai, T. (2026). *MIST: Manual Individual tree Segmentation Tool* (Version 0.2.0) [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24825386
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@software{kariyazono2026mist,
+  author    = {Kariyazono, Junpei and Kumagai, Tomo'omi},
+  title     = {{MIST}: Manual Individual tree Segmentation Tool},
+  year      = {2026},
+  version   = {0.2.0},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24825386},
+  url       = {https://doi.org/10.5281/zenodo.24825386}
+}
+```
+
+</details>
+
+Please cite the specific version of MIST used in your research.
 
 ## 📄 License
 
