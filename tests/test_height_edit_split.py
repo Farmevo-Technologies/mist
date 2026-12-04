@@ -1,9 +1,9 @@
 """
 test_height_edit_split.py
 ==========================
-`MistApp._redraw_height_edit`（Height ClipのEdit中の暗色分割描画、
-docs/height_clip_bottom_bar_plan.md §4.1/§4.4）の、全内/全外の短絡
-（docs/height_clip_edit_polish_plan.md §4.4.2）を検証する。
+`MistApp._redraw_height_edit`（Height ClipのEdit中の暗色分割描画）
+の、全内/全外の短絡
+を検証する。
 
 `tests/test_scene_flush.py` と同じ手口で、偽のstore/sceneを `MistApp._redraw_height_edit`
 に束ねて呼ぶだけなので、GUI/GL/vispy は一切起動しない。

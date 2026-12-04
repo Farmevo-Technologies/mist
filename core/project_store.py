@@ -1,13 +1,13 @@
 """
 project_store.py
 ================
-プロジェクト永続層（`docs/data_structure_v3.md` json_version: 3）。
+プロジェクト永続層（`docs/developer_guide.md` json_version: 3）。
 
 世代（rev）つきの参照方式。**プロジェクトフォルダを読み書きする唯一のモジュール**であり、
-パス解決（§4.3）もここに集約する。旧 v2 の永続層（マニフェスト方式の一括コミット、
-検証とリペア）は §9 のとおり削除済みで、互換コードも移行スクリプトも持たない（§8）。
+パス解決（v3 §3.3）もここに集約する。旧 v2 の永続層（マニフェスト方式の一括コミット、
+検証とリペア）は v3 §7.2 のとおり削除済みで、互換コードも移行スクリプトも持たない（v3 §7.1）。
 
-ディレクトリ構造（docs/data_structure_v3.md §2）:
+ディレクトリ構造（docs/developer_guide.md §1）:
 ──────────────────────────────────────
 <project_folder>/
 ├── project.json              - {json_version:3, rev, prev_rev} だけを持つポインタ。唯一の可変ファイル
@@ -20,7 +20,7 @@ project_store.py
     └── trees/<tid>/<ref>/{xyz,source_id,local_id}.npy
 
 `raw/` と `revs/<rev>.json`・`data/` 配下のオブジェクト版は書いたら不変。
-`project.json` の置換 1 回だけがコミット点（§5.2 手順5）。
+`project.json` の置換 1 回だけがコミット点（v3 §4.1 手順5）。
 
 ディレクトリ名は小文字（`raw/sources`・`data/sources`・`data/trees`）。それ以前に
 作られたプロジェクトは大文字（`Sources` / `Trees`）で、そちらは改名せずそのまま
@@ -29,44 +29,48 @@ project_store.py
 関数一覧：
 ──────────────────────────────────────
 [rev ID・目録の生成]
-new_rev_id              ：　親revから次のrev IDを採番する（§3.1）。連番+ランダム4桁で名前の再利用を防ぐ
+new_rev_id              ：　親revから次のrev IDを採番する（v3 §2.1）。連番+ランダム4桁で名前の再利用を防ぐ
 utc_now_iso             ：　目録のcreated_at用のUTCタイムスタンプ（RFC 3339）
 empty_catalog           ：　ソースも個体も無い最初の世代の目録を作る
 
-[パス解決（§4.3）]
+[パス解決（v3 §3.3）]
 raw_xyz_path            ：　raw/sources/<sid>/xyz.npy
 assignment_path         ：　目録cat経由でdata/sources/<sid>/<ref>/assignment.npyを解決する
 tree_dir                ：　目録cat経由でdata/trees/<tid>/<ref>/を解決する
 
 [読み込み]
-load_pointer            ：　project.jsonを読みProjectPointerを返す。json_versionが3以外ならエラー（§8）
-find_latest_rev         ：　revs/*.jsonの連番が最大のrev IDを返す。project.jsonを失った際の再構成用（§6.3）
+load_pointer            ：　project.jsonを読みProjectPointerを返す。json_versionが3以外ならエラー（v3 §7.1）
+find_latest_rev         ：　revs/*.jsonの連番が最大のrev IDを返す。project.jsonを失った際の再構成用（v3 §5.3）
 looks_like_project      ：　フォルダがMISTプロジェクトに見えるか（project.jsonか目録があるか）。
-                          Open/Newの振り分け用（docs/project_open_close_plan.md）
+                          Open/Newの振り分け用
 is_valid_project_name   ：　New Projectダイアログのフォルダ名入力の検証。空・"."/".."・
-                          禁止文字・末尾の空白/ピリオドを拒否する（docs/project_open_close_plan.md §11）
+                          禁止文字・末尾の空白/ピリオドを拒否する
 load_catalog            ：　revs/<rev>.jsonを読みCatalogを返す
 load_source_xyz         ：　raw/Sources/<sid>/xyz.npyを読む
 load_source_assignment  ：　目録cat経由でassignment.npyを読む
 load_tree_arrays        ：　目録cat経由でTrees/<tid>/<ref>/の3ファイルを読む
 
-[書き込み（§5.2, §5.3）]
+[書き込み（v3 §4.1, §4.2）]
 write_tree_arrays       ：　data/Trees/<tid>/<rev>/へ3ファイルを新規に書く（最終パス直書き+fsync）
 write_source_assignment ：　data/Sources/<sid>/<rev>/へassignment.npyを新規に書く（同上）
-write_pointer           ：　project.jsonを{rev, prev_rev}で置換する（★コミット点、§5.2手順5）
-commit_catalog          ：　revs/<rev>.jsonを書き、write_pointerでコミットする（§5.2手順4-5）
+write_pointer           ：　project.jsonを{rev, prev_rev}で置換する（★コミット点、v3 §4.1手順5）
+commit_catalog          ：　revs/<rev>.jsonを書き、write_pointerでコミットする（v3 §4.1手順4-5）
 
-[LASインポート（§10.1）]
+[LASインポート（v3 §8.1）]
 import_las_to_npy       ：　raw/Sources/<sid>/xyz.npy（open_memmapで直接書き込み、全点を
                           RAMに載せない）と、ゼロ配列のdata/Sources/<sid>/<rev>/assignment.npy
                           を書く
 
-[検証（§6.2）]
+[検証（v3 §5.2）]
 check_refs              ：　目録が参照するファイルが実在するかだけを確認する。存在しないパスの一覧を返す
 
-[ゴミ回収（§5.4）]
+[作業状態（session/、§10。世代管理の外）]
+write_session           ：　session/masks-<token>.npz（bitマスク）→ session/session.json の順に書く
+load_session            ：　session.jsonとmasksを読む。無い/壊れている/形式違いならNone
+
+[ゴミ回収（v3 §4.3）]
 collect_garbage         ：　rev/prev_revの2世代から参照されないrevs/*.json・data/配下の版を削除する。
-                          raw/の孤児は削除済みソース（sid < next_source_id、§5.8）だけ削除し、
+                          raw/の孤児は削除済みソース（sid < next_source_id、v3 §4.6）だけ削除し、
                           中断したインポートの残骸は報告のみ（戻り値のsid一覧）。削除の失敗は無視する
 """
 
@@ -100,7 +104,7 @@ LEGACY_TREES_DIRNAME = "Trees"
 **しない**（既存プロジェクトのディスク上の中身はこの変更で1バイトも変わらない）。
 綴りの解決は`_pool_dir`に閉じている。
 """
-ID_DIR_WIDTH = 4  # ゼロ埋め幅（表示上の都合。IDがこれを超えれば自然に桁が増える。§2.3）
+ID_DIR_WIDTH = 4  # ゼロ埋め幅（表示上の都合。IDがこれを超えれば自然に桁が増える。v3 §1.3）
 
 CHUNK_SIZE = 500_000  # LASインポートのチャンクサイズ
 
@@ -116,7 +120,7 @@ UNWRITTEN_REF = ""
 
 
 class UnsupportedProjectVersionError(Exception):
-    """project.jsonにjson_versionが無い、または3以外の場合に送出する（§8）。
+    """project.jsonにjson_versionが無い、または3以外の場合に送出する（v3 §7.1）。
 
     v2（json_version:2）・v1（キー無し）との互換コードは持たない。黙って部分的に
     読み込んではならず、常にこの例外で読み込みを中止する。
@@ -124,12 +128,12 @@ class UnsupportedProjectVersionError(Exception):
 
 
 # ──────────────────────────────────────
-# データモデル（§4.1, §4.2）
+# データモデル（v3 §3.1, §3.2）
 # ──────────────────────────────────────
 
 @dataclass
 class ProjectPointer:
-    """project.jsonの内容（§4.1）。プロジェクト内で唯一の可変ファイル。"""
+    """project.jsonの内容（v3 §3.1）。プロジェクト内で唯一の可変ファイル。"""
     json_version: int
     rev: str
     prev_rev: Optional[str]
@@ -138,7 +142,7 @@ class ProjectPointer:
 @dataclass
 class SourceEntry:
     name: str
-    ref: str  # このソースのassignment.npyを持つrev ID（§4.3）
+    ref: str  # このソースのassignment.npyを持つrev ID（v3 §3.3）
     n_points: int
     n_assigned: int
     bbox: BBox
@@ -147,7 +151,7 @@ class SourceEntry:
 @dataclass
 class TreeEntry:
     name: str
-    ref: str  # この個体のTrees/<tid>/<ref>/を指すrev ID（§4.3）
+    ref: str  # この個体のTrees/<tid>/<ref>/を指すrev ID（v3 §3.3）
     n_points: int
     sources: dict[int, int]  # source_id -> そのソース由来の点数
     bbox: BBox
@@ -155,7 +159,7 @@ class TreeEntry:
 
 @dataclass
 class Catalog:
-    """revs/<rev>.jsonの内容（§4.2）。世代1つの完全な状態（差分ではない、§4.4）。"""
+    """revs/<rev>.jsonの内容（v3 §3.2）。世代1つの完全な状態（差分ではない、v3 §3.4）。"""
     rev: str
     parent: Optional[str]
     created_at: str
@@ -166,7 +170,7 @@ class Catalog:
 
 
 # ──────────────────────────────────────
-# rev ID（§3.1）
+# rev ID（v3 §2.1）
 # ──────────────────────────────────────
 
 def new_rev_id(parent_rev: Optional[str]) -> str:
@@ -174,7 +178,7 @@ def new_rev_id(parent_rev: Optional[str]) -> str:
 
     形式は `<連番6桁ゼロ埋め>-<ランダム16進4桁>`。連番は親の連番+1（親がNoneなら
     000001）。ランダムサフィックスは名前の再利用を防ぐためのもので、作成時刻に
-    依存しない（§3.2: 中断した保存の残骸が新しい保存と同じディレクトリを共有しないため）。
+    依存しない（v3 §2.2: 中断した保存の残骸が新しい保存と同じディレクトリを共有しないため）。
     """
     if parent_rev is None:
         seq = 1
@@ -187,7 +191,7 @@ def new_rev_id(parent_rev: Optional[str]) -> str:
 def utc_now_iso() -> str:
     """目録の`created_at`に入れる現在時刻（UTC、RFC 3339、秒精度）。
 
-    rev IDには作成時刻を入れない（§3.1）ため、時刻を持つのは目録のこのフィールドだけ。
+    rev IDには作成時刻を入れない（v3 §2.1）ため、時刻を持つのは目録のこのフィールドだけ。
     """
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
@@ -199,7 +203,7 @@ def empty_catalog(rev: str) -> Catalog:
 
 
 # ──────────────────────────────────────
-# パス解決（§4.3）— モジュール外はここを経由すること
+# パス解決（v3 §3.3）— モジュール外はここを経由すること
 # ──────────────────────────────────────
 
 def _source_id_dirname(source_id: int) -> str:
@@ -291,15 +295,15 @@ def _pointer_path(folder: str | Path) -> Path:
 
 
 # ──────────────────────────────────────
-# アトミック書き込み（§5.3）
+# アトミック書き込み（v3 §4.2）
 # ──────────────────────────────────────
 
 def _atomic_write_json(path: Path, data: dict):
     """一時ファイルへ書いてfsyncし、os.replaceで置き換える（revs/<rev>.json・project.json用）。
 
     どちらも「置換する」対象になり得るファイル（project.jsonは常に、revs/<rev>.jsonは
-    project.jsonを失った際の再構成で読まれる、§6.3）なので、半端な内容が最終パスに
-    現れてはならない（§5.3）。
+    project.jsonを失った際の再構成で読まれる、v3 §5.3）なので、半端な内容が最終パスに
+    現れてはならない（v3 §4.2）。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + f".tmp{os.getpid()}")
@@ -312,7 +316,7 @@ def _atomic_write_json(path: Path, data: dict):
 
 
 def _write_new_npy(path: Path, array: np.ndarray):
-    """新しい名前のパスへ直接npyを書いてfsyncする（tmp経由しない、§5.3）。
+    """新しい名前のパスへ直接npyを書いてfsyncする（tmp経由しない、v3 §4.2）。
 
     `data/`・`raw/`は新しいrev名で書かれるため誰にも参照されておらず、中断しても
     目録に載らないゴミが残るだけ。既存ファイルへの上書きは不変条件違反として拒否する。
@@ -334,7 +338,7 @@ def load_pointer(folder: str | Path) -> ProjectPointer:
     """project.jsonを読みProjectPointerを返す。
 
     `json_version`キーが無い（v1形式）、`2`（v2形式）、またはその他未知の値の場合は
-    UnsupportedProjectVersionErrorを送出し、部分的な読み込みは行わない（§8）。
+    UnsupportedProjectVersionErrorを送出し、部分的な読み込みは行わない（v3 §7.1）。
     """
     path = _pointer_path(folder)
     with open(path, "r", encoding="utf-8") as f:
@@ -354,12 +358,12 @@ def load_pointer(folder: str | Path) -> ProjectPointer:
 
 
 def write_pointer(folder: str | Path, rev: str, prev_rev: Optional[str]) -> None:
-    """project.jsonを`{rev, prev_rev}`で置換する（§5.2 手順5）。
+    """project.jsonを`{rev, prev_rev}`で置換する（v3 §4.1 手順5）。
 
     **プロジェクト内で唯一置換されるファイルであり、唯一のコミット点**。数百バイトなので
-    「一時ファイル → fsync → os.replace」で完全にアトミックに更新できる（§4.1）。
-    保存・インポートの確定（`commit_catalog`）のほか、§6.1手順4の「1つ前の世代で開く」と
-    §6.3のポインタ再生成からも呼ばれる。どちらも目録は既にディスクにあるため、
+    「一時ファイル → fsync → os.replace」で完全にアトミックに更新できる（v3 §3.1）。
+    保存・インポートの確定（`commit_catalog`）のほか、v3 §5.1手順4の「1つ前の世代で開く」と
+    v3 §5.3のポインタ再生成からも呼ばれる。どちらも目録は既にディスクにあるため、
     ポインタだけを差し替えれば足りる。
     """
     _atomic_write_json(_pointer_path(folder), {
@@ -370,14 +374,14 @@ def write_pointer(folder: str | Path, rev: str, prev_rev: Optional[str]) -> None
 
 
 def find_latest_rev(folder: str | Path) -> Optional[str]:
-    """`revs/*.json`を走査し、連番（rev IDの`-`より前）が最大のrev IDを返す（§6.3）。
+    """`revs/*.json`を走査し、連番（rev IDの`-`より前）が最大のrev IDを返す（v3 §5.3）。
 
     `project.json`を失った際に「現在の世代」を推定するために使う。その目録の`parent`が
     1つ前の世代になる。目録が1つも無ければNone。連番として解釈できない名前は無視する
     （`revs/`に手で置かれた無関係なjsonを現在の世代に採用しないため）。
 
     半端な内容の目録が最終パスに現れない（`revs/<rev>.json`は必ず一時ファイル経由で
-    置換される、§5.3）ことが、この経路が成り立つ前提である。
+    置換される、v3 §4.2）ことが、この経路が成り立つ前提である。
     """
     revs_dir = Path(folder) / REVS_DIRNAME
     if not revs_dir.is_dir():
@@ -397,8 +401,7 @@ def find_latest_rev(folder: str | Path) -> Optional[str]:
 
 
 def looks_like_project(folder: str | Path) -> bool:
-    """`folder` が MIST のプロジェクトフォルダに見えるかを返す
-    （docs/project_open_close_plan.md §4.1）。
+    """`folder` が MIST のプロジェクトフォルダに見えるかを返す。
 
     `project.json` があるか、`revs/` に連番として解釈できる目録が1つでもあれば True。
     これは `TreeStore.open` が「目録も無い＝新しいフォルダなので最初の世代を作る」の
@@ -408,8 +411,8 @@ def looks_like_project(folder: str | Path) -> bool:
 
     `json_version` は**見ない**。旧形式（v1/v2）のフォルダも「プロジェクトである」と
     答える。そうしないと `New Project` が旧形式のプロジェクトを新規扱いで
-    踏み潰せてしまう（§3.5）。形式の判定は従来どおり `load_pointer` の仕事で、
-    `Open Project` が `UnsupportedProjectVersionError` で止める（§8）。
+    踏み潰せてしまう。形式の判定は従来どおり `load_pointer` の仕事で、
+    `Open Project` が `UnsupportedProjectVersionError` で止める（v3 §7.1）。
     """
     folder = Path(folder)
     return _pointer_path(folder).exists() or find_latest_rev(folder) is not None
@@ -420,7 +423,7 @@ _INVALID_NAME_CHARS = '\\/:*?"<>|'
 
 def is_valid_project_name(name: str) -> bool:
     """`name` をそのままフォルダ名として使えるかを返す
-    （New Projectダイアログの入力検証用、docs/project_open_close_plan.md §11）。
+    （New Projectダイアログの入力検証用）。
 
     空文字列・空白のみ、`.`/`..`、Windowsで使えない文字（`\\/:*?"<>|`）、
     制御文字を含む場合はFalse。末尾が空白またはピリオドの名前もFalseにする —
@@ -527,9 +530,9 @@ def load_catalog(folder: str | Path, rev: str) -> Catalog:
 
 
 def commit_catalog(folder: str | Path, cat: Catalog, prev_rev: Optional[str]) -> None:
-    """目録を`revs/<cat.rev>.json`へ書き、`project.json`を置換する（§5.2 手順4-5）。
+    """目録を`revs/<cat.rev>.json`へ書き、`project.json`を置換する（v3 §4.1 手順4-5）。
 
-    `fsync`の順序は データ→目録→ポインタ（§5.3）。この関数が呼ばれる時点で
+    `fsync`の順序は データ→目録→ポインタ（v3 §4.2）。この関数が呼ばれる時点で
     dirtyなオブジェクトのnpyは既に`write_tree_arrays`/`write_source_assignment`で
     書かれ、fsync済みであることが前提。目録の書き出し→`project.json`の置換の順で行い、
     **`project.json`の置換だけがコミット点**（★）。ここで例外が起きても、その前後の
@@ -559,7 +562,7 @@ def load_source_assignment(folder: str | Path, cat: Catalog, source_id: int,
 
 def write_source_assignment(folder: str | Path, source_id: int, rev: str,
                              assignment: np.ndarray) -> None:
-    """data/Sources/<sid>/<rev>/assignment.npyを新規に書く（最終パス直書き+fsync、§5.3）。
+    """data/Sources/<sid>/<rev>/assignment.npyを新規に書く（最終パス直書き+fsync、v3 §4.2）。
 
     既存の版には一切触れない。呼び出し側が全量のassignment配列を組み立てて渡すこと。
     """
@@ -584,11 +587,11 @@ def load_tree_arrays(folder: str | Path, cat: Catalog, tree_id: int, mmap: bool 
 
 def write_tree_arrays(folder: str | Path, tree_id: int, rev: str,
                        xyz: np.ndarray, source_id: np.ndarray, local_id: np.ndarray) -> None:
-    """data/Trees/<tid>/<rev>/へ3ファイルを新規に書く（最終パス直書き+fsync、§5.3）。
+    """data/Trees/<tid>/<rev>/へ3ファイルを新規に書く（最終パス直書き+fsync、v3 §4.2）。
 
     個体はロード中にしか変更されず、ロード中は全点がメモリにあるため全量書き換えでよい
-    （§5.2手順2）。書き出し前にsource_id昇順（stable）へ並べ替える。これは局所性のための
-    実装上の約束であり、目録はこの並び順に依存してはならない（§7.1）。
+    （v3 §4.1手順2）。書き出し前にsource_id昇順（stable）へ並べ替える。これは局所性のための
+    実装上の約束であり、目録はこの並び順に依存してはならない（v3 §6.1）。
     """
     n = len(xyz)
     if len(source_id) != n or len(local_id) != n:
@@ -604,24 +607,24 @@ def write_tree_arrays(folder: str | Path, tree_id: int, rev: str,
 
 
 # ──────────────────────────────────────
-# LASインポート（§10.1）
+# LASインポート（v3 §8.1）
 # ──────────────────────────────────────
 
 def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
                        source_id: int, rev: str,
                        on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
     """LASファイルを`raw/Sources/<sid>/xyz.npy`と`data/Sources/<sid>/<rev>/assignment.npy`
-    として書き出す（§10.1）。
+    として書き出す（v3 §8.1）。
 
     `np.lib.format.open_memmap`で最終形状のxyz.npyを直接確保し、laspyの
     `chunk_iterator`から直接書き込むことでピークメモリを1チャンク分に抑える
     （全点をRAMに載せない）。assignment.npyはゼロ配列（全点未分類）として同時に書く。
     `source_id`の採番と目録の更新はこの関数の責務ではない（呼び出し側が行う）。
 
-    中断したインポートのやり直し（§10.1）:
+    中断したインポートのやり直し（v3 §8.1）:
     インポートが中断すると`raw/Sources/<sid>/`に書きかけのファイルが残る。目録は
     コミットされていないため`next_source_id`も変わっておらず、やり直すと同じ`sid`が
-    再発行される。既存ファイルへの書き込みは禁止（§5.3）なので、そのままでは
+    再発行される。既存ファイルへの書き込みは禁止（v3 §4.2）なので、そのままでは
     ユーザーが手で消すまでやり直しが必ず失敗する。したがって
     **`source_id`が現在の目録`cat`に存在しない場合に限り**、残っている
     `raw/Sources/<sid>/`を削除してから書く。目録に載っている`sid`の`raw/`を
@@ -631,7 +634,7 @@ def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
     ----------
     path : インポート元のLAS/LAZファイル
     folder : プロジェクトフォルダ
-    cat : 現在の目録。`source_id`が既存かどうかの判定にのみ使う（§10.1）
+    cat : 現在の目録。`source_id`が既存かどうかの判定にのみ使う（v3 §8.1）
     source_id : このインポートに割り当てるソースID（呼び出し側が発行済み）
     rev : このインポートが属する世代のrev ID（assignment.npyの版に使う）
     on_progress : callable(points_done, points_total), optional
@@ -646,7 +649,7 @@ def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
 
     xyz_path = raw_xyz_path(folder, source_id)
     if source_id in cat.sources:
-        # 目録に載っているソースのraw/は、いかなる場合も触らない（§10.1）
+        # 目録に載っているソースのraw/は、いかなる場合も触らない（v3 §8.1）
         if xyz_path.exists():
             raise FileExistsError(f"Refusing to overwrite an existing file: {xyz_path}")
     elif xyz_path.parent.exists():
@@ -695,11 +698,11 @@ def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
 
 
 # ──────────────────────────────────────
-# 検証（§6.2）
+# 検証（v3 §5.2）
 # ──────────────────────────────────────
 
 def check_refs(folder: str | Path, cat: Catalog) -> list[str]:
-    """目録catが参照するファイルが実在するかだけを確認する（不変条件12、§6.2）。
+    """目録catが参照するファイルが実在するかだけを確認する（不変条件12、v3 §5.2）。
 
     配列の中身は読まない。存在しないパスの一覧（文字列）を返す（空なら全て実在する）。
     """
@@ -722,11 +725,11 @@ def check_refs(folder: str | Path, cat: Catalog) -> list[str]:
 
 
 # ──────────────────────────────────────
-# ゴミ回収（§5.4）
+# ゴミ回収（v3 §4.3）
 # ──────────────────────────────────────
 
 def _rmtree_ignore_errors(path: Path):
-    """ディレクトリを削除する。失敗しても例外を外に出さない（§5.4: 削除の失敗は無視する）。"""
+    """ディレクトリを削除する。失敗しても例外を外に出さない（v3 §4.3: 削除の失敗は無視する）。"""
     try:
         shutil.rmtree(path)
     except OSError:
@@ -742,10 +745,10 @@ def _unlink_ignore_errors(path: Path):
 
 def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog]) -> list[int]:
     """`cat`（現在の世代）と`prev_cat`（1つ前、無ければNone）から参照されない
-    `revs/*.json`・`data/`配下の版を削除する（§5.4）。
+    `revs/*.json`・`data/`配下の版を削除する（v3 §4.3）。
 
     `raw/`の孤児（どちらの目録にも現れないsource_id）は、`sid < cat.next_source_id`
-    なら一度コミットされた後に削除されたソース（§5.8）なので削除する。
+    なら一度コミットされた後に削除されたソース（v3 §4.6）なので削除する。
     `sid >= next_source_id`は中断したインポートの残骸で、元LASからの再インポートが
     必要な唯一失うと復旧できないデータのため自動削除しない。削除せずに、その
     source_idの一覧を返す（報告のみ）。
@@ -818,7 +821,7 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                     _rmtree_ignore_errors(ver_dir)
 
     # raw/sources/<sid>/ ： 削除済みソース（sid < next_source_id）だけ削除し、
-    # 中断したインポートの残骸（sid >= next_source_id）は報告のみ（§5.4, §5.8）
+    # 中断したインポートの残骸（sid >= next_source_id）は報告のみ（v3 §4.3, §4.6）
     orphan_raw_source_ids: list[int] = []
     raw_sources_dir = _raw_sources_dir(folder)
     if raw_sources_dir.is_dir():
@@ -837,3 +840,89 @@ def collect_garbage(folder: str | Path, cat: Catalog, prev_cat: Optional[Catalog
                 orphan_raw_source_ids.append(sid)
 
     return sorted(orphan_raw_source_ids)
+
+
+# ──────────────────────────────────────
+# 作業状態（session/、developer_guide.md §10）
+# ──────────────────────────────────────
+#
+# 世代管理（project.json / revs / data / raw）の**外側**にある使い捨てのファイル。
+# プロジェクトを開く条件ではなく、`TreeStore.open` も `check_refs` も `collect_garbage` も
+# このフォルダを読まない。壊れていても無視するだけでプロジェクトは必ず開ける。
+#
+#   session/session.json        … 作業状態の本体。一時ファイル → fsync → os.replace で置換する
+#   session/masks-<token>.npz   … Hide / 選択の bit マスク。毎回新しい名前で書き、
+#                                 session.json が名前で指す。古いものは置換の後に消す
+
+SESSION_DIRNAME = "session"
+SESSION_JSON_NAME = "session.json"
+SESSION_FORMAT = 1
+_SESSION_MASKS_PREFIX = "masks-"
+_SESSION_MASK_LEN_SUFFIX = "__len"
+
+
+def session_dir(folder: str | Path) -> Path:
+    return Path(folder) / SESSION_DIRNAME
+
+
+def write_session(folder: str | Path, info: dict, masks: dict[str, np.ndarray]) -> None:
+    """作業状態を書く。`masks` は bool 配列（キーは英数字と `_` のみ）。
+
+    順序は masks → session.json。masks は毎回新しい名前で書くので、session.json の
+    置換より前に落ちても前の session.json は前の masks を指したまま完全に残る。
+    置換の後で、参照されなくなった masks を消す（失敗は無視する）。
+    """
+    d = session_dir(folder)
+    d.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_hex(8)
+    masks_name = f"{_SESSION_MASKS_PREFIX}{token}.npz"
+
+    arrays: dict[str, np.ndarray] = {}
+    for key, mask in masks.items():
+        mask = np.asarray(mask, dtype=bool)
+        arrays[key] = np.packbits(mask)
+        arrays[key + _SESSION_MASK_LEN_SUFFIX] = np.array(len(mask), dtype=np.int64)
+    masks_path = d / masks_name
+    with open(masks_path, "wb") as f:
+        np.savez(f, **arrays)
+        f.flush()
+        os.fsync(f.fileno())
+
+    _atomic_write_json(d / SESSION_JSON_NAME,
+                       {**info, "format": SESSION_FORMAT, "masks_file": masks_name})
+
+    for entry in d.iterdir():
+        if (entry.name.startswith(_SESSION_MASKS_PREFIX) and entry.suffix == ".npz"
+                and entry.name != masks_name):
+            _unlink_ignore_errors(entry)
+
+
+def load_session(folder: str | Path) -> Optional[tuple[dict, dict[str, np.ndarray]]]:
+    """作業状態を読む。無い・壊れている・形式が違う場合は None。
+
+    session.json は読めたが masks が読めない場合は、masks を空にして返す
+    （ロード一覧・eye/lock・カメラだけでも戻せるほうが良いため）。
+    """
+    d = session_dir(folder)
+    try:
+        with open(d / SESSION_JSON_NAME, "r", encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict) or info.get("format") != SESSION_FORMAT:
+        return None
+
+    masks: dict[str, np.ndarray] = {}
+    masks_name = info.get("masks_file")
+    if isinstance(masks_name, str) and masks_name.startswith(_SESSION_MASKS_PREFIX):
+        try:
+            with np.load(d / masks_name, allow_pickle=False) as npz:
+                for key in npz.files:
+                    if key.endswith(_SESSION_MASK_LEN_SUFFIX):
+                        continue
+                    n = int(npz[key + _SESSION_MASK_LEN_SUFFIX])
+                    masks[key] = np.unpackbits(npz[key], count=n).astype(bool)
+        except Exception:
+            masks = {}
+    return info, masks
+

@@ -1,7 +1,7 @@
 """
 format_utils.py
 ================
-GUIに依存しない表示用の純粋関数（docs/data_structure.md §11）。
+GUIに依存しない表示用の純粋関数。
 
 プロジェクトパネル・高さクリップの範囲変更で使う、Qtに依存しない小さなロジックを集める。
 core/ 配下に置くことで `tests/` の既存の方針（core/ のみをユニットテストする）のまま
@@ -10,11 +10,11 @@ core/ 配下に置くことで `tests/` の既存の方針（core/ のみをユ�
 関数一覧：
 ──────────────────────────────────────
 format_point_count  ：　点数を "5.2M pt" 等の短い表記に整形する（プロジェクトパネルの点数表示用）
-clamp_height_range  ：　既存のheight_rangeを新しいZ範囲へクランプする（§11.4）
+clamp_height_range  ：　既存のheight_rangeを新しいZ範囲へクランプする
 square_xy_extent    ：　XY bboxを包む正方形の(中心x, 中心y, 1辺)を返す（高さクリップのプレビュー平面用）
 height_slider_bounds：　Zスライダーの範囲を実測Zと適用中height_rangeの和から決める（高さクリップ用）
 
-[Height Clip 下部バー（docs/height_clip_bottom_bar_plan.md §5.1）]
+[Height Clip 下部バー]
 slider_x_at         ：　RangeSliderの値 → 溝の中のx座標
 slider_value_at     ：　RangeSliderのx座標 → 値（lo/hiでクランプ）
 nearest_handle      ：　クリック位置に近い方のハンドル("lo"/"hi")を返す（等距離・重なり時は中点比較）
@@ -22,7 +22,7 @@ clamp_handles       ：　(lo_val, hi_val)を bounds 内かつ lo<=hi に整え�
 dim_color           ：　Height ClipのEdit中、帯の外の点を描く「元の色を背景へ寄せた暗い色」
 overlay_bottom_rect ：　3Dビュー中央下オーバーレイの(x, y, w, h)を決める
 overlay_corner_rect ：　3Dビュー右下オーバーレイ（XYZコンパス）の(x, y, w, h)を決める
-format_height_range ：　左パネルの有効範囲ラベルの文言 "Range: 12.30 – 18.40" / "Range: off"
+format_height_value ：　左パネルのMin/Max表示の値 "12.30 m" / "−2.50 m"（負はU+2212） / 未適用は "—"
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ def clamp_height_range(
     current: tuple[float, float] | None,
     bounds: tuple[float, float],
 ) -> tuple[float, float] | None:
-    """既存の height_range を新しい Z 範囲 bounds=(z_min, z_max) へクランプする（§11.4）。
+    """既存の height_range を新しい Z 範囲 bounds=(z_min, z_max) へクランプする。
 
     - current が None（フィルタ未適用）なら None のまま返す
     - クランプの結果 z_min >= z_max になった場合は None を返す（全表示に戻す）
@@ -81,7 +81,7 @@ def height_slider_bounds(
     applied: tuple[float, float] | None,
     min_span: float = 1e-6,
 ) -> tuple[float, float]:
-    """Height ClipのZスライダーの範囲を決める（docs/height_clip_z_bounds_plan.md §1.3）。
+    """Height ClipのZスライダーの範囲を決める。
 
     measured : 表示中の点の実測Z範囲 (z_min, z_max)
     applied  : いまTreeStoreに適用されているheight_range。Noneならフィルタ未適用
@@ -103,8 +103,7 @@ def height_slider_bounds(
 
 
 # ──────────────────────────────────────
-# Height Clip 下部バー（RangeSlider / HeightClipBar の座標計算、
-# docs/height_clip_bottom_bar_plan.md §5.1）
+# Height Clip 下部バー（RangeSlider / HeightClipBar の座標計算）
 # ──────────────────────────────────────
 
 def slider_x_at(value: float, lo: float, hi: float, x0: float, width: float) -> float:
@@ -166,7 +165,7 @@ def dim_color(
     """Height ClipのEdit中、帯の外の点を描く「元の色を背景へ寄せた暗い色」を返す。
 
     単純な乗算（c * factor）ではなく背景へ寄せるのは、暗い色のソースが背景へ
-    沈んで消えるのを避けるため（docs/height_clip_bottom_bar_plan.md §4.5）。
+    沈んで消えるのを避けるため。
     """
     return [b + (c - b) * factor for c, b in zip(rgb[:3], bg)]
 
@@ -201,9 +200,15 @@ def overlay_corner_rect(
     return int(round(x)), int(round(y)), int(round(size)), int(round(size))
 
 
-def format_height_range(applied: tuple[float, float] | None) -> str:
-    """左パネルの有効範囲ラベルの文言。未適用なら "Range: off"。"""
-    if applied is None:
-        return "Range: off"
-    z_min, z_max = applied
-    return f"Range: {z_min:.2f} – {z_max:.2f}"
+def format_height_value(value: float | None) -> str:
+    """左パネルのMin/Max表示の値。未適用(None)なら "—"。
+
+    負の数はASCIIの "-" ではなくマイナス記号 "−"(U+2212) で出す（ダッシュと見分けるため）。
+    丸めて0になる負の値は "−0.00" にせず "0.00 m" にする。
+    """
+    if value is None:
+        return "—"
+    text = f"{abs(value):.2f} m"
+    if value < 0 and round(value, 2) != 0:
+        return "\u2212" + text
+    return text

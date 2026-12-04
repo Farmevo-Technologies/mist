@@ -1,5 +1,11 @@
 # Project exclude paths
+/.claude/
 /test_data/
 .idea/
 __pycache__/
 .venv
+# Release build outputs (build.bat)
+/build/
+/dist/
+/release/
+.venv-build

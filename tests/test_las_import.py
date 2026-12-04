@@ -1,4 +1,4 @@
-"""LASインポート import_las_to_npy に関するテスト（docs/data_structure_v3.md §10.1）。
+"""LASインポート import_las_to_npy に関するテスト（docs/developer_guide.md §8.1）。
 
 インポートの出口は `raw/sources/<sid>/xyz.npy`（不変・版を持たない）と、
 ゼロ埋めの `data/sources/<sid>/<rev>/assignment.npy`（全点未分類）の2つ。
@@ -63,6 +63,21 @@ def test_import_writes_raw_xyz_and_zeroed_assignment(las_file, tmp_path, empty_c
 
     # LASのscale=0.001による量子化誤差の範囲内で元の座標と一致する
     assert np.allclose(loaded_xyz, xyz, atol=1e-3)
+
+
+def test_import_laz(tmp_path, empty_cat):
+    """LAZ（圧縮LAS）も読める。laspyはLAZの読み書きにlazrsを使い、requirements.txtにある前提。"""
+    rng = np.random.default_rng(11)
+    xyz = rng.random((500, 3)) * 100
+    path = tmp_path / "in.laz"
+    _write_las(path, xyz)  # 拡張子.lazでlaspyが圧縮して書く
+    with laspy.open(str(path)) as reader:
+        assert reader.header.are_points_compressed
+
+    result, _ = _import(path, tmp_path / "project", empty_cat)
+
+    assert result["n_points"] == len(xyz)
+    assert np.allclose(np.load(ps.raw_xyz_path(tmp_path / "project", 1)), xyz, atol=1e-3)
 
 
 def test_import_bbox_matches_data(las_file, tmp_path, empty_cat):
@@ -135,14 +150,14 @@ def test_import_empty_las(tmp_path, empty_cat):
 
 
 # ──────────────────────────────────────
-# 中断したインポートのやり直し（§10.1）
+# 中断したインポートのやり直し（v3 §8.1）
 # ──────────────────────────────────────
 
 def test_import_reclaims_raw_of_a_sid_absent_from_the_catalog(las_file, tmp_path, empty_cat):
     """目録に載っていないsidの raw/ は、これから使うIDとして回収してから書き直す。
 
     中断したインポートでは目録がコミットされておらず next_source_id も進んでいないため、
-    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（§5.3）なので、
+    やり直すと同じsidが再発行される。既存ファイルへの書き込みは禁止（v3 §4.2）なので、
     回収しないとユーザーが手で消すまでやり直しが必ず失敗する。
     """
     path, xyz = las_file
@@ -159,8 +174,7 @@ def test_import_reclaims_raw_of_a_sid_absent_from_the_catalog(las_file, tmp_path
 
 
 def test_import_las_into_legacy_project(las_file, built_project):
-    """大文字（`raw/Sources`）で作られた既存プロジェクトへのインポートは大文字側に入る
-    （docs/lowercase_pool_dirs_plan.md §7.2 テスト5）。
+    """大文字（`raw/Sources`）で作られた既存プロジェクトへのインポートは大文字側に入る。
     """
     path, xyz = las_file
     folder = built_project.folder
@@ -170,12 +184,12 @@ def test_import_las_into_legacy_project(las_file, built_project):
 
     assert result["n_points"] == len(xyz)
     assert (folder / "raw" / "Sources" / "0003" / "xyz.npy").exists()
-    # `raw/` 直下に新しい綴りのディレクトリが増えていないこと（実名で確認、§7.2）
+    # `raw/` 直下に新しい綴りのディレクトリが増えていないこと（実名で確認）
     assert {p.name for p in (folder / "raw").iterdir()} == {"Sources"}
 
 
 def test_import_never_deletes_raw_of_a_sid_in_the_catalog(las_file, tmp_path, built_project):
-    """目録に載っているsidの raw/ は、いかなる場合も削除しない（§10.1）。"""
+    """目録に載っているsidの raw/ は、いかなる場合も削除しない（v3 §8.1）。"""
     path, _ = las_file
     folder = built_project.folder
     raw_path = ps.raw_xyz_path(folder, 1)  # 目録に載っているソース

@@ -2,23 +2,22 @@
 select_pane.py
 ===============
 `ui/export_dialog.py: ExportSelectionDialog` の Source / Tree 各ペイン
-（見出しバー＋一括チェック＋独立スクロールする一覧）を切り出したもの
-（docs/export_select_header_plan_v02.md）。
+（見出しバー＋一括チェック＋独立スクロールする一覧）を切り出したもの。
 
-v01（`docs/export_select_header_plan.md`）は `QScrollArea` 1本の viewport に
+以前の版は `QScrollArea` 1本の viewport に
 見出しウィジェットを浮かせ、スクロールのたびに `setGeometry` で追従させていたが、
 見出しが真っ黒に描かれる不具合が出た。原因候補は4つあり得るが、**全部「見出しを
-viewport の子として浮かせたこと」に由来する**（同v02 §2.1）。ここでは見出しを
+viewport の子として浮かせたこと」に由来する**。ここでは見出しを
 普通のレイアウトの中の普通のウィジェットとして置く——`QListView` の**外**に
 置くので、スクロール追従・クリッピング・ホイール転送・状態同期はどれも
-レイアウトの帰結になり、書くコードが無い（同v02 §2.2）。
+レイアウトの帰結になり、書くコードが無い。
 
 クラス・関数一覧：
 ──────────────────────────────────────
 GroupSpec        ：　1ペインぶんの入力（key / title / names / colors）をまとめたdataclass
 _split_sizes     ：　[モジュール関数] `QSplitter.setSizes` に渡す初期の高さを決める純関数——
                     常に等分（`floor`は下回らせない）（`QApplication`不要、
-                    tests/test_export_group_check.pyで検証、docs/export_equal_split_plan.md）
+                    tests/test_export_group_check.pyで検証）
 _GroupPane       ：　見出しバー（`QWidget`）＋`QListView`＋`QStandardItemModel`の1ペイン
 
 [_GroupPaneの公開API]
@@ -40,8 +39,7 @@ _GroupPane._on_header_clicked：　見出しのチェック押下時の一括選
                                 全解除、そうでなければ全選択。3状態への巡回はしない）。
                                 `_syncing`は`dataChanged`の`emit`が終わるまで維持する
                                 （`QStandardItemModel`が範囲`dataChanged`を行数ぶんの
-                                `itemChanged`に展開し直すため。
-                                docs/export_select_all_speed_plan.md）
+                                `itemChanged`に展開し直すため）
 
 チェック状態の置き場所は**モデルの `CheckStateRole` ただ1つ**（v01の
 `_source_checkboxes`/`_tree_checkboxes`/`_group_checkboxes`という3つの辞書は無い）。
@@ -84,8 +82,8 @@ def _split_sizes(floors: list[int], total: int) -> list[int]:
     `total`  : スプリッタの高さ
 
     規則：**常に等分**する（Source/Treeの縦幅を同じにしたい、という要望に沿う——
-    件数比で配分すると件数の少ない方が極端に小さくなっていた旧仕様の置き換え、
-    docs/export_equal_split_plan.md）。端数は最後のペインへ足し、合計は`total`に
+    件数比で配分すると件数の少ない方が極端に小さくなっていた旧仕様の置き換え）。
+    端数は最後のペインへ足し、合計は`total`に
     保つ。ただし`floors`は下回らせない——それでも足りなければ合計が`total`を
     超えるが、`QSplitter`側の調整に任せる。
     """
@@ -150,7 +148,7 @@ class _GroupPane(QWidget):
         self._view.setVerticalScrollMode(QListView.ScrollPerPixel)
         # 縦をIgnoredにして、一覧が「最低1行ぶん」を主張しないようにする。これが無いと、
         # ペインを見出しの高さまで畳んだとき一覧が見出しに重なる
-        # （実測：見出し(0,0,278,29)に対し一覧(0,15,278,14)、docs/export_select_header_plan_v02.md §5の1）
+        # （実測：見出し(0,0,278,29)に対し一覧(0,15,278,14)の1）
         self._view.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
         self._view.setMinimumHeight(0)
 
@@ -160,7 +158,7 @@ class _GroupPane(QWidget):
         lay.addWidget(self._header)
         lay.addWidget(self._view, 1)
         # `setChildrenCollapsible(False)`とセットで、見出しバーだけ残してペインを畳める
-        # （後者だけだとQtがハンドルを端まで持っていったときにペインごと消える、同§5の2）
+        # （後者だけだとQtがハンドルを端まで持っていったときにペインごと消えるの2）
         self.setMinimumHeight(self._header.height())
 
         self._sync_header()   # 行が全部そろってから見出しの3状態を決める
@@ -200,17 +198,16 @@ class _GroupPane(QWidget):
 
         `blockSignals`はループ中の行ごとの通知を止めるため、`_syncing`は
         そのあとの`dataChanged`を`_on_item_changed`に拾わせないため——
-        **止めたい時間の長さが違うので、戻す場所も分ける**
-        （docs/export_select_all_speed_plan.md §3.2）。
+        **止めたい時間の長さが違うので、戻す場所も分ける**。
 
         `QStandardItemModel`は範囲`dataChanged`を**行数ぶんの`itemChanged`に
-        展開し直す**（同 §2.3）。`_syncing`を`emit`の前に下ろすと、そのn本が
+        展開し直す**。`_syncing`を`emit`の前に下ろすと、そのn本が
         すべて`_sync_header()`（`O(n)`）を呼んでしまい、一括選択が`O(n²)`になる
-        （個体1000件で約2秒、5000件で約52秒フリーズしていた、同 §3.5）。
+        （個体1000件で約2秒、5000件で約52秒フリーズしていた）。
 
         どちらも`finally`で必ず戻す——モデルの信号が止まったままだと画面が
         更新されなくなり、`_syncing`が立ったままだと見出しと件数ラベルが
-        固まる。どちらも落ちも例外も出ない「静かな死に方」をする（同 §4.2）。
+        固まる。どちらも落ちも例外も出ない「静かな死に方」をする。
         """
         model = self._view.model()
         n = model.rowCount()

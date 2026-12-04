@@ -1,179 +1,116 @@
 <p align="center">
-  <img src="icon.png" width="200">
+  <img src="fig/icon.png" alt="MIST logo" width="144">
 </p>
 
-# セットアップ（Windows）
+<h1 align="center">MIST</h1>
 
-## 1. 仮想環境(venv)を作成する
+<p align="center">
+  Manual Individual tree Segmentation Tool
+</p>
 
-プロジェクトのフォルダで以下を実行し、`.venv` という名前の仮想環境を作成します。
+<p align="center">
+  <strong>A 3D tool dedicated to manual correction of individual-tree segmentation results.</strong><br>
+  Lightweight and intuitive, it provides the essential tools for the task.
+</p>
 
-```sh
-python -m venv .venv
-```
+<p align="center">
+  <a href="https://github.com/junpei-kariyazono/mist/releases">📦 Download</a> ·
+  <a href="https://youtu.be/KYfKILkBxAU">▶️ Video</a> ·
+  <a href="docs/manual/03-workflow.md">🚀 Workflow</a> ·
+  <a href="docs/manual.md">📚 User Manual</a> ·
+  <a href="https://github.com/junpei-kariyazono/mist/issues">💬 Get help</a>
+</p>
 
-## 2. 仮想環境を有効化する
+![MIST interface showing point-cloud inspection, polygon selection, and tree isolation in 3D](fig/mist_overview.png)
 
-- PowerShellの場合
-  ```sh
-  .venv\Scripts\Activate.ps1
-  ```
-- コマンドプロンプトの場合
-  ```sh
-  .venv\Scripts\activate.bat
-  ```
+## 🌲 Key features
 
-有効化に成功すると、プロンプトの先頭に `(.venv)` と表示されます。
+- ☁️ **On-demand loading:** Work with large LiDAR datasets by loading only the clouds you need.
+- 🧊 **3D inspection:** Check tree boundaries and overlaps with neighboring trees from
+  different viewpoints to find segmentation errors.
+- ✂️ **Manual correction:** Select and reassign points with polygons. Hide obstructing
+  points and limit the visible height range to isolate the tree you are correcting.
 
-## 3. 必要なパッケージをインストールする
+## 📦 Download and install
 
-仮想環境を有効化した状態で、以下を実行します。
+Requires **Windows 10 / 11 (64-bit)** and **OpenGL 2.1 or later**.
+No complicated setup required—just download and run the installer.
 
-```sh
-pip install -r requirements.txt
-```
+Download `MIST-<version>-setup.exe` from the
+[Releases page](https://github.com/junpei-kariyazono/mist/releases) and run it.
+See the [installation guide](docs/manual/01-installation.md) for Windows security
+prompts, the ZIP version, and updates.
 
-インストールされる主なパッケージは以下の通りです。
+## 🚀 Quick start
 
-- PyQt5
-- vispy
-- numpy
-- laspy
-- scipy
+![MIST workflow: load sources, select points, save a tree to the project, and export it as LAS](docs/manual/images/workflow-session.png)
 
-# ディレクトリ構造
-```txt
-MIST/
-├── main.py              # アプリケーションのエントリーポイント（司令塔）
-├── core/                # データ管理・ファイルI/Oなどのバックエンドロジック
-│   ├── las_io.py        # LASファイルのエクスポート（xyzのみ）
-│   ├── project_store.py # プロジェクトフォルダの読み書き（世代つきの参照方式。project.json
-│   │                     # はポインタのみ、raw/・revs/・dataの3領域）、LASインポート、
-│   │                     # 目録の参照先が実在するかの確認、2世代を超えたゴミ回収
-│   ├── tree_store.py    # 樹木個体・表示状態のデータ管理（メモリ上、未分類/個体の2プール構成）
-│   ├── format_utils.py  # 右パネル向けのGUI非依存な表示ヘルパー
-│   ├── panel_metrics.py # 右パネルの行に出す値（Prog./点数/未分類点数/距離）の組み立て（GUI非依存）
-│   ├── adjacency.py     # 隣接ソース・個体の検索（目録のbboxのみ、GUI非依存）
-│   ├── object_table.py  # Advanceテーブルの行データ算出（目録のみ、GUI非依存）
-│   └── cloud_distance.py # 点群間の最短距離（C2C）算出（メモリ上のxyzのみ、GUI非依存）
-└── ui/                  # ユーザーインターフェースに関わるコンポーネント
-    ├── left_panel.py    # 左サイドパネル（プロジェクト操作・選択・クリップ・高さフィルタ）
-    ├── right_panel.py   # 右サイドパネル（プロジェクト一覧・ロード済み一覧。行の右端に出す値は
-                         # 見出しの⇅ボタンでProg./点数などに切り替えられる）
-    ├── project_tree.py  # プロジェクト一覧の本体（QTreeView＋QStandardItemModel。
-                         # 行ウィジェット方式より2桁速い）
-    ├── loaded_tree.py   # ロード済み一覧の本体（QTreeView＋QStandardItemModel、5列＝
-                         # lock/eye/色見本/Name/値。行の選択が3Dビューのハイライトに
-                         # 直結する点がproject_tree.pyと異なる）
-    ├── select_pane.py   # 見出しバー＋独立スクロールQListViewの1ペイン（export_dialog.pyが使う）
-    ├── export_dialog.py # LASエクスポート対象選択ダイアログ（Source/Treeを上下スプリッタで分けた2ペイン）
-    ├── adjacent_load_dialog.py # 隣接ソース・個体の一括ロード選択ダイアログ
-    ├── advance_table_dialog.py # ソース・個体の詳細一覧テーブル（プロジェクトパネルのAdvanceボタン）
-    ├── loaded_table_dialog.py # ロード済みプールの実測一覧テーブル（ロード済みパネルのAdvanceボタン）
-    ├── widgets.py        # 両パネル共通のUI部品
-    └── scene.py         # Vispyを用いた超高速3D点群ビューア（ポリゴン選択）
-```
+> [!IMPORTANT]
+> In the current version, import initial tree segmentation results as **one LAS/LAZ file per tree**.
+> Splitting point clouds during import is planned for a future release.
 
-# プロジェクトフォルダ構造
+1. **New Project** — Create a project.
+2. **Import LAS** — Import the LAS/LAZ files. In the **Project** list, right-click
+   a source and choose **Load**.
+3. **Start** and **Hide** — Click **Start**, draw a polygon around points that obscure
+   the target tree, and right-click to finish. Click **Hide** to hide those points.
+   Rotate the view and repeat as needed.
+4. **Height Clip** (optional) — Click **Edit**, adjust the height range, and click **Apply**.
+   Use **Start** and **Hide** to clear obstructions in that range, then click **Reset**
+   under **Height Clip** to see the full tree again.
+5. **Create Tree** — Use **Start** to select the target tree’s points, then click
+   **Create Tree** to save them as a corrected tree.
+6. **Unload All** — Click **Unload All** at the bottom of the **Loaded** list to
+   clear the view. The corrected tree stays in the project.
+7. **Export LAS** — Select the corrected trees to export.
 
-点群は遅延ロード方式で管理する。プロジェクトを開いた直後は`project.json`（ポインタ）と
-現在の世代の目録（`revs/<rev>.json`）のみを読み、実際の点群（`.npy`）はソース・個体を
-右クリックでロードするまでメモリに載らない。
+![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 
-永続層は**世代つきの参照方式**（json_version: 3）。`project.json`はプロジェクト内で
-唯一の可変ファイルで、現在の世代（`rev`）と1つ前の世代（`prev_rev`）を指すポインタしか
-持たない。実データは3つの領域に分かれる。
+See the [Workflow guide](docs/manual/03-workflow.md#step-5-select-and-isolate-one-tree) for detailed selection steps, or
+browse the [User Manual](docs/manual.md) for the full workflow and controls.
 
-```txt
-<プロジェクトフォルダ>/
-├── project.json                        # {json_version:3, rev, prev_rev} だけを持つポインタ
-│
-├── raw/
-│   └── sources/
-│       └── 0001/                       # ソースID（4桁ゼロ埋め、表示名は目録のみが持つ）
-│           └── xyz.npy                 # (N,3) float64  ★不変・版を持たない（インポート時に確定）
-│
-├── revs/
-│   ├── 000012-a3f1.json                # 世代の目録（連番+ランダム4桁のrev ID）。書いたら不変
-│   └── 000011-7b09.json                # 1つ前の世代の目録
-│
-└── data/
-    ├── sources/
-    │   └── 0001/
-    │       └── 000012-a3f1/            # このassignment.npyを書いた世代のrev ID
-    │           └── assignment.npy      # (N,)  int32    0=未分類、n>0=個体n
-    └── trees/
-        └── 0007/
-            └── 000005-2b7c/            # この個体を最後に編集した世代のrev ID
-                ├── xyz.npy             # (M,3) float64  個体に属する点（rawからのコピー）
-                ├── source_id.npy       # (M,)  uint16   各点の由来ソースID
-                └── local_id.npy        # (M,)  int32    由来ソース内でのインデックス
-```
+## 🎬 Demo video
 
-`revs/<rev>.json`（目録）は、その世代のソース・個体の**完全な状態**を持つ（差分ではない）。
-変更のなかったオブジェクトも省略せず、前の世代の`ref`をそのまま書き写す。
+<p align="center">
+  <a href="https://youtu.be/KYfKILkBxAU">
+    <img src="https://i.ytimg.com/vi/KYfKILkBxAU/maxresdefault.jpg" alt="Watch the MIST tutorial video on YouTube" width="640">
+  </a>
+</p>
 
-```json
-{
-  "json_version": 3,
-  "rev": "000012-a3f1",
-  "parent": "000011-7b09",
-  "created_at": "2026-09-07T14:30:12Z",
+## 💻 Tested on everyday hardware
 
-  "next_source_id": 3,
-  "next_tree_id": 13,
+MIST has been used to process a **1-ha TLS dataset (~64 GB)** with the following hardware:
 
-  "sources": {
-    "1": {
-      "name": "tree_369460_8074920_01.las",
-      "ref": "000012-a3f1",
-      "n_points": 5234109,
-      "n_assigned": 251043,
-      "bbox": [[369460.1, 8074920.3, 12.0], [369560.9, 8075020.7, 41.2]]
-    }
-  },
+| Component | Tested configuration |
+|-----------|---------------------|
+| Processor | Intel Core i5 14400 |
+| Memory    | 16 GB RAM           |
+| Graphics  | Intel UHD Graphics 730|
 
-  "trees": {
-    "7": {
-      "name": "tree007",
-      "ref": "000005-2b7c",
-      "n_points": 128555,
-      "sources": { "1": 120345, "2": 8210 },
-      "bbox": [[369465.0, 8074925.0, 12.5], [369520.0, 8074980.0, 38.0]]
-    }
-  }
-}
-```
+> [!TIP]
+> Clouds are loaded on demand, so **the full dataset does not need to fit in memory**.
+>
+> Loading is controlled per file, so we recommend splitting the remaining unsegmented
+> point cloud into **small tiles** before import.
 
-| キー | 意味 |
-|---|---|
-| `rev` / `parent` | この目録自身のrev ID／1つ前の世代（`project.json`を失った際の再構成に使う） |
-| `created_at` | 目録の生成時刻（UTC）。rev ID自体には時刻を持たせない |
-| `next_source_id` / `next_tree_id` | 次に発行するID（単調増加） |
-| `sources[sid].ref` / `trees[tid].ref` | そのオブジェクトの実データ（`data/`以下）を書いた世代のrev ID。世代ごとに更新されるとは限らず、未編集なら前の世代の値をそのまま引き継ぐ |
-| `sources[sid].n_points` / `n_assigned` | 全点数／個体へ分類済みの点数（未分類%の算出に使うキャッシュ） |
-| `trees[tid].sources` | 由来ソースIDごとの点数の内訳 |
-| `bbox` | `[min, max]`（表示範囲・カメラ初期化用のキャッシュ） |
+## 💬 Help and feedback
 
-- オブジェクトキー（`"1"`, `"7"`など）は必ず文字列。読み込み時に整数へ変換する
-- 色（source_colors / tree_colors）とview_state（表示/非表示・ロック・クリップ）は保存しない。
-  開くたびに`PALETTE_COLORS`とデフォルト値から再割り当てされる
-- 詳細は `docs/data_structure_v3.md` §4.2 を参照
+Report bugs or ask questions on [GitHub Issues](https://github.com/junpei-kariyazono/mist/issues).
+If MIST shows an error or closes unexpectedly, include what you were doing and the newest log file.
 
-- 未分類点と個体分類済みの点は、メモリ上では重複しない2つのプール（未分類プール／個体プール）
-  として扱う。個体は由来ソースの`source_id`/`local_id`を自分で持つため、
-  **由来ソースをロードしなくても個体の分類をやり直したりエクスポートしたりできる**。
-- **オブジェクト単位のバージョン管理**。編集されたソース・個体だけが新しい世代の版として
-  書かれ、変更のないものは前の世代の版をそのまま参照し続ける。目録は世代ごとに、どのIDが
-  どの版（`<rev>`）を使うかを記録する。
-- **保存は自動。** 手動の「保存」操作は無く、個体を作成するたびにアプリが自動で新しい世代を
-  書き出す（色・表示・ロック・クリップは対象外。保存対象外のまま）。
-- **既存ファイルは一切書き換えない。** 保存・インポートはすべて「新しい名前のファイルを作る」
-  だけで完結し、コミット点は`project.json`の置換1回のみ。中断しても中間状態は生まれず、
-  参照されないファイルが残るだけで、次回開いたときのゴミ回収で片付く。
-- **2世代（現在と1つ前）を常にディスク上に保持する。** 起動時の検証は「目録が参照するファイルが
-  実在するか」の確認のみで、失敗した場合は1つ前の世代で開き直せる。整合性検証・リペアの
-  コマンドは無い。
-- 詳細なデータ構造・rev IDの採番規則・不変条件・起動時の検証手順は `docs/data_structure_v3.md`
-  を参照。メモリモデル（2プール構成）・UI構成・実装の簡略化は `docs/data_structure.md` を参照
-  （永続層の節はv3に置き換わっているので先頭の注記を参照）。
+<details>
+<summary><strong>📋 Where to find your log file</strong></summary>
+
+Paste `%LOCALAPPDATA%\MIST\logs` into the File Explorer address bar, or click
+**Open Log Folder** in the error dialog. Attach the newest file to your issue.
+
+</details>
+
+## 📄 License
+
+MIST is distributed under the [GNU General Public License v3](LICENSE).
+Third-party library licenses are included in `_internal\THIRD_PARTY_LICENSES.txt`
+in the installation folder.
+
+Internal specifications (code layout and project file format) are documented separately in the
+[developer guide](docs/developer_guide.md).

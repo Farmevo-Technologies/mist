@@ -4,12 +4,12 @@ export_dialog.py
 点群出力時に出力対象（上：Source、下：Tree）を選択するダイアログ。
 
 `QSplitter`（縦）で上下2ペインに分け、各ペイン＝動かない見出しバー＋独立した
-`QListView`にする（docs/export_select_header_plan_v02.md）。見出しバーは
+`QListView`にする。見出しバーは
 `QListView`の**外**にある普通のレイアウト内ウィジェットなので、「スクロールに
 追従させる」「クリップする」「ホイールを転送する」コードが1行も要らない——
-これはv01（`QScrollArea`1本＋浮かせた見出し、docs/export_select_header_plan.md）で
+これはv01（`QScrollArea`1本＋浮かせた見出し）で
 見出しが黒く描かれた不具合を直すのではなく、見出しを浮かせる設計そのものを
-やめたことによる（同v02 §2）。
+やめたことによる。
 
 このファイルは`QSplitter`の組み立てと初期配分、結果読みだけの薄い層。ペインの
 中身（見出し・一覧・チェック状態）は`ui/select_pane.py: _GroupPane`が持つ。
@@ -24,7 +24,7 @@ _format_selection_count                   ：　[モジュール関数] 下部�
                                              組み立てる純関数（`QApplication`不要）
 ExportSelectionDialog.showEvent           ：　レイアウトが決まってから各ペインの見出しの
                                              左端を実測で合わせ、上下の初期配分を決める
-                                             （`showEvent`は複数回来るので1回だけ、§5の5）
+                                             （`showEvent`は複数回来るので1回だけ）
 ExportSelectionDialog._on_splitter_moved  ：　ユーザーが動かした分割位置をセッション内だけ覚える
 ExportSelectionDialog._update_count_label ：　各ペインの`checkedCountChanged`から呼ばれ、
                                              下部の選択件数ラベルを引き直す
@@ -86,14 +86,14 @@ class ExportSelectionDialog(QDialog):
 
         self._panes: dict[str, _GroupPane] = {}
         self._splitter = QSplitter(Qt.Vertical)
-        self._splitter.setChildrenCollapsible(False)   # 完全に消えるのは行き過ぎ（§5の2）
+        self._splitter.setChildrenCollapsible(False)   # 完全に消えるのは行き過ぎ
         self._splitter.setHandleWidth(5)
         for spec in specs:
             pane = _GroupPane(spec, self)
             self._panes[spec.key] = pane
             self._splitter.addWidget(pane)
             pane.checkedCountChanged.connect(self._update_count_label)
-        # `showEvent`の中でconnectすると表示のたびに多重接続になるので、ここで1回だけ（§5の6）
+        # `showEvent`の中でconnectすると表示のたびに多重接続になるので、ここで1回だけ
         self._splitter.splitterMoved.connect(self._on_splitter_moved)
 
         layout = QVBoxLayout(self)
@@ -123,8 +123,8 @@ class ExportSelectionDialog(QDialog):
 
     def showEvent(self, event):
         """`__init__`の時点ではスプリッタの高さも行の高さもまだ0のまま測れないので、
-        レイアウトが決まる`showEvent`でやる（§5の12）。最小化からの復帰などで
-        `showEvent`は複数回来るため、`_laid_out`フラグで1回だけにする（§5の5）——
+        レイアウトが決まる`showEvent`でやる。最小化からの復帰などで
+        `showEvent`は複数回来るため、`_laid_out`フラグで1回だけにする——
         毎回やり直すとユーザーが動かした配分が戻ってしまう。"""
         super().showEvent(event)
         if self._laid_out:
@@ -153,6 +153,9 @@ class ExportSelectionDialog(QDialog):
                           tree_names: dict[int, str], tree_colors: dict[int, list[float]],
                           ) -> tuple[list[int], list[int]] | None:
         dialog = ExportSelectionDialog(parent, source_names, source_colors, tree_names, tree_colors)
-        if dialog.exec_() == QDialog.Accepted:
-            return dialog.selected_source_ids(), dialog.selected_tree_ids()
-        return None
+        try:
+            if dialog.exec_() == QDialog.Accepted:
+                return dialog.selected_source_ids(), dialog.selected_tree_ids()
+            return None
+        finally:
+            dialog.deleteLater()   # 親付きのままだと閉じても窓が残る（GDI/USERハンドルの消費）

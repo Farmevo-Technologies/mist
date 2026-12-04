@@ -1,9 +1,9 @@
 """MistApp._refresh_source_panel / _refresh_tree_panel が、ロード済みパネルへ渡す
 names/colors/locked/visible を「同じ瞬間・同じ母集合から作った複製」に揃えている
-ことの確認（docs/loaded_panel_stale_args_plan.md §5.1/§6）。
+ことの確認。
 
 Source/Treeを続けて更新する箇所がロード済みパネルの全再構築を1回にまとめている
-ことの確認（同§5.3）も併せて持つ。
+ことの確認も併せて持つ。
 
 偽ストア・偽パネルで `MistApp._refresh_source_panel`/`_refresh_tree_panel` を
 単体で呼ぶだけなので、GUI/GLは一切起動しない
@@ -69,7 +69,7 @@ class _FakeRightPanel:
     """`LoadedTreeView.refresh()`（重いモデル全再構築）の回数を、それを呼ぶ側の
     `update_loaded_sources`/`update_loaded_trees`（1回=2引数組のうち片方だけ更新、
     毎回refresh()相当）と`update_loaded`（1回=両方まとめてrefresh()相当1回）の
-    呼び出し回数として数える偽ビュー（§5.3/§7、Qtは一切起動しない）。"""
+    呼び出し回数として数える偽ビュー（Qtは一切起動しない）。"""
 
     def __init__(self):
         self.loaded_sources_args = None
@@ -126,7 +126,7 @@ def _make_app():
 
 
 def test_loaded_tree_args_key_sets_match():
-    """names/colors/locked/visible の4つが、同じキー集合になっていること（§6の1）。"""
+    """names/colors/locked/visible の4つが、同じキー集合になっていること。"""
     app = _make_app()
     app.store.meta.trees[16] = _Entry("tree_016", n_points=10)
     app.store.loaded_trees[16] = _Pool(10)
@@ -147,7 +147,7 @@ def test_loaded_tree_args_key_sets_match():
 
 
 def test_loaded_tree_args_are_copies_not_store_dicts():
-    """渡した colors/locked/visible がストアの辞書そのものではないこと（§6の2）。
+    """渡した colors/locked/visible がストアの辞書そのものではないこと。
     以後ストア側を pop しても、渡した辞書は変わらない。"""
     app = _make_app()
     app.store.meta.trees[16] = _Entry("tree_016", n_points=10)
@@ -172,7 +172,7 @@ def test_loaded_tree_args_are_copies_not_store_dicts():
 
 
 def test_unassign_repro_source_refresh_does_not_corrupt_prior_tree_snapshot():
-    """再現シナリオのミニチュア（§6の3）:
+    """再現シナリオのミニチュア:
     個体16をロード済みにした状態で _refresh_tree_panel() を1回呼んでスナップショットを
     作ってから tree_colors.pop(16) し、_refresh_source_panel() だけを呼んでも、
     前回 _refresh_tree_panel() で渡した引数の整合が崩れないこと。"""
@@ -207,7 +207,7 @@ def test_unassign_repro_source_refresh_does_not_corrupt_prior_tree_snapshot():
 
 def test_build_folder_color_fallback_covers_every_ordered_id():
     """`_build_folder` 相当の防御: colors から1件抜いた状態でも ordered_ids の
-    全件に色が引けること（PALETTE_COLORS の式で既定色になる、§6の4）。
+    全件に色が引けること（PALETTE_COLORS の式で既定色になる）。
     Qtを起動せずに済むよう、ui/loaded_tree.py の色解決の式をそのまま検証する。"""
     display_names = {1: "a", 2: "b", 3: "c"}
     colors = {1: [0.1, 0.1, 0.1], 3: [0.3, 0.3, 0.3]}  # 2 が欠けている
@@ -225,7 +225,7 @@ def test_build_folder_color_fallback_covers_every_ordered_id():
 def test_refresh_loaded_panel_replaces_both_pools_in_one_call():
     """`_refresh_loaded_panel` は `RightPanel.update_loaded` を1回呼ぶだけで、
     `update_loaded_sources`/`update_loaded_trees`は呼ばないこと
-    （＝ロード済みパネルの全再構築＝refresh()相当が1回で済む、§5.3/§7）。"""
+    （＝ロード済みパネルの全再構築＝refresh()相当が1回で済む）。"""
     app = _make_app()
     app.store.meta.sources[1] = _Entry("src_001", n_points=10, n_assigned=0)
     app.store.loaded_sources[1] = _Pool(10)
@@ -250,7 +250,7 @@ def test_after_load_change_pattern_refreshes_loaded_panel_once_not_twice():
     `_refresh_source_panel()`＋`_refresh_tree_panel()`（旧パターン、2回のrefresh()相当）
     ではなく `_refresh_project_source_panel()`＋`_refresh_project_tree_panel()`＋
     `_refresh_loaded_panel()`（新パターン）を使い、ロード済みパネルの全再構築が
-    1回で済むこと（§5.3/§7）。"""
+    1回で済むこと。"""
     app = _make_app()
     app.store.meta.trees[16] = _Entry("tree_016", n_points=10)
     app.store.loaded_trees[16] = _Pool(10)

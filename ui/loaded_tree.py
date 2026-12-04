@@ -2,11 +2,11 @@
 loaded_tree.py
 ==============
 ロード済みパネルの本体（共通の列ヘッダー＋Source/Treeの2フォルダ＋行）を1つの
-`QTreeView` で描く（行ウィジェット＋`QScrollArea`方式から置き換え、
-docs/loaded_panel_treeview_plan.md）。`ui/project_tree.py: ProjectTreeView` と
+`QTreeView` で描く（行ウィジェット＋`QScrollArea`方式から置き換え）。
+`ui/project_tree.py: ProjectTreeView` と
 同じ作りだが、共通の基底クラスは作らない（列の数・役割、選択の意味（見た目だけ／
 3Dビュー連動）、右クリックが選択を動かすかどうか、トグル列の有無、span と
-delegate の有無が全部違うため、同計画書 §1.5）。
+delegate の有無が全部違うため）。
 
 列は5つ（`COL_LOCK`〜`COL_METRIC`）:
 
@@ -23,22 +23,21 @@ delegate の有無が全部違うため、同計画書 §1.5）。
 ```
 
 eye/lock/色見本は**独立した3列にDecorationRoleのQIconを置くだけ**（`QStyledItemDelegate`
-も`setIndexWidget`も使わない、§1.1）。アイコンは`__init__`で4枚（lock/eye×on/off）
+も`setIndexWidget`も使わない）。アイコンは`__init__`で4枚（lock/eye×on/off）
 作って使い回し、色見本のQIconは色ごとにキャッシュする ―― 行ごとの`setStyleSheet`も
 `QPixmap`の生成も1回も行わない。
 
 ハイライトは`QTreeView`の標準選択そのもの（`SingleSelection`/`SelectRows`）にする。
 プロジェクトパネルの選択が見た目だけなのに対し、ここは**3Dビューの強調とIdentifyに
-連動する状態**なので（§1.2）、以下の3経路だけは選択を動かしてはいけない：
+連動する状態**なので以下の3経路だけは選択を動かしてはいけない：
 eye/lock/色見本のクリック（`mousePressEvent`が`super()`を呼ばずに処理する）、
 右クリック（`_on_context_menu`は`indexAt`を読むだけで選択しない、プロジェクト側と
-逆なので注意、§3.4の8）、`set_highlight`とモデル作り直し後の選択復元（`_syncing`
-フラグで`sig_*_highlighted`を出さない、§4.7の6）。
+逆なので注意）、`set_highlight`とモデル作り直し後の選択復元（`_syncing`
+フラグで`sig_*_highlighted`を出さない）。
 
 `_build_folder`に渡される`colors`は呼び出し側（`main.py`）が`display_names`と
 同じキー集合から作った複製であるのが正だが、それが崩れていても（渡された
-`colors`にキーが欠けていても）パレット既定色に落ちて描画は止まらない保険を持つ
-（docs/loaded_panel_stale_args_plan.md §5.2）。
+`colors`にキーが欠けていても）パレット既定色に落ちて描画は止まらない保険を持つ。
 
 クラス一覧：
 ──────────────────────────────────────
@@ -46,7 +45,7 @@ LoadedTreeView                     ：　ロード済みパネルの本体（本
 LoadedTreeView.set_sources         ：　Source側の描画引数（names/colors/metrics/locked/visible）を控えて作り直す
 LoadedTreeView.set_trees           ：　Tree側の描画引数を控えて作り直す
 LoadedTreeView.set_pools           ：　Source/Tree両方の描画引数を控えてrefresh()を1回だけ呼ぶ
-                                      （set_sources+set_trees だと全再構築が2回走る、§5.3）
+                                      （set_sources+set_trees だと全再構築が2回走る）
 LoadedTreeView.set_metric_key      ：　行の右端に出すプロパティ（既定Prog.）を切り替えて作り直す
 LoadedTreeView.metric_key          ：　いまの表示プロパティ（読み取り専用）
 LoadedTreeView.set_distance_available：　C2Cの有無で⇅候補に「距離」を足す/外す
@@ -63,11 +62,13 @@ LoadedTreeView._build_folder       ：　1フォルダ分（Source or Tree）の
 LoadedTreeView._swatch_icon        ：　色見本のQIcon（色ごとにキャッシュ）
 LoadedTreeView._restore_selection  ：　refresh()前に控えた選択をモデル作り直し後に復元する（_syncing）
 LoadedTreeView._all_rows_visible   ：　いま並んでいる行が全て表示中か（記憶変数を持たず毎回モデルから
-                                      数える、docs/unload_visibility_reset_plan.md §4）
+                                      数える）
 LoadedTreeView._update_header_eye_icon：　列1（eye）のヘッダーアイコンを`_all_rows_visible()`に合わせて描き直す
 LoadedTreeView._apply_sort_indicator：　ソートの矢印をName/値のうち`_sort_field`の列へ置き直す
                                       （Qtがクリックした列へ勝手に移すのを戻す）
 LoadedTreeView.mousePressEvent     ：　フォルダ開閉→トグル列→選択解除→標準選択、の順で判定する
+LoadedTreeView.mouseDoubleClickEvent：　2回目の押下もmousePressEventへ回す（連打で選択トグルが
+                                      飲まれないように。ダブルクリックでの改名はしない）
 LoadedTreeView._handle_toggle_click：　lock/eye/色見本クリックの処理（選択は動かさない）
 LoadedTreeView._on_selection_changed：　選択変更→sig_source_highlighted/sig_tree_highlighted
 LoadedTreeView._on_expanded        ：　フォルダの展開シグナル→三角の更新＋状態の記憶
@@ -78,7 +79,7 @@ LoadedTreeView._on_context_menu    ：　行の右クリック。選択は動か
 LoadedTreeView._on_item_changed    ：　個体名セルの編集確定。作り直し中は無視する（_building）
 
 _FolderCountDelegate                ：　フォルダ行だけ左端のガターに▾/▸を描いてからsuper().paint()し、
-                                      さらに`option.rect`の右端に件数を右寄せで描く（§1.3）
+                                      さらに`option.rect`の右端に件数を右寄せで描く
 
 [シグナル]（`RightPanel`の同名シグナルへそのまま中継される）
 sig_source_visibility       ：　(source_id, visible)
@@ -134,7 +135,7 @@ _COUNT_FG = QColor("#888")
 _ITEM_FG = QColor("#ccc")
 
 # 選択のハイライト色はQt（Fusion）の既定（#308cc6、Active/Inactive同値）のまま。
-# QTreeView::item:selected は書かない（docs/loaded_panel_treeview_plan.md §1.4）。
+# QTreeView::item:selected は書かない。
 _QSS = """
 QTreeView { background-color: #1e1e1e; border: none; outline: none; }
 QTreeView::item { padding: 1px 0; }
@@ -153,7 +154,7 @@ class _FolderCountDelegate(QStyledItemDelegate):
     """フォルダ行だけ、三角（▾/▸）を左端の_ITEM_INDENT幅ガターに描いてから
     `super().paint()`し、最後に`option.rect`の右端へ件数を右寄せで描く
     （span中はフォルダの項目だけが描画されるので、他の行では`_ROLE_KIND`/`_ROLE_COUNT`が
-    フォルダを示さない・Noneのままなので、どちらの追加描画もしない、§1.3）。"""
+    フォルダを示さない・Noneのままなので、どちらの追加描画もしない）。"""
 
     def paint(self, painter, option, index):
         if index.data(_ROLE_KIND) != _KIND_FOLDER:
@@ -210,7 +211,7 @@ class LoadedTreeView(QTreeView):
         self._source_expanded: bool = True
         self._tree_expanded: bool = True
         self._building = False
-        self._syncing = False     # True の間はsig_*_highlightedを出さない（§4.7の6）
+        self._syncing = False     # True の間はsig_*_highlightedを出さない
 
         self._source_name_items: dict[int, QStandardItem] = {}
         self._tree_name_items: dict[int, QStandardItem] = {}
@@ -238,13 +239,15 @@ class LoadedTreeView(QTreeView):
         self.setTextElideMode(Qt.ElideRight)
         self.setSelectionMode(QTreeView.SingleSelection)
         self.setSelectionBehavior(QTreeView.SelectRows)
-        self.setEditTriggers(QTreeView.DoubleClicked)   # 個体の名前セルだけ編集可
+        # 改名は右クリックメニューの「名前を変更」（edit_tree_name）だけ。
+        # ダブルクリックは選択トグルの連打に使うので編集を始めない（mouseDoubleClickEvent）
+        self.setEditTriggers(QTreeView.NoEditTriggers)
         self.setExpandsOnDoubleClick(False)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setItemDelegate(_FolderCountDelegate(self))
 
         header = self.header()
-        header.setMinimumSectionSize(20)      # 既定36pxのままだと22px列が作れない（§3.4の8）
+        header.setMinimumSectionSize(20)      # 既定36pxのままだと22px列が作れない
         header.setSectionsClickable(True)
         header.setSortIndicatorShown(True)
         header.setStretchLastSection(False)
@@ -264,7 +267,7 @@ class LoadedTreeView(QTreeView):
 
     def _swatch_icon(self, color: list[float]) -> QIcon:
         """色見本のQIcon。PALETTE_COLORSは有限なので色ごとにキャッシュする
-        （毎行QPixmapを描くと§3.1の速度が出ない）。"""
+        （毎行QPixmapを描くとの速度が出ない）。"""
         key = tuple(int(c * 255) for c in color[:3])
         icon = self._swatch_icon_cache.get(key)
         if icon is None:
@@ -301,7 +304,7 @@ class LoadedTreeView(QTreeView):
 
         `set_sources`→`set_trees`と2回呼ぶとモデルの全再構築が2回走る
         （`refresh()`は毎回Source/Treeの両フォルダを組み直すため）。呼び出し元が
-        両方を続けて更新するときはこちらを使う（docs/loaded_panel_stale_args_plan.md §5.3）。
+        両方を続けて更新するときはこちらを使う。
         `set_sources`/`set_trees`は片方だけ更新する呼び出し元のために残す。
         """
         self._source_args = source_args
@@ -319,11 +322,10 @@ class LoadedTreeView(QTreeView):
         return self._metric_key
 
     def set_distance_available(self, available: bool):
-        """C2Cの有無で⇅候補に「距離」を足す/外す。無くなったのに選択中ならProg.に戻す
-        （docs/c2c_panel_metric_plan.md、docs/loaded_panel_treeview_plan.md §4.4）。
+        """C2Cの有無で⇅候補に「距離」を足す/外す。無くなったのに選択中ならProg.に戻す。
 
         値が変わらなければ何もしない（`main.py`がパネル更新のたびに無条件で呼ぶため、
-        そのままだと`refresh()`の完全な空振りになる、docs/loaded_all_eye_refresh_plan.md §3.4）。
+        そのままだと`refresh()`の完全な空振りになる）。
         """
         if available == self._distance_available:
             return
@@ -349,10 +351,10 @@ class LoadedTreeView(QTreeView):
         self.edit(index)
 
     def set_highlight(self, source_id: int | None, tree_id: int | None):
-        """外部（Identify）からの選択。シグナルは出さない（`_syncing`、§4.7の6）。
+        """外部（Identify）からの選択。シグナルは出さない（`_syncing`）。
         該当行が畳んだフォルダの中にあるときは先に開き、上端までスクロールする
         （`scrollTo(PositionAtTop)`、末尾付近は現行の`_scroll_row_to_top`と同じく
-        スクロールバーの丸めで上端までは来ない、§3.4の4）。"""
+        スクロールバーの丸めで上端までは来ない）。"""
         self._syncing = True
         try:
             item = None
@@ -382,11 +384,11 @@ class LoadedTreeView(QTreeView):
     def refresh(self):
         """モデルを作り直す。展開状態・選択（＝ハイライト）・スクロール位置を保つ。
         `_syncing`で丸ごと挟むので、`model.clear()`や選択の復元が
-        `sig_*_highlighted`を誤って出すことはない（§4.7の6）。
+        `sig_*_highlighted`を誤って出すことはない。
 
         作り直しの途中は列幅が既定値へ一度戻る（`model.clear()`で列ごと消えるため）ので、
-        全体を`setUpdatesEnabled(False)`で囲んで中間状態を描かせない
-        （docs/loaded_all_eye_refresh_plan.md §1.3）。"""
+        全体を`setUpdatesEnabled(False)`で囲んで中間状態を描かせない。
+        """
         self._building = True
         self._syncing = True
         self.setUpdatesEnabled(False)
@@ -432,7 +434,7 @@ class LoadedTreeView(QTreeView):
             root.appendRow([src_folder] + src_blanks)
             root.appendRow([tree_folder] + tree_blanks)
             self._update_header_eye_icon()   # 行がモデルに入ってからでないと数えられない
-            self.setFirstColumnSpanned(0, QModelIndex(), True)   # フォルダ名クリップ対策（§1.3）
+            self.setFirstColumnSpanned(0, QModelIndex(), True)   # フォルダ名クリップ対策
             self.setFirstColumnSpanned(1, QModelIndex(), True)
 
             self._source_folder_item = src_folder
@@ -491,10 +493,10 @@ class LoadedTreeView(QTreeView):
             locked = locked_map.get(ident, False)
             visible = visible_map.get(ident, True) if visible_map is not None else True
             # 色だけは欠けると KeyError になるので、eye/lock と同じく落ちない形にする。
-            # 呼び出し側が names と同じキー集合を渡すのが正（main.py 側、§5.1）で、
+            # 呼び出し側が names と同じキー集合を渡すのが正（main.py 側）で、
             # ここは保険。既定値の式は TreeStore._init_source_state/_init_tree_state の
             # 「色は目録IDから PALETTE_COLORS を割り当て直す」と揃えてあるので、
-            # 保険が発動しても表示される色が化けない（docs/loaded_panel_stale_args_plan.md §5.2）。
+            # 保険が発動しても表示される色が化けない。
             color = colors.get(ident) or PALETTE_COLORS[(ident - 1) % len(PALETTE_COLORS)]
 
             lock_item = QStandardItem()
@@ -518,7 +520,7 @@ class LoadedTreeView(QTreeView):
             name_item.setData(display_name, _ROLE_OLD_NAME)
             flags = Qt.ItemIsEnabled | Qt.ItemIsSelectable
             if kind == "tree":
-                flags |= Qt.ItemIsEditable   # Sourceはダブルクリックしても編集できない
+                flags |= Qt.ItemIsEditable   # Treeの名前だけedit_tree_name（右クリック「名前を変更」）で編集できる
             name_item.setFlags(flags)
 
             metric_item = QStandardItem(format_metric(
@@ -568,7 +570,7 @@ class LoadedTreeView(QTreeView):
     def _all_rows_visible(self) -> bool:
         """いま並んでいる行が全て表示中か。**行が0件ならTrue**（ロード済み0件＝起動直後の姿）。
 
-        記憶変数を持たず毎回モデルから数える（docs/unload_visibility_reset_plan.md §4）。
+        記憶変数を持たず毎回モデルから数える。
         行数はロード済みの件数なので、数えるコストは無視できる。
         """
         model = self.model()
@@ -590,9 +592,9 @@ class LoadedTreeView(QTreeView):
         `QHeaderView`は**クリックされたセクションへ矢印を自分で移してから**
         `sectionClicked`を出す（Qt5 `QHeaderViewPrivate::flipSortIndicator`）。
         lock/eye/色見本の3列は並べ替えの対象ではないので、`_on_header_clicked`の
-        冒頭でこれを呼んで戻す（docs/loaded_panel_sort_column_plan.md §1.1）。
+        冒頭でこれを呼んで戻す。
         `setSortIndicator`はC++側で仮想関数ではなく、継承して上書きしても
-        この内部呼び出しは捕まえられない（同 §2.4）。"""
+        この内部呼び出しは捕まえられない。"""
         self.header().setSortIndicator(
             COL_NAME if self._sort_field == "name" else COL_METRIC,
             Qt.AscendingOrder if self._sort_ascending else Qt.DescendingOrder)
@@ -602,10 +604,10 @@ class LoadedTreeView(QTreeView):
 
         行ごとのeye（`_handle_toggle_click`のCOL_EYE分岐）をn行に広げただけのもの。
         `refresh()`を通すと`model.clear()`のたびに列幅が動くため、表示切替では
-        作り直さない（docs/loaded_all_eye_refresh_plan.md §2.2）。
+        作り直さない。
 
         `_source_args`/`_tree_args`が抱えるvisible辞書は`TreeStore.view_state`の
-        実体そのものなので、ここで控えを直す必要はない（同 §1.2）。
+        実体そのものなので、ここで控えを直す必要はない。
         """
         model = self.model()
         icon = self._icon_eye_on if visible else self._icon_eye_off
@@ -619,8 +621,8 @@ class LoadedTreeView(QTreeView):
         self._update_header_eye_icon()
 
     def mousePressEvent(self, event):
-        """§4.2の5段階の順で判定する。フォルダ判定をトグル列の判定より先に行う
-        （span中の`indexAt`は常に列0を返すため、§4.7の4）。"""
+        """段階の順で判定する。フォルダ判定をトグル列の判定より先に行う
+        （span中の`indexAt`は常に列0を返すため）。"""
         index = self.indexAt(event.pos())
         if not index.isValid() or event.button() != Qt.LeftButton:
             super().mousePressEvent(event)
@@ -642,9 +644,20 @@ class LoadedTreeView(QTreeView):
             return
         super().mousePressEvent(event)
 
+    def mouseDoubleClickEvent(self, event):
+        """ダブルクリックも普通の押下として扱う（`super()`は呼ばない）。
+
+        Qtはダブルクリック間隔内の2回目の押下を`mousePressEvent`ではなくここへ届け、
+        標準の`QTreeView`は押した位置が`pressedIndex`と同じだと押下として扱わない。
+        `pressedIndex`は`super().mousePressEvent`を通ったときにしか更新されず、
+        `mousePressEvent`の選択解除の経路は`super()`を呼ばないので、選択→解除→すぐ選択の
+        3回目（や選択→すぐ解除の2回目）が飲まれて、間隔が過ぎるまで押せなくなっていた。
+        ここでは改名も始めない（`NoEditTriggers`。改名は`edit_tree_name`だけ）。"""
+        self.mousePressEvent(event)
+
     def _handle_toggle_click(self, index):
         """lock/eye/色見本クリックの処理。選択（＝3Dのハイライト）は動かさない
-        （呼び出し元の`mousePressEvent`が`super()`を呼ばないことで保証される、§4.7の8）。"""
+        （呼び出し元の`mousePressEvent`が`super()`を呼ばないことで保証される）。"""
         kind_item = self.model().itemFromIndex(index.siblingAtColumn(0))
         kind = kind_item.data(_ROLE_KIND)
         ident = kind_item.data(_ROLE_IDENT)
@@ -703,8 +716,8 @@ class LoadedTreeView(QTreeView):
         """列1＝全表示トグル、列3/4＝ソートfield/向きの切り替え。
 
         ソート対象外の列（lock/eye/色見本）では、Qtがこのスロットを呼ぶ前に
-        矢印をその列へ移してしまっているので、まず元の列へ戻す
-        （docs/loaded_panel_sort_column_plan.md §1）。"""
+        矢印をその列へ移してしまっているので、まず元の列へ戻す。
+        """
         if col not in _SORTABLE_COLS:
             self._apply_sort_indicator()
         if col == COL_EYE:
@@ -726,9 +739,9 @@ class LoadedTreeView(QTreeView):
         self.refresh()
 
     def _on_context_menu(self, pos):
-        """行の右クリック。選択は動かさない（`docs/unload_plan.md` §3.2。
+        """行の右クリック。選択は動かさない（
         プロジェクト側は逆に選択するので、そちらのコードをコピーしてくるときの
-        落とし穴になる、§4.7の7）。"""
+        落とし穴になる）。"""
         index = self.indexAt(pos)
         if not index.isValid():
             return
@@ -741,7 +754,7 @@ class LoadedTreeView(QTreeView):
 
     def _on_item_changed(self, item: QStandardItem):
         """個体名セルの編集確定。モデルを作り直している最中（`_building`）は無視する
-        （§4.7の5。忘れると作り直しのたびに全個体ぶんのsig_tree_renamedが飛ぶ）。"""
+        （忘れると作り直しのたびに全個体ぶんのsig_tree_renamedが飛ぶ）。"""
         if self._building:
             return
         if item.column() != COL_NAME or item.data(_ROLE_KIND) != "tree":

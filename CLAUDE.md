@@ -9,6 +9,9 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 ## Modules
 
 - `main.py` — `MistApp`: wires signals to `TreeStore`/scene; owns `_selected`, `_redraw`
+- `crash_log.py` — per-run log file, excepthook, faulthandler (installed at the top of `main.py`)
+- `version.py` — `__version__`, the single source of the release version
+- `packaging/` — PyInstaller spec, Inno Setup script, icon/license generators for `build.bat`
 - `core/tree_store.py` — `TreeStore`: two point pools, view_state, unsaved edits
 - `core/project_store.py` — the only code that reads/writes the project folder
 - `core/las_io.py` — `save_las` (export)
@@ -27,6 +30,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `ui/camera_fit.py` — view preset / Zoom to Fit / axis compass math
 - `ui/axis_compass.py` — `AxisCompass`: XYZ axis overlay at the 3D view's bottom-right
 - `ui/widgets.py` — shared widgets, icon loaders
+- `ui/startup_splash.py` — startup splash and `QApplication` creation (before the heavy imports)
 - `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs
 
 ## Main flows
@@ -38,7 +42,8 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Height clip: `LeftPanel._begin_height_edit` → `MistApp._on_height_edit_toggled`.
   Drag → `_on_height_range_preview`; release → `_on_height_range_committed` → `_redraw_height_edit`.
   Apply: `LeftPanel._on_height_apply_clicked` → `MistApp._on_height_range_changed` →
-  `TreeStore.set_height_range`. Cancel/Esc: `LeftPanel.cancel_height_edit`.
+  `TreeStore.set_height_range`, then `_end_height_edit` (apply/reset draw first, so Edit exit
+  doesn't redraw the old range). Cancel/Esc: `LeftPanel.cancel_height_edit`.
 - Open/close: `_on_open_project` / `_on_new_project` → `_close_current_project` →
   `_open_project` → `TreeStore.open`. `_on_close_project` → `_close_current_project`.
 - Load: `_on_source_load_requested` / `_on_tree_load_requested` → `_after_load_change`.
@@ -56,9 +61,13 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Height Clip Edit exits only via `_end_height_edit` and never changes `height_range`.
 - Height clip changes keep `_selected`. Hide / Create Tree stop and offer a height reset while
   selected points are outside it. Invert ignores the height clip.
-- Colors, eye and lock are not saved.
-- On disk (`docs/data_structure_v3.md`) only `project.json` is ever replaced; the commit is
-  `project_store.commit_catalog`. Only `json_version: 3` opens. Dirty trees can't be unloaded.
+- Colors are not saved. The work state (loaded pools, Hide, eye/lock, height range, selection,
+  camera) goes to `session/` (developer_guide §10): `TreeStore.export_view_snapshot` /
+  `restore_view_state`, written by `MistApp._schedule_session_save` (debounced from `_redraw`).
+  Masks are stored in stable ids (source = local_id space, tree = rows + ref), never pool rows.
+  `session/` is outside the generations: opening a project never depends on it.
+- In the generational store (`docs/developer_guide.md`) only `project.json` is ever replaced; the
+  commit is `project_store.commit_catalog`. Only `json_version: 3` opens. Dirty trees can't be unloaded.
 - Draw only via `set_layer` + `commit_layers`. Project via `screen_projection_matrix`
   checked by `verify_projection_matrix`; never hand-roll MVP math.
 
@@ -67,4 +76,6 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - No git operations (commit, push, branch, ...) unless explicitly asked.
 - Run: `python main.py [project_folder]`
 - Test: `.venv/Scripts/python.exe -m pytest tests/ -q`
+- Build release (setup.exe + zip): `build.bat`; see `docs/distribution.md`. New runtime deps or
+  data files must also work in the frozen exe (`packaging/mist.spec`).
 - Refer to code by name, never line number. Design history goes in `docs/`, not here.

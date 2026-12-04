@@ -2,8 +2,7 @@
 adjacent_load_dialog.py
 ========================
 プロジェクトパネルの行の右クリック「隣接ソース・個体もロード...」から開く、
-起点の周辺（XY水平距離）にあるソース・個体をまとめてロードするためのダイアログ
-（docs/adjacent_load_plan.md §3.2）。
+起点の周辺（XY水平距離）にあるソース・個体をまとめてロードするためのダイアログ。
 
 `ui/export_dialog.py` と同じ作り（QDialog + QScrollArea + QCheckBoxの行、staticな
 取得メソッドで結果を返す）にそろえる。隣接判定そのものは core/adjacency.py の
@@ -11,11 +10,11 @@ adjacent_load_dialog.py
 返すだけである（実点群は読まない）。
 
 サーチを押すまで一覧は空でApplyは無効。検知距離を変えたら一覧を捨ててApplyを
-無効に戻す（古い距離の結果を新しい距離の結果だと誤認してApplyする事故を防ぐ、
-計画§3.2）。サーチはbbox比較だけなので同期・即時に行い、`_show_busy`は使わない。
+無効に戻す（古い距離の結果を新しい距離の結果だと誤認してApplyする事故を防ぐ）。
+サーチはbbox比較だけなので同期・即時に行い、`_show_busy`は使わない。
 
 一括選択は `[全選択]` / `[全解除]` ボタンではなく、`Source (n)` / `Tree (n)` という
-グループ見出しの**左端のチェックボックス**で行う（docs/adjacent_select_header_plan.md）。
+グループ見出しの**左端のチェックボックス**で行う。
 押すと「そのグループの操作できる行（ロード済みでない行）が全部チェック済みなら全解除、
 そうでなければ全選択」の2択になり、Source/Treeそれぞれ独立に効く。見出しは3状態
 （☑全部・■一部・☐なし）で行の実態に追従し、ロード済みの行は3状態の数にも一括操作にも
@@ -23,11 +22,9 @@ adjacent_load_dialog.py
 
 関数一覧：
 ──────────────────────────────────────
-_group_check_state                        ：　[モジュール関数] 操作できる行のチェック状態の
-                                             並びから見出しの3状態を決める（QApplication不要）
 _row_block_reason                         ：　[モジュール関数] 行を操作できない理由（ロード済み／
                                              残存0／None）を1か所で決める（QApplication不要、
-                                             隣接スキップ計画§2.5, §3.2）
+                                             隣接スキップ）
 AdjacentLoadDialog._on_search             ：　検知距離でfind_adjacentを実行し一覧を作り直す
 AdjacentLoadDialog._on_distance_changed   ：　検知距離が変わったら一覧を捨ててApplyを無効に戻す
 AdjacentLoadDialog._build_rows            ：　検索結果から一覧の行（チェックボックス）を組み立てる
@@ -59,43 +56,20 @@ from core.adjacency import AdjacentItem, find_adjacent, source_remaining_points
 from core.format_utils import format_point_count
 from core.object_table import SOURCE_BYTES_PER_POINT, TREE_BYTES_PER_POINT
 from core.tree_store import TreeStore
-from ui.widgets import _ColorSwatch, _make_separator
+from ui.widgets import _ColorSwatch, _group_check_state, _make_separator
 from ui.right_panel import _section_label
 
 
-# メモリ見積もりの係数は core/object_table.py へ移設した（docs/advance_table_plan.md §4.6。
+# メモリ見積もりの係数は core/object_table.py へ移設した（
 # Advanceテーブルも同じ値を使うため、定義はcore/object_table.pyに1つだけ）。
-_MEMORY_WARN_BYTES = 2 * 1024 ** 3  # 2 GBを超えたら赤字（ブロックはしない、計画§3.2）
-
-
-def _group_check_state(flags: list[bool]) -> Qt.CheckState:
-    """グループ見出しのチェックボックスの3状態を、そのグループの
-    **操作できる行**のチェック状態の並びから決める
-    （docs/adjacent_select_header_plan.md §4.2）。
-
-    `flags` は「ロード済みでない＝チェックを変えられる行」のチェック状態だけを
-    並べたもの。ロード済みの行は数に入れない（同§6）。空（全部ロード済み、または
-    そのグループの行が無い）なら Unchecked を返し、呼び出し側でチェックボックスごと
-    無効にする（同§3.6）。
-
-    `QApplication` を立てずに呼べるので tests/ で検証できる
-    （tests/test_action_delegate.py と同じ立ち位置）。
-    """
-    if not flags:
-        return Qt.Unchecked
-    if all(flags):
-        return Qt.Checked
-    if any(flags):
-        return Qt.PartiallyChecked
-    return Qt.Unchecked
+_MEMORY_WARN_BYTES = 2 * 1024 ** 3  # 2 GBを超えたら赤字（ブロックはしない）
 
 
 def _row_block_reason(loaded: bool, remaining: int | None) -> str | None:
-    """その行を操作できない理由。Noneなら操作できる（隣接スキップ計画§2.5）。
+    """その行を操作できない理由。Noneなら操作できる（隣接スキップ）。
 
     `remaining` はソースの未分類点数、個体ならNone。`remaining == 0` と
-    `remaining is None` は別物である（`if not remaining` と書くと個体の全行が止まる、
-    同§8-2）。
+    `remaining is None` は別物である（`if not remaining` と書くと個体の全行が止まる）。
     """
     if loaded:
         return "Loaded"
@@ -118,7 +92,7 @@ class AdjacentLoadDialog(QDialog):
         self._source_checkboxes: dict[int, QCheckBox] = {}
         self._tree_checkboxes: dict[int, QCheckBox] = {}
         self._group_checkboxes: dict[str, QCheckBox] = {}   # "source" / "tree" → 見出しの一括チェック
-        self._suppress_row_sync = False                      # 見出しからの一括操作中（§3.2）
+        self._suppress_row_sync = False                      # 見出しからの一括操作中
 
         layout = QVBoxLayout(self)
 
@@ -184,7 +158,7 @@ class AdjacentLoadDialog(QDialog):
         self._tree_checkboxes = {}
         # 見出しのQCheckBoxは_section_labelコンテナの子として上のdeleteLaterで
         # 一緒に消える。ここで空に戻し忘れると、次の_sync_group_headersが削除済みの
-        # C++オブジェクトを触ってRuntimeErrorになる（§3.3）
+        # C++オブジェクトを触ってRuntimeErrorになる
         self._group_checkboxes = {}
 
     def _show_placeholder(self, text: str):
@@ -194,7 +168,7 @@ class AdjacentLoadDialog(QDialog):
         self._memory_label.setText("")
 
     def _on_distance_changed(self, _value: float):
-        """検知距離が変わったら一覧を捨てApplyを無効に戻す（計画§3.2:
+        """検知距離が変わったら一覧を捨てApplyを無効に戻す（
         古い距離で出た一覧を新しい距離の結果だと誤認してApplyする事故の防止）。"""
         self._set_apply_enabled(False)
         self._show_placeholder("Press Search.")
@@ -225,7 +199,7 @@ class AdjacentLoadDialog(QDialog):
             for it in trees:
                 self._list_layout.addWidget(self._make_row(it))
         self._list_layout.addStretch()
-        self._sync_group_headers()     # 行が全部そろってから見出しの3状態を決める（§4.4）
+        self._sync_group_headers()     # 行が全部そろってから見出しの3状態を決める
         self._update_memory_estimate()
 
     def _make_row(self, item: AdjacentItem) -> QWidget:
@@ -233,7 +207,7 @@ class AdjacentLoadDialog(QDialog):
 
         既にロード済みの行、および未分類点が1点も残っていないソースの行は
         チェックボックスを無効化+既定オフにし、距離欄の代わりに遮断理由を出す
-        （追加ロードなので何もすることがない、計画§3.2、隣接スキップ計画§2.5, §3.2）。
+        （追加ロードなので何もすることがない隣接スキップ）。
         """
         store = self._store
         is_source = item.kind == "source"
@@ -283,13 +257,13 @@ class AdjacentLoadDialog(QDialog):
 
     def _make_group_header(self, kind: str, text: str) -> QWidget:
         """グループ見出し（`Source (3)` / `Tree (12)`）。左端に一括選択のチェックボックスを
-        置く（§4.1）。`_section_label` の `leading` として渡すので、下の行のチェックボックスと
-        左端がそろう（§3.4）。"""
+        置く。`_section_label` の `leading` として渡すので、下の行のチェックボックスと
+        左端がそろう。"""
         checkbox = QCheckBox()
-        checkbox.setTristate(True)   # 一部選択を■で表す。巡回は_on_group_header_clickedが潰す（§3.1）
+        checkbox.setTristate(True)   # 一部選択を■で表す。巡回は_on_group_header_clickedが潰す
         checkbox.setToolTip("Select or clear this whole group")
         # `clicked`は人の操作のときだけ出る。プログラムの`setCheckState`では出ないので、
-        # `_sync_group_headers`からここへ戻る再入は起きない（§3.1）
+        # `_sync_group_headers`からここへ戻る再入は起きない
         checkbox.clicked.connect(lambda _checked=False, k=kind: self._on_group_header_clicked(k))
         self._group_checkboxes[kind] = checkbox
         return _section_label(text, leading=checkbox)
@@ -303,16 +277,16 @@ class AdjacentLoadDialog(QDialog):
 
         「そのグループの**操作できる行**が全部チェック済みなら全解除、そうでなければ全選択」。
         ■（一部選択）からは全選択に倒す。Qt既定の3状態巡回は使わず、押されたあとの状態は
-        最後の `_sync_group_headers` が必ず上書きする（§3.1）。
-        ロード済み（無効）の行は触らない（旧 `_set_all_checked` から引き継ぐ配慮、§2.1）。
+        最後の `_sync_group_headers` が必ず上書きする。
+        ロード済み（無効）の行は触らない（旧 `_set_all_checked` から引き継ぐ配慮）。
         """
         boxes = [cb for cb in self._checkboxes_of(kind).values() if cb.isEnabled()]
         if not boxes:
-            self._sync_group_headers()   # 押せないはずの見出し（§3.6）。念のため状態を戻す
+            self._sync_group_headers()   # 押せないはずの見出し。念のため状態を戻す
             return
         target = not all(cb.isChecked() for cb in boxes)
 
-        self._suppress_row_sync = True   # ループ中は行ごとの集計を止める（§3.2）
+        self._suppress_row_sync = True   # ループ中は行ごとの集計を止める
         try:
             for cb in boxes:
                 cb.setChecked(target)
@@ -324,7 +298,7 @@ class AdjacentLoadDialog(QDialog):
 
     def _on_row_toggled(self, _checked: bool):
         """行のチェックが変わったときの後始末（メモリ見積もり＋見出しの3状態）。
-        見出しからの一括操作中は抑止し、ループのあとに1回だけやり直す（§3.2）。"""
+        見出しからの一括操作中は抑止し、ループのあとに1回だけやり直す。"""
         if self._suppress_row_sync:
             return
         self._update_memory_estimate()
@@ -334,8 +308,8 @@ class AdjacentLoadDialog(QDialog):
         """見出しのチェックボックスを、そのグループの行の実態に合わせる。
 
         `setCheckState` は `clicked` を出さないので、ここから `_on_group_header_clicked` へ
-        戻ることはない（§3.1）。操作できる行が1つも無いグループ（全部ロード済み）は
-        チェックボックス自体を無効にする（§3.6）。
+        戻ることはない。操作できる行が1つも無いグループ（全部ロード済み）は
+        チェックボックス自体を無効にする。
         """
         for kind, header in self._group_checkboxes.items():
             flags = [cb.isChecked() for cb in self._checkboxes_of(kind).values() if cb.isEnabled()]
@@ -378,6 +352,9 @@ class AdjacentLoadDialog(QDialog):
     def get_selection(parent, store: TreeStore, kind: str, ident: int, distance: float
                        ) -> tuple[list[int], list[int], float] | None:
         dialog = AdjacentLoadDialog(parent, store, kind, ident, distance)
-        if dialog.exec_() == QDialog.Accepted:
-            return dialog.selected_source_ids(), dialog.selected_tree_ids(), dialog._result_distance
-        return None
+        try:
+            if dialog.exec_() == QDialog.Accepted:
+                return dialog.selected_source_ids(), dialog.selected_tree_ids(), dialog._result_distance
+            return None
+        finally:
+            dialog.deleteLater()   # 親付きのままだと閉じても窓が残る（GDI/USERハンドルの消費）

@@ -1,7 +1,7 @@
 """
 conftest.py
 ===========
-テスト共通フィクスチャ（docs/data_structure_v3.md json_version: 3）。
+テスト共通フィクスチャ（docs/developer_guide.md json_version: 3）。
 
 `built_project` フィクスチャは、数十点・2ソース・2個体からなる合成プロジェクトを
 tmp_path上にディスクの実体（project.json + revs/<rev>.json + raw/ + data/）として
@@ -41,7 +41,7 @@ def _make_bbox(xyz: np.ndarray) -> ps.BBox:
 def write_raw_xyz(folder: Path, source_id: int, xyz: np.ndarray):
     """raw/sources/<sid>/xyz.npy を直接書く（import_las_to_npyを経由しない合成データ用）。
 
-    `raw/` は版を持たず、インポート時に一度だけ書かれて以後不変（§2.1）。
+    `raw/` は版を持たず、インポート時に一度だけ書かれて以後不変（v3 §1.1）。
     """
     path = ps.raw_xyz_path(folder, source_id)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -76,7 +76,7 @@ def built_project(tmp_path: Path) -> BuiltProject:
 
     folder = tmp_path / "project"
     # 最初の世代（インポート直後 + 分類済みに相当）を1つ作る。
-    # すべてのオブジェクトが同じrevを参照する状態から始まる（§2.2）
+    # すべてのオブジェクトが同じrevを参照する状態から始まる（v3 §1.2）
     rev = ps.new_rev_id(None)
 
     source_xyz = {1: xyz1, 2: xyz2}

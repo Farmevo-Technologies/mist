@@ -1,19 +1,19 @@
 """
 camera_fit.py
 =============
-カメラのビュー切替プリセットと Zoom to Fit の純粋計算（docs/view_preset_plan.md §2-4）。
+カメラのビュー切替プリセットと Zoom to Fit の純粋計算。
 vispy・PyQt には依存しない（numpy のみ）。GUI無しで pytest から直接叩けるようにするため。
 
 関数一覧：
 ──────────────────────────────────────
-VIEW_PRESETS ：　プリセット名 -> (azimuth, elevation) の辞書（§3）
+VIEW_PRESETS ：　プリセット名 -> (azimuth, elevation) の辞書
 FIT_MARGIN   ：　Zoom to Fit の既定マージン（視錐台に対する余白、1.1倍）
-camera_basis ：　azimuth/elevation から画面の基底ベクトル (right, up, forward) を返す（§2.3）
+camera_basis ：　azimuth/elevation から画面の基底ベクトル (right, up, forward) を返す
 compass_axes ：　右下XYZコンパス用に、各ワールド軸の画面上の向き (axis, sx, sy, depth) を
                奥→手前の順で返す（正射影。sx/syはQt座標で右+・下+）
-fit_camera   ：　bbox を画角内に収めるカメラの (center, distance) を返す（§4）。
+fit_camera   ：　bbox を画角内に収めるカメラの (center, distance) を返す。
                bbox が None なら None。bbox が点1つ（全辺0）なら distance は None を返し、
-               呼び出し側が現在のカメラ距離を維持する（§4 退化ケースの表）
+               呼び出し側が現在のカメラ距離を維持する（退化ケース）
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ FIT_MARGIN = 1.1
 
 
 def camera_basis(azimuth: float, elevation: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """(right, up, forward) を返す（§2.3 の式。up='+z' 固定、roll=0 前提）。"""
+    """(right, up, forward) を返す（up='+z' 固定、roll=0 前提）。"""
     az = np.radians(azimuth)
     el = np.radians(elevation)
     right = np.array([np.cos(az), np.sin(az), 0.0])

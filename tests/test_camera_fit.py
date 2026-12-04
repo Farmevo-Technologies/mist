@@ -1,4 +1,4 @@
-"""ui/camera_fit.py のテスト（numpyのみ、GUI無し）。docs/view_preset_plan.md §5.6。"""
+"""ui/camera_fit.py のテスト（numpyのみ、GUI無し）。"""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def test_camera_basis_is_orthonormal():
 
 
 def test_camera_basis_front_looks_along_plus_y():
-    """az=0, el=0 のとき forward == (0,1,0)（vispyのdocstringと一致、§2.3検算）。"""
+    """az=0, el=0 のとき forward == (0,1,0)（vispyのdocstringと一致検算）。"""
     right, up, forward = camera_basis(0.0, 0.0)
     assert np.allclose(right, [1.0, 0.0, 0.0])
     assert np.allclose(up, [0.0, 0.0, 1.0])
@@ -60,7 +60,7 @@ def test_camera_basis_front_looks_along_plus_y():
 
 @pytest.mark.parametrize("name", list(VIEW_PRESETS.keys()))
 def test_fit_camera_cube_fits_all_corners_in_frustum(name):
-    """立方体bboxを各プリセットでfitしたとき、8隅すべてが視錐台に収まること（§5.6）。"""
+    """立方体bboxを各プリセットでfitしたとき、8隅すべてが視錐台に収まること。"""
     azimuth, elevation = VIEW_PRESETS[name]
     bbox = (np.array([-1.0, -2.0, -3.0]), np.array([4.0, 5.0, 6.0]))
     aspect = 1.3
@@ -107,7 +107,7 @@ def test_fit_camera_none_bbox_is_noop():
 
 
 def test_fit_camera_single_point_keeps_distance_none():
-    """bboxの全辺が0（点1つ）のときはdistanceがNone（呼び出し側が現在値を維持、§4）。"""
+    """bboxの全辺が0（点1つ）のときはdistanceがNone（呼び出し側が現在値を維持）。"""
     bbox = (np.array([2.0, 3.0, 4.0]), np.array([2.0, 3.0, 4.0]))
     center, distance = fit_camera(bbox, 0.0, 0.0, FOV, 1.0)
     assert np.allclose(center, [2.0, 3.0, 4.0])
@@ -115,7 +115,7 @@ def test_fit_camera_single_point_keeps_distance_none():
 
 
 def test_fit_camera_planar_bbox_no_nan():
-    """平面状（片方の辺が0）でNaN・ZeroDivisionが出ないこと（§4）。"""
+    """平面状（片方の辺が0）でNaN・ZeroDivisionが出ないこと。"""
     bbox = (np.array([-1.0, -1.0, 0.0]), np.array([1.0, 1.0, 0.0]))
     center, distance = fit_camera(bbox, 0.0, 90.0, FOV, 1.0)  # Topから見た平面（真正面）
     assert np.all(np.isfinite(center))
@@ -123,7 +123,7 @@ def test_fit_camera_planar_bbox_no_nan():
 
 
 def test_fit_camera_zero_aspect_falls_back_to_one():
-    """view.sizeのw/hが0（初期化直後）に相当するaspect<=0はaspect=1.0として計算する（§4）。"""
+    """view.sizeのw/hが0（初期化直後）に相当するaspect<=0はaspect=1.0として計算する。"""
     bbox = (np.array([-1.0, -1.0, -1.0]), np.array([1.0, 1.0, 1.0]))
     result_zero = fit_camera(bbox, 0.0, 0.0, FOV, aspect=0.0)
     result_one = fit_camera(bbox, 0.0, 0.0, FOV, aspect=1.0)

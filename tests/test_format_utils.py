@@ -1,7 +1,7 @@
 """
 test_format_utils.py
 =====================
-core/format_utils.py（GUI非依存の表示ロジック、docs/data_structure.md §11）のテスト。
+core/format_utils.py（GUI非依存の表示ロジック）のテスト。
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from core.format_utils import (
     clamp_handles,
     clamp_height_range,
     dim_color,
-    format_height_range,
+    format_height_value,
     format_point_count,
     height_slider_bounds,
     nearest_handle,
@@ -122,7 +122,7 @@ def test_height_slider_bounds_applied_inside_measured():
 
 
 def test_height_slider_bounds_applied_overhangs_top():
-    # §1.3のHideシナリオ: Z 5〜25を適用済みのままクラウンをHideし実測Zが5〜12になった場合
+    # のHideシナリオ: Z 5〜25を適用済みのままクラウンをHideし実測Zが5〜12になった場合
     assert height_slider_bounds((5.0, 12.0), (5.0, 25.0)) == (5.0, 25.0)
 
 
@@ -286,12 +286,20 @@ def test_overlay_corner_rect_clear_of_bottom_bar():
 
 
 # ──────────────────────────────────────
-# format_height_range
+# format_height_value
 # ──────────────────────────────────────
 
-def test_format_height_range_none_is_off():
-    assert format_height_range(None) == "Range: off"
+def test_format_height_value_none_is_dash():
+    assert format_height_value(None) == "—"
 
 
-def test_format_height_range_applied():
-    assert format_height_range((12.3, 18.4)) == "Range: 12.30 – 18.40"
+def test_format_height_value_positive():
+    assert format_height_value(12.3) == "12.30 m"
+
+
+def test_format_height_value_negative_uses_minus_sign():
+    assert format_height_value(-2.5) == "\u22122.50 m"
+
+
+def test_format_height_value_negative_zero_drops_sign():
+    assert format_height_value(-0.001) == "0.00 m"

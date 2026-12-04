@@ -3,16 +3,16 @@ object_table.py
 ================
 Advanceテーブル群が並べる1行ぶんの値を組み立てるGUI非依存の純関数。
 目録（core.project_store.Catalog）から組み立てる系統（`build_source_rows` /
-`build_tree_rows`、docs/advance_table_plan.md §4.3）と、いまメモリにあるプールの
-実測から組み立てる系統（`build_loaded_rows`、docs/loaded_advance_table_plan.md §4.1）
+`build_tree_rows`）と、いまメモリにあるプールの
+実測から組み立てる系統（`build_loaded_rows`）
 の2つがある。
 
 どちらも「`.npy` を一切開かない」「Qt を import しない」性質は変わらない。
-目録系はキャッシュだけを見るので未ロードの行も同じ情報量で並ぶ
-（docs/data_structure.md §11.2）。プール系は逆に、いまロードされている
-（＝メモリにある）ものだけを実測するので未保存の編集も値に出る
-（docs/loaded_advance_table_plan.md §1.1）。ロード状態・未保存フラグは
-メモリ側の状態なのでここには含めず、ダイアログがTreeStoreへ直接聞く（§4.4）。
+目録系はキャッシュだけを見るので未ロードの行も同じ情報量で並ぶ。
+プール系は逆に、いまロードされている
+（＝メモリにある）ものだけを実測するので未保存の編集も値に出る。
+ロード状態・未保存フラグは
+メモリ側の状態なのでここには含めず、ダイアログがTreeStoreへ直接聞く。
 
 関数一覧：
 ──────────────────────────────────────
@@ -21,7 +21,7 @@ estimate_tree_bytes   ：　その個体をロードしたときのメモリ増�
 format_bytes          ：　byteを "1.2 GB" / "340 MB" のように整形する
 build_source_rows     ：　目録の全ソースをSourceRowへ畳む（source_id昇順）
 build_tree_rows       ：　目録の全個体をTreeRowへ畳む（tree_id昇順）
-build_loaded_rows     ：　ロード済みプールをLoadedRowへ畳む（ident昇順、docs/loaded_advance_table_plan.md §4.1）
+build_loaded_rows     ：　ロード済みプールをLoadedRowへ畳む（ident昇順）
 """
 
 from __future__ import annotations
@@ -34,9 +34,9 @@ import numpy as np
 from core.project_store import BBox, Catalog
 
 
-# メモリ見積もりの係数（docs/data_structure.md §10、TreeStoreのSourcePool/TreePoolのdtype）。
+# メモリ見積もりの係数（TreeStoreのSourcePool/TreePoolのdtype）。
 # 推測ではなく実際のdtypeサイズから: xyz float64=24B, local_id int32=4B, source_id uint16=2B
-# ui/adjacent_load_dialog.py から移設（docs/advance_table_plan.md §4.6。定義はここ1つだけ）
+# ui/adjacent_load_dialog.py から移設（定義はここ1つだけ）
 SOURCE_BYTES_PER_POINT = 28  # 未分類点: xyz(24) + local_id(4)
 TREE_BYTES_PER_POINT = 30    # 個体点  : xyz(24) + source_id(2) + local_id(4)
 
@@ -170,10 +170,10 @@ def build_tree_rows(cat: Catalog) -> list[TreeRow]:
 
 @dataclass(frozen=True)
 class LoadedRow:
-    """ロード済みテーブルの1行（docs/loaded_advance_table_plan.md §4.1）。
+    """ロード済みテーブルの1行。
 
     値はすべてメモリ上のプールの実測で、目録の値は一切混ざらない。未保存の編集は
-    プールに反映済みなので、この行はディスクではなく「いまの状態」を表す（§1.1）。
+    プールに反映済みなので、この行はディスクではなく「いまの状態」を表す。
     """
     ident: int           # source_id または tree_id
     name: str            # 目録の名前（ソースは拡張子つき。stemにするのはui側）
@@ -192,7 +192,7 @@ def build_loaded_rows(pool_xyz: dict[int, np.ndarray],
     `pool_xyz` は {source_id: SourcePool.xyz} または {tree_id: TreePool.xyz}。
     TreeStore もQtも受け取らないので、小さなndarrayを手で組めばテストできる。
 
-    0点のプールでは min/max が ValueError になる（§3.3）ため、サイズ・中心は 0.0 とする。
+    0点のプールでは min/max が ValueError になるため、サイズ・中心は 0.0 とする。
     `names` に無い ident は `f"#{ident}"` にフォールバックする（落とさない）。
     """
     rows: list[LoadedRow] = []

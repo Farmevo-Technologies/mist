@@ -1,9 +1,9 @@
 """
 test_tree_store.py
 ==================
-core/tree_store.py（2プール構成のメモリモデル、docs/data_structure.md §6）のテスト。
+core/tree_store.py（2プール構成のメモリモデル）のテスト。
 
-メモリモデルは v2 から変更されておらず、永続層だけが `docs/data_structure_v3.md`
+メモリモデルは v2 から変更されておらず、永続層だけが `docs/developer_guide.md`
 （世代つきの参照方式）に置き換わっている。
 
 GUIには一切依存しない。tests/conftest.py の `built_project` フィクスチャが用意する
@@ -12,9 +12,9 @@ GUIには一切依存しない。tests/conftest.py の `built_project` フィク
 検証の柱:
 - 未分類プールから個体を作る … 両プールの点数と pending / dirty_trees の内容
 - 個体の点を別個体へ移す     … 由来ソースが一度もロードされていなくても成立すること
-- 保存 → 読み直し            … project_store と結合したラウンドトリップ（v3 §5.2）
+- 保存 → 読み直し            … project_store と結合したラウンドトリップ（v3 §4.1）
 - 世代                       … 保存が1世代を作り、dirtyでないオブジェクトを書かないこと
-- 不変条件11                 … 2つのプールが点として交わらない（§5）
+- 不変条件11                 … 2つのプールが点として交わらない
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def _pool_point_ids(store: TreeStore) -> tuple[set[tuple[int, int]], set[tuple[i
 
 
 def assert_pools_disjoint(store: TreeStore):
-    """不変条件11: メモリ上で未分類プールと個体プールは点として交わらない（§6.1）。"""
+    """不変条件11: メモリ上で未分類プールと個体プールは点として交わらない。"""
     unclassified, classified = _pool_point_ids(store)
     assert unclassified & classified == set()
 
@@ -85,7 +85,7 @@ def test_layer_id():
 
 
 def test_open_rejects_legacy_project(tmp_path):
-    """json_versionキーが無い旧形式は例外で開けない（§9、後方互換は持たない）。"""
+    """json_versionキーが無い旧形式は例外で開けない（後方互換は持たない）。"""
     folder = tmp_path / "legacy"
     folder.mkdir()
     (folder / "project.json").write_text('{"sources": {"1": "a.las"}}', encoding="utf-8")
@@ -109,7 +109,7 @@ def test_open_creates_new_project(tmp_path):
 
 
 def test_open_loads_nothing(built_project):
-    """遅延ロード: 開いた直後はどのプールもメモリに無いが、一覧は出せる（§6, §11.2）。"""
+    """遅延ロード: 開いた直後はどのプールもメモリに無いが、一覧は出せる。"""
     store = TreeStore.open(built_project.folder)
     assert store.loaded_sources == {} and store.loaded_trees == {}
     assert store.source_names == {1: "a.las", 2: "b.las"}
@@ -121,7 +121,7 @@ def test_open_loads_nothing(built_project):
 
 
 def test_load_source_keeps_only_unclassified(built_project):
-    """ソースのロードは assignment==0 の点だけをメモリに載せる（§6.2）。"""
+    """ソースのロードは assignment==0 の点だけをメモリに載せる。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
 
@@ -159,7 +159,7 @@ def test_unload_discards_pool(built_project):
 
 
 def test_unload_forgets_visibility_and_lock(built_project):
-    """アンロードでeye/lockを捨てる（docs/unload_visibility_reset_plan.md §1）。"""
+    """アンロードでeye/lockを捨てる。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     store.load_tree(1)
@@ -188,7 +188,7 @@ def test_reload_after_unload_is_visible_again(built_project):
 
 
 def test_reload_resets_lock_too(built_project):
-    """lockも同じ寿命（§1.1）。"""
+    """lockも同じ寿命。"""
     store = TreeStore.open(built_project.folder)
     store.load_tree(1)
     store.set_tree_locked(1, True)
@@ -201,9 +201,9 @@ def test_reload_resets_lock_too(built_project):
 
 
 def test_view_flags_exist_only_for_loaded_pools(built_project):
-    """不変条件: フラグ辞書のキー集合＝ロード済みプール（§1）。
+    """不変条件: フラグ辞書のキー集合＝ロード済みプール。
 
-    ロードしていないソース・個体の行は作られない（`add_source` は色だけ配る、§1.2）。
+    ロードしていないソース・個体の行は作られない（`add_source` は色だけ配る）。
     """
     store = TreeStore.open(built_project.folder)
     assert store.view_state["source_visible"] == {}
@@ -223,7 +223,7 @@ def test_view_flags_exist_only_for_loaded_pools(built_project):
 # ──────────────────────────────────────
 
 def test_create_tree_from_unclassified(built_project):
-    """未分類プールから個体を作ると、点がプール間を移動し pending に記録される（§6.4, §6.5）。"""
+    """未分類プールから個体を作ると、点がプール間を移動し pending に記録される。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     n_before = len(store.loaded_sources[1].xyz)
@@ -273,7 +273,7 @@ def test_create_tree_across_source_and_tree(built_project):
 
 
 def test_create_tree_preserves_clip(built_project):
-    """Create Tree の後も手動のHide状態（clip）が保たれる（行番号を写像する、§6.4）。"""
+    """Create Tree の後も手動のHide状態（clip）が保たれる（行番号を写像する）。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     key = (POOL_SOURCE, 1)
@@ -292,7 +292,7 @@ def test_create_tree_preserves_clip(built_project):
 
 
 def test_create_tree_from_empty_selection(built_project):
-    """0点の個体も作れて、エントリはリストに残る（§13: 空個体の自動削除はしない）。"""
+    """0点の個体も作れて、エントリはリストに残る（空個体の自動削除はしない）。"""
     store = TreeStore.open(built_project.folder)
     tree_id = store.create_tree("empty", {})
     assert store.meta.trees[tree_id].n_points == 0
@@ -305,7 +305,7 @@ def test_create_tree_from_empty_selection(built_project):
 # ──────────────────────────────────────
 
 def test_move_points_between_trees_without_source_loaded(built_project):
-    """個体の点を別個体へ移す操作は、由来ソースをロードしなくても成立する（§6.4）。
+    """個体の点を別個体へ移す操作は、由来ソースをロードしなくても成立する。
 
     個体プールが source_id / local_id を自分で持っているため、assignment.npy への
     書き戻し情報（pending）をソースを開かずに作れる。
@@ -344,7 +344,7 @@ def test_move_points_between_trees_without_source_loaded(built_project):
 # ──────────────────────────────────────
 
 def test_save_roundtrip(built_project):
-    """保存後に読み直すと、個体・assignment・project.json が一致する（§7.1〜7.3）。"""
+    """保存後に読み直すと、個体・assignment・project.json が一致する（〜7.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -371,7 +371,7 @@ def test_save_roundtrip(built_project):
     # ディスク側: 新しい版の assignment.npy が新しい個体IDになっている
     for sid, local_id in expected:
         assert ps.load_source_assignment(folder, store.meta, sid)[local_id] == tree_id
-    # raw/ の xyz.npy は不変（v3 §2.1）
+    # raw/ の xyz.npy は不変（v3 §1.1）
     assert np.array_equal(ps.load_source_xyz(folder, 1), built_project.source_xyz[1])
 
     # 読み直し: 名前・点数・未分類%が一致する
@@ -391,12 +391,12 @@ def test_save_roundtrip(built_project):
     reopened.load_source(1)
     reopened.load_source(2)
     assert_pools_disjoint(reopened)
-    # 目録が参照するファイルはすべて実在する（不変条件12、v3 §6.2）
+    # 目録が参照するファイルはすべて実在する（不変条件12、v3 §5.2）
     assert ps.check_refs(folder, reopened.meta) == []
 
 
 def test_save_roundtrip_tree_to_tree(built_project):
-    """個体間の移動もソースをロードせずに保存でき、assignment.npyへ正しく反映される（§7.2）。"""
+    """個体間の移動もソースをロードせずに保存でき、assignment.npyへ正しく反映される。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_tree(1)
@@ -417,11 +417,11 @@ def test_save_roundtrip_tree_to_tree(built_project):
 
 def test_save_interrupted_before_commit_point_changes_nothing(built_project, monkeypatch):
     """コミット点（project.jsonの置換）より前で中断すると、ディスクの状態は変わらない
-    （v3 §5.2）。
+    （v3 §4.1）。
 
     v3の保存は既存のファイルに一切触れないので、中断しても中間状態は生まれない。
     書きかけの版はどちらの目録にも載らない孤児として残るだけで、次のゴミ回収で消える。
-    ロールフォワード / ロールバックの復旧処理は不要になった（§9.1）。
+    ロールフォワード / ロールバックの復旧処理は不要になった。
     """
     folder = built_project.folder
     store = TreeStore.open(folder)
@@ -456,7 +456,7 @@ def test_save_interrupted_before_commit_point_changes_nothing(built_project, mon
 
 def test_save_creates_one_generation_and_writes_only_dirty_objects(built_project):
     """保存は1つの世代を作り、dirtyでないオブジェクトのファイルは1バイトも書かない
-    （v3 §5.2 / §5.5）。"""
+    （v3 §4.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -483,7 +483,7 @@ def test_save_creates_one_generation_and_writes_only_dirty_objects(built_project
         (ps.TREES_DIRNAME, f"{tree_id:04d}", store.meta.rev, "source_id.npy"),
         (ps.TREES_DIRNAME, f"{tree_id:04d}", store.meta.rev, "local_id.npy"),
     }
-    # 触れなかったオブジェクトは前の世代のrefをそのまま参照し続ける（§4.4）
+    # 触れなかったオブジェクトは前の世代のrefをそのまま参照し続ける
     assert store.meta.sources[2].ref == old_rev
     assert store.meta.trees[1].ref == old_rev
     assert store.meta.trees[2].ref == old_rev
@@ -491,7 +491,7 @@ def test_save_creates_one_generation_and_writes_only_dirty_objects(built_project
 
 
 def test_save_without_changes_creates_no_generation(built_project):
-    """pendingもdirty_treesも空なら、保存は何も書かない（v3 §5.2）。"""
+    """pendingもdirty_treesも空なら、保存は何も書かない（v3 §4.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     rev_before = store.meta.rev
@@ -506,7 +506,7 @@ def test_save_without_changes_creates_no_generation(built_project):
 
 
 def test_repeated_saves_keep_only_two_generations(built_project):
-    """3回保存しても、各オブジェクトのディレクトリに版は2つまでしか残らない（v3 §5.4）。"""
+    """3回保存しても、各オブジェクトのディレクトリに版は2つまでしか残らない（v3 §4.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -531,7 +531,7 @@ def test_repeated_saves_keep_only_two_generations(built_project):
 
 def test_edit_tree_of_an_unloaded_source_survives_a_reopen(built_project):
     """未ロードのソースに属する個体を編集 → 保存 → 読み直し → そのソースをロードしても、
-    移した点は未分類プールに現れない（v3 §5.2 手順3 / §10.3）。"""
+    移した点は未分類プールに現れない（v3 §4.1 手順3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_tree(1)          # ソースは一度もロードしない
@@ -555,7 +555,7 @@ def test_edit_tree_of_an_unloaded_source_survives_a_reopen(built_project):
 
 
 def test_open_with_prev_rev_after_a_broken_reference(built_project):
-    """目録の参照先が欠けていると開けないが、1つ前の世代でなら開ける（v3 §6.1 手順4）。"""
+    """目録の参照先が欠けていると開けないが、1つ前の世代でなら開ける（v3 §5.1 手順4）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     prev_rev = store.meta.rev
@@ -582,7 +582,7 @@ def test_open_with_prev_rev_after_a_broken_reference(built_project):
 
 
 def test_open_without_pointer_reports_the_latest_rev(built_project):
-    """project.jsonを失うと、再構成に使うrev IDを添えて例外になる（v3 §6.3）。
+    """project.jsonを失うと、再構成に使うrev IDを添えて例外になる（v3 §5.3）。
 
     自動では書き込まない。再生成の可否は呼び出し側（GUI）がユーザーに確認する。
     """
@@ -599,7 +599,7 @@ def test_open_without_pointer_reports_the_latest_rev(built_project):
 
 
 def test_open_with_a_corrupt_pointer_reports_the_latest_rev(built_project):
-    """project.jsonが壊れている場合も、無い場合と同じ再構成の経路に乗る（v3 §6.1 手順1）。"""
+    """project.jsonが壊れている場合も、無い場合と同じ再構成の経路に乗る（v3 §5.1 手順1）。"""
     folder = built_project.folder
     (folder / ps.PROJECT_JSON_NAME).write_text("{ this is not json", encoding="utf-8")
 
@@ -609,7 +609,7 @@ def test_open_with_a_corrupt_pointer_reports_the_latest_rev(built_project):
 
 
 def test_open_with_a_pointer_to_a_missing_catalog_reports_the_latest_rev(built_project):
-    """ポインタが指す目録が失われていても、残っている目録から再構成できる（v3 §6.3）。"""
+    """ポインタが指す目録が失われていても、残っている目録から再構成できる（v3 §5.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -625,7 +625,7 @@ def test_open_with_a_pointer_to_a_missing_catalog_reports_the_latest_rev(built_p
 
 
 def test_open_still_rejects_a_legacy_pointer_even_with_revs_present(built_project):
-    """旧形式は再生成の対象にしない。必ずUnsupportedProjectVersionErrorで中止する（§8）。"""
+    """旧形式は再生成の対象にしない。必ずUnsupportedProjectVersionErrorで中止する。"""
     folder = built_project.folder
     (folder / ps.PROJECT_JSON_NAME).write_text(
         '{"json_version": 2, "sources": {}, "trees": {}}', encoding="utf-8")
@@ -635,7 +635,7 @@ def test_open_still_rejects_a_legacy_pointer_even_with_revs_present(built_projec
 
 
 def test_import_las_files_makes_one_generation(built_project, tmp_path):
-    """複数ファイルの一括インポートは、まとめて1つの世代になる（v3 §10.1）。"""
+    """複数ファイルの一括インポートは、まとめて1つの世代になる（v3 §8.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -650,7 +650,7 @@ def test_import_las_files_makes_one_generation(built_project, tmp_path):
     assert store.meta.parent == old_rev
     imported_refs = {e.ref for sid, e in store.meta.sources.items() if sid in added}
     assert imported_refs == {store.meta.rev}
-    # インポートは常にアンロード状態で完了する（§10.1）
+    # インポートは常にアンロード状態で完了する
     assert store.loaded_sources == {}
 
     reopened = TreeStore.open(folder)
@@ -659,7 +659,7 @@ def test_import_las_files_makes_one_generation(built_project, tmp_path):
 
 
 def test_import_las_files_rolls_back_memory_on_failure(built_project, tmp_path):
-    """途中で失敗したインポートは、ディスクにもメモリにも残らない（v3 §10.1）。"""
+    """途中で失敗したインポートは、ディスクにもメモリにも残らない（v3 §8.1）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -681,11 +681,11 @@ def test_import_las_files_rolls_back_memory_on_failure(built_project, tmp_path):
 
 
 # ──────────────────────────────────────
-# 同名インポート拒否（docs/duplicate_source_plan.md §5）
+# 同名インポート拒否
 # ──────────────────────────────────────
 
 def test_source_name_key_ignores_extension_and_case():
-    """a.las / A.LAZ / a はすべて同じキーになる（§2.2, §3.1）。"""
+    """a.las / A.LAZ / a はすべて同じキーになる。"""
     assert source_name_key("a.las") == source_name_key("A.LAZ") == source_name_key("a")
 
 
@@ -701,7 +701,7 @@ def test_find_duplicate_sources_detects_a_name_in_the_catalog():
 
 
 def test_find_duplicate_sources_detects_duplicates_within_the_batch():
-    """別フォルダの同名2件 → 2件目だけが報告され、in_catalogは偽（§3.2）。"""
+    """別フォルダの同名2件 → 2件目だけが報告され、in_catalogは偽。"""
     p1 = Path("dir1/p.las")
     p2 = Path("dir2/p.las")
     dups = find_duplicate_sources([p1, p2], {1: "a.las", 2: "b.las"})
@@ -710,7 +710,7 @@ def test_find_duplicate_sources_detects_duplicates_within_the_batch():
 
 
 def test_find_duplicate_sources_reports_every_occurrence_after_the_first():
-    """同名3件 → 2件報告され、どちらも1件目を指す（§3.2）。"""
+    """同名3件 → 2件報告され、どちらも1件目を指す。"""
     p1, p2, p3 = Path("p.las"), Path("dir2/p.las"), Path("dir3/P.LAS")
     dups = find_duplicate_sources([p1, p2, p3], {})
     assert len(dups) == 2
@@ -725,7 +725,7 @@ def test_find_duplicate_sources_keeps_input_order():
 
 
 def test_find_duplicate_sources_tolerates_a_catalog_that_already_has_duplicates():
-    """目録側に同名2行があっても例外にならず、新しい名前はちゃんと通る（§3.2）。"""
+    """目録側に同名2行があっても例外にならず、新しい名前はちゃんと通る。"""
     catalog = {1: "a.las", 2: "a.LAS", 3: "b.las"}
     dups = find_duplicate_sources(["c.las"], catalog)
     assert dups == []
@@ -747,7 +747,7 @@ def test_import_rejects_a_name_already_in_the_catalog(built_project, tmp_path):
 
 
 def test_import_rejects_a_different_extension_or_case(built_project, tmp_path):
-    """拡張子・大小が違っても弾かれる（§2.2）。判定は名前だけで完結し、ファイルの
+    """拡張子・大小が違っても弾かれる。判定は名前だけで完結し、ファイルの
     中身（LAZ圧縮など）には一切触れないため、実在しないパスでも検査できる。"""
     store = TreeStore.open(built_project.folder)
     dup = tmp_path / "A.laz"
@@ -758,7 +758,7 @@ def test_import_rejects_a_different_extension_or_case(built_project, tmp_path):
 
 
 def test_import_rejects_duplicates_within_one_batch(built_project, tmp_path):
-    """フォルダ違いの p.las 2本 → 拒否（§5.2）。"""
+    """フォルダ違いの p.las 2本 → 拒否。"""
     store = TreeStore.open(built_project.folder)
     dir1, dir2 = tmp_path / "dir1", tmp_path / "dir2"
     dir1.mkdir()
@@ -773,7 +773,7 @@ def test_import_rejects_duplicates_within_one_batch(built_project, tmp_path):
 
 
 def test_import_writes_nothing_when_rejected(built_project, tmp_path):
-    """1ファイルも書かず世代も作らないことを確認する（重要、§5.2）。"""
+    """1ファイルも書かず世代も作らないことを確認する（重要）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -794,7 +794,7 @@ def test_import_writes_nothing_when_rejected(built_project, tmp_path):
 
 
 def test_import_rejects_the_whole_batch(built_project, tmp_path):
-    """新しい名前1本＋重複1本 → 新しい方も入らない（全件中止、§5.2）。"""
+    """新しい名前1本＋重複1本 → 新しい方も入らない（全件中止）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_next_source_id = store.meta.next_source_id
@@ -810,7 +810,7 @@ def test_import_rejects_the_whole_batch(built_project, tmp_path):
 
 
 def test_import_after_a_rolled_back_import_still_works(built_project, tmp_path):
-    """失敗したインポートの直後に同じファイルを入れ直せる（§2.6）。"""
+    """失敗したインポートの直後に同じファイルを入れ直せる。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
 
@@ -847,7 +847,7 @@ def test_load_source_applies_pending(built_project):
 
 
 def test_unload_dirty_tree_is_refused(built_project):
-    """未保存の変更がある個体はアンロードできない（メモリが唯一の真値のため、§11.5）。"""
+    """未保存の変更がある個体はアンロードできない（メモリが唯一の真値のため）。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     tree_id = store.create_tree("t", {(POOL_SOURCE, 1): np.array([0])})
@@ -925,7 +925,7 @@ def test_hide_undo_reset(built_project):
 
 
 def test_clip_mask_is_bool_and_hide_undo_hide_reset_roundtrip(built_project):
-    """clip_maskはプールと同じ長さのboolマスク（§12.2）。Hide→Undo→Hide→Resetの
+    """clip_maskはプールと同じ長さのboolマスク。Hide→Undo→Hide→Resetの
     往復で、隠した行・戻した行がマスクの値として正しく行き来する。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
@@ -955,7 +955,7 @@ def test_clip_mask_is_bool_and_hide_undo_hide_reset_roundtrip(built_project):
 
 def test_create_tree_shrinks_clip_mask_by_position(built_project):
     """Create Treeでプールから行が抜けた後も、Hideしていた行が正しい新しい行番号で
-    非表示のまま維持される（旧_remap_clipのcumsum写像に相当する挙動。§12.2で
+    非表示のまま維持される（旧_remap_clipのcumsum写像に相当する挙動。で
     最も壊れやすい箇所）。移動する行がHide行の前後にまたがるケースを検証する。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
@@ -983,7 +983,7 @@ def test_create_tree_shrinks_clip_mask_by_position(built_project):
 
 
 def test_loaded_bbox_combines_only_loaded_pools(built_project):
-    """高さクリップのスライダー範囲はロード済みプールのbboxの合成にする（§11.4）。
+    """高さクリップのスライダー範囲はロード済みプールのbboxの合成にする。
 
     project.jsonのキャッシュ済みbboxを合成するだけで、npyは読まない。
     """
@@ -1014,7 +1014,7 @@ def test_loaded_bbox_combines_only_loaded_pools(built_project):
 
 
 def test_visible_bbox_shrinks_when_eye_off(built_project):
-    """visible_bbox()はロード済み＋eye ONのプールだけを合成する（Zoom to Fit用、§5.3）。"""
+    """visible_bbox()はロード済み＋eye ONのプールだけを合成する（Zoom to Fit用）。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     store.load_tree(2)  # tree2はsource1・source2の両方に由来する点を持つ
@@ -1046,7 +1046,7 @@ def test_visible_bbox_excludes_unloaded_sources(built_project):
 
 
 def test_add_source_registers_without_loading(built_project):
-    """インポートは常にアンロード状態で完了する（§11.3）。"""
+    """インポートは常にアンロード状態で完了する。"""
     store = TreeStore.open(built_project.folder)
     source_id = store.add_source("c.las", 100, ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)),
                                 ref=store.meta.rev)
@@ -1057,7 +1057,7 @@ def test_add_source_registers_without_loading(built_project):
 
 
 def test_rename_tree_commits_a_catalog_only_generation(built_project):
-    """未保存の変更が無いリネームは、その場で目録だけの新しい世代を作る（v3 §5.6）。"""
+    """未保存の変更が無いリネームは、その場で目録だけの新しい世代を作る（v3 §4.4）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     old_rev = store.meta.rev
@@ -1065,7 +1065,7 @@ def test_rename_tree_commits_a_catalog_only_generation(built_project):
 
     assert store.rename_tree(1, "renamed") is True
     assert store.tree_names[1] == "renamed"
-    assert not store.has_unsaved_changes()  # npyは書き直さない（§5.6）
+    assert not store.has_unsaved_changes()  # npyは書き直さない
 
     # 新しい世代になっているが、データファイルは1バイトも増えていない
     assert store.meta.rev != old_rev
@@ -1079,7 +1079,7 @@ def test_rename_tree_commits_a_catalog_only_generation(built_project):
 
 
 def test_rename_tree_rides_along_with_the_next_save_when_dirty(built_project):
-    """未保存の変更があるリネームは世代を作らず、次の保存に相乗りする（v3 §5.6）。
+    """未保存の変更があるリネームは世代を作らず、次の保存に相乗りする（v3 §4.4）。
 
     目録のサマリがnpyより先に進むのを防ぐため。
     """
@@ -1098,11 +1098,11 @@ def test_rename_tree_rides_along_with_the_next_save_when_dirty(built_project):
 
 
 # ──────────────────────────────────────
-# 未分類に戻す（unassign, docs/unassign_tree_plan.md）
+# 未分類に戻す（unassign）
 # ──────────────────────────────────────
 
 def test_unassign_tree_returns_points_to_a_loaded_source(built_project):
-    """由来ソースがロード済みなら、戻した点は即座に未分類プールへ現れる（§3.2 手順2）。"""
+    """由来ソースがロード済みなら、戻した点は即座に未分類プールへ現れる。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     store.load_source(2)
@@ -1130,7 +1130,7 @@ def test_unassign_tree_returns_points_to_a_loaded_source(built_project):
 
 
 def test_unassign_tree_works_with_no_source_loaded(built_project):
-    """由来ソースを1つもロードしなくても戻せる（pendingだけで足りる、§3.2）。"""
+    """由来ソースを1つもロードしなくても戻せる（pendingだけで足りる）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     assert store.loaded_sources == {}
@@ -1163,7 +1163,7 @@ def test_unassign_tree_loads_the_tree_if_needed(built_project):
 
 def test_unassign_a_freshly_created_tree_lets_save_succeed(built_project):
     """作成直後（自動保存前）に戻しても dirty_trees から外れているため save() は落ちない。
-    打ち消し合う2件のpending（tid, 0）は適用順に効くので最終値は0になる（§3.3）。"""
+    打ち消し合う2件のpending（tid, 0）は適用順に効くので最終値は0になる。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_source(1)
@@ -1186,7 +1186,7 @@ def test_unassign_a_freshly_created_tree_lets_save_succeed(built_project):
 
 def test_unassign_an_empty_tree_commits_a_catalog_only_generation(built_project):
     """全点を奪われて0点になった個体を戻すと、pendingが空のままその場で
-    目録だけの世代を作る（rename_treeと同じ経路、§3.2 手順5）。"""
+    目録だけの世代を作る（rename_treeと同じ経路 手順5）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_tree(2)
@@ -1207,7 +1207,7 @@ def test_unassign_an_empty_tree_commits_a_catalog_only_generation(built_project)
 
 
 def test_unassign_tree_keeps_next_tree_id(built_project):
-    """削除したtree_idを再利用しない（v3 §5.7）。"""
+    """削除したtree_idを再利用しない（v3 §4.5）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     next_before = store.meta.next_tree_id
@@ -1222,7 +1222,7 @@ def test_unassign_tree_keeps_next_tree_id(built_project):
 
 def test_unassign_tree_does_not_return_points_to_the_previous_tree(built_project):
     """個体Bが個体Aから奪った点を含む場合、Bを戻すとその点は未分類になりAには戻らない
-    （'un-assign'は undo ではない、§6 却下案）。"""
+    （'un-assign'は undo ではない 却下案）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     store.load_tree(1)
@@ -1245,7 +1245,7 @@ def test_unassign_tree_does_not_return_points_to_the_previous_tree(built_project
 
 def test_unassign_tree_keeps_data_for_one_generation_then_collects_it(built_project):
     """戻した直後の1世代だけはdata/Trees/<tid>/が残り、手動の切り戻しが効く。
-    次の保存で参照されなくなり回収される（v3 §5.7のゴミ回収境界）。"""
+    次の保存で参照されなくなり回収される（v3 §4.5のゴミ回収境界）。"""
     folder = built_project.folder
     original_ref = built_project.meta.trees[1].ref
     tree_data_dir = folder / ps.DATA_DIRNAME / ps.TREES_DIRNAME / "0001" / original_ref
@@ -1262,7 +1262,7 @@ def test_unassign_tree_keeps_data_for_one_generation_then_collects_it(built_proj
 
 
 # ──────────────────────────────────────
-# ソースの削除（v3 §5.8）
+# ソースの削除（v3 §4.6）
 # ──────────────────────────────────────
 
 def _import_unassigned_source(store: TreeStore, tmp_path, name: str = "extra.las") -> int:
@@ -1296,7 +1296,7 @@ def test_delete_source_commits_a_catalog_only_generation(built_project, tmp_path
 
 def test_delete_source_keeps_data_for_one_generation_then_collects_it(built_project, tmp_path):
     """削除直後は1つ前の世代がまだ参照しているのでdata/・raw/が残り、その世代で開ける。
-    次の世代で両方とも回収される（raw/はsid < next_source_idの規則、v3 §5.4）。"""
+    次の世代で両方とも回収される（raw/はsid < next_source_idの規則、v3 §4.3）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     sid = _import_unassigned_source(store, tmp_path)
@@ -1384,7 +1384,7 @@ def test_delete_source_leaves_everything_unchanged_when_the_commit_fails(
 
 def test_deleted_source_name_can_be_imported_again(built_project, tmp_path):
     """名前の重複検査は現在の目録しか見ないので、削除したソースと同名のLASを
-    再インポートでき、新しいsidが振られる（v3 §5.8）。"""
+    再インポートでき、新しいsidが振られる（v3 §4.6）。"""
     folder = built_project.folder
     store = TreeStore.open(folder)
     sid = _import_unassigned_source(store, tmp_path)
@@ -1396,7 +1396,7 @@ def test_deleted_source_name_can_be_imported_again(built_project, tmp_path):
 
 
 # ──────────────────────────────────────
-# 表示トグルの高速化（docs/visibility_toggle_perf_plan.md §5.6）
+# 表示トグルの高速化
 # ──────────────────────────────────────
 
 def test_visible_indices_object_is_reused_across_visibility_toggle(built_project):
@@ -1447,10 +1447,10 @@ def test_vis_cache_dropped_on_unload(built_project):
 
 
 # ──────────────────────────────────────
-# Height Clip プレビュー平面の実測XY範囲（docs/height_clip_visible_extent_plan.md）
+# Height Clip プレビュー平面の実測XY範囲
 # ──────────────────────────────────────
 # NOTE: 以下は visible_xy_bounds()（visible_xyz_bounds()[:4] の薄いラッパ）を直接
-# テストしている。XYZ版の追加ケースは §7.1 節（本ファイル末尾）を参照。
+# テストしている。XYZ版の追加ケースは  節（本ファイル末尾）を参照。
 
 
 def test_visible_xy_bounds_matches_pool_extent_when_unclipped(built_project):
@@ -1497,7 +1497,7 @@ def test_visible_xy_bounds_reflects_clip_mask(built_project):
 
 
 def test_visible_xy_bounds_ignores_height_range(built_project):
-    """height_rangeを適用しても戻り値は変わらない（§1.1、最重要の不変条件）。
+    """height_rangeを適用しても戻り値は変わらない（最重要の不変条件）。
 
     含めてしまうとApplyのたびに残った帯だけでXYを測り直すことになり、板が
     Applyのたびに縮んでいく自己参照になる。
@@ -1602,7 +1602,7 @@ def test_visible_xy_bounds_correct_after_unload_and_reload(built_project):
 
 
 # ──────────────────────────────────────
-# Height Clip Zスライダーの実測XYZ範囲（docs/height_clip_z_bounds_plan.md §7.1）
+# Height Clip Zスライダーの実測XYZ範囲
 # ──────────────────────────────────────
 
 
@@ -1661,7 +1661,7 @@ def test_visible_xyz_bounds_reflects_clip_mask_on_z(built_project):
 
 
 def test_visible_xyz_bounds_ignores_height_range(built_project):
-    """height_rangeを適用してもすべての6要素が変わらない（§1.1、最重要の不変条件）。"""
+    """height_rangeを適用してもすべての6要素が変わらない（最重要の不変条件）。"""
     store = TreeStore.open(built_project.folder)
     store.load_source(1)
     key = (POOL_SOURCE, 1)

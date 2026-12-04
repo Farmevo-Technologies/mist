@@ -1,5 +1,4 @@
-"""MistApp._redraw が commit_layers の後に flush_to_screen を呼ぶことの確認
-（docs/load_progress_plan.md §4.5）。
+"""MistApp._redraw が commit_layers の後に flush_to_screen を呼ぶことの確認。
 
 偽シーン・偽ストアで `MistApp._redraw` を単体で呼ぶだけなので、GUI/GLは一切起動しない。
 `ui.scene.PointCloudScene` は使わない（呼び出し順序だけが関心事のため）。
@@ -58,6 +57,7 @@ def _make_app(visible_indices: dict, xyz_by_key: dict) -> object:
     app._highlighted_source_id = None
     app._highlighted_tree_id = None
     app._height_edit_range = None
+    app._schedule_session_save = lambda: None   # 作業状態の保存予約（ここでは見ない）
     return app
 
 

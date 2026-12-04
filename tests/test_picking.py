@@ -1,5 +1,4 @@
-"""core/picking.py と、それを使う MistApp._on_identify_pick の回帰テスト
-（docs/identify_speed_plan.md §8）。
+"""core/picking.py と、それを使う MistApp._on_identify_pick の回帰テスト。
 
 純numpyの9件は `core/picking.py` を直接叩く。`QApplication` は立てない
 （`core/picking.py` はQt/vispy/TreeStoreに依存しない）。残り3件は
@@ -112,7 +111,7 @@ def _reference(xyz: np.ndarray, indices: np.ndarray, M: np.ndarray, pt, radius: 
 
 
 def _picked(xyz, indices, M, pt, radius, chunk=pk.PICK_CHUNK):
-    """`nearest_on_screen` + 呼び出し側の半径判定（§4.2）をまとめたもの。"""
+    """`nearest_on_screen` + 呼び出し側の半径判定をまとめたもの。"""
     a, c = pk.pick_planes(M, pt, radius)
     row, d2 = pk.nearest_on_screen(xyz, indices, M, a, c, pt, chunk=chunk)
     if row is None or d2 > radius ** 2:

@@ -1,8 +1,7 @@
 """
 test_object_table.py
 =====================
-core/object_table.py（docs/advance_table_plan.md §4.9、docs/loaded_advance_table_plan.md
-§4.8）のテスト。
+core/object_table.pyのテスト。
 
 目録系（`build_source_rows` / `build_tree_rows`）は `ps.Catalog` / `ps.SourceEntry` /
 `ps.TreeEntry` を手で組んで叩く（`tests/test_adjacency.py` と同じ作り）。プール系
@@ -193,7 +192,7 @@ def test_empty_catalog_returns_empty_lists():
 
 
 # ──────────────────────────────────────
-# build_loaded_rows（docs/loaded_advance_table_plan.md §4.8）
+# build_loaded_rows
 # ──────────────────────────────────────
 
 # 1. ident昇順で返り、件数が入力どおり
