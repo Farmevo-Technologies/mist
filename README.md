@@ -9,6 +9,22 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/junpei-kariyazono/mist/releases/latest">
+    <img src="https://img.shields.io/github/v/release/junpei-kariyazono/mist" alt="Release">
+  </a>
+  <a href="https://doi.org/10.5281/zenodo.24825386">
+    <img src="https://zenodo.org/badge/DOI/10.5281/zenodo.24825386.svg" alt="DOI">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/junpei-kariyazono/mist" alt="License">
+  </a>
+  <img src="https://img.shields.io/badge/platform-Windows-0078D7?logo=windows" alt="Windows">
+  <a href="https://youtu.be/KYfKILkBxAU">
+    <img src="https://img.shields.io/badge/tutorial-YouTube-red?logo=youtube" alt="Tutorial">
+  </a>
+</p>
+
+<p align="center">
   <strong>A 3D tool dedicated to manual correction of individual-tree segmentation results.</strong><br>
   Lightweight and intuitive, it provides the essential tools for the task.
 </p>
