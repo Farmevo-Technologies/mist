@@ -106,6 +106,11 @@ Paste `%LOCALAPPDATA%\MIST\logs` into the File Explorer address bar, or click
 
 </details>
 
+## 📝 Citation
+
+If you use MIST in your research, please cite it. Click **Cite this repository** on the
+GitHub repository page to get APA or BibTeX, generated from [`CITATION.cff`](CITATION.cff).
+
 ## 📄 License
 
 MIST is distributed under the [GNU General Public License v3](LICENSE).

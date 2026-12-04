@@ -64,7 +64,8 @@ exe にはコンソールが無いので、`crash_log.py` が起動ごとにロ�
 
 ### 実行
 
-1. `version.py` の `__version__` を上げる
+1. `version.py` の `__version__` を上げる。リポジトリ直下の `CITATION.cff` の `version` と
+   `date-released` も同じ版・リリース日に合わせる（GitHub の「Cite this repository」が読む）
 2. `build.bat` をダブルクリック（またはターミナルで実行。`MIST_NO_PAUSE=1` で最後の一時停止を省く）
 3. `release\` に3つのファイルができる。所要は 5〜10 分程度
 

@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use MIST in your research, please cite it using the metadata from this file."
+type: software
+title: "MIST: Manual Individual tree Segmentation Tool"
+abstract: >-
+  MIST is a lightweight 3D desktop tool dedicated to manual correction of
+  individual-tree segmentation results from LiDAR point clouds (LAS/LAZ).
+authors:
+  - family-names: Kariyazono
+    given-names: Junpei
+    affiliation: The University of Tokyo
+    orcid: "https://orcid.org/0009-0001-2864-4866"
+  - family-names: Kumagai
+    given-names: "Tomo'omi"
+    affiliation: The University of Tokyo
+    orcid: "https://orcid.org/0000-0001-8331-271X"
+version: 0.2.0
+date-released: 2026-12-04
+license: GPL-3.0-only
+repository-code: "https://github.com/junpei-kariyazono/mist"
+url: "https://github.com/junpei-kariyazono/mist"
+keywords:
+  - LiDAR
+  - point cloud
+  - individual tree segmentation
+  - forestry
+  - manual correction
+# doi: 10.5281/zenodo.XXXXXXX
