@@ -147,6 +147,12 @@ If you use MIST in your research, please cite the software as follows:
 
 Please cite the specific version of MIST used in your research.
 
+## 🙏 Acknowledgements
+
+The development of MIST began after my research stay at Q-ForestLab, Ghent University, in 2025. MIST was built upon the valuable knowledge and expertise accumulated over the years at Q-ForestLab.
+
+I am deeply grateful to all the wonderful members of Q-ForestLab for their kind support and the great time we shared!
+
 ## 📄 License
 
 MIST is distributed under the [GNU General Public License v3](LICENSE).
