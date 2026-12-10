@@ -44,7 +44,7 @@ sig_height_interaction_toggled：　下部バーの連続操作（ドラッグ/�
 [公開API（MistAppから呼ばれる、状態更新用）]
 LeftPanel.height_clip_bar          ：　HeightClipBarインスタンス（property）。main.pyの_setup_uiが
                           scene.attach_bottom_overlayへ渡して3Dビューへ載せる
-LeftPanel.set_project_open         ：　プロジェクトを開いているかを反映（Close Projectを有効化し、New/Open Projectを無効化）
+LeftPanel.set_project_open         ：　プロジェクトを開いているかを反映（Close Projectを有効化し、New/Open Projectを無効化。上部にプロジェクト名を表示）
 LeftPanel.set_height_bounds        ：　高さクリップバーの範囲をデータのZ範囲に合わせる（currentで現在値を指定可）
 LeftPanel.set_height_clip_enabled ：　Height Clipグループの有効/無効を切替（ロード済みプールが無ければFalse）
 LeftPanel.cancel_height_edit      ：　Edit中なら取り消して抜ける（Esc・Close Projectからmain.pyが呼ぶ）
@@ -158,14 +158,11 @@ class LeftPanel(QWidget):
         layout.setSpacing(6)
         layout.setContentsMargins(8, 8, 8, 8)
 
-        # タイトル
-        title = QLabel("MIST")
-        title.setStyleSheet("font-size: 14pt; font-weight: bold; color: #4a9eff;")
-        layout.addWidget(title)
-
-        sub = QLabel("Manual Individual tree\nSegmentation Tool")
-        sub.setStyleSheet("font-size: 8pt; color: #888;")
-        layout.addWidget(sub)
+        # 開いているプロジェクト名（set_project_open が書き換える）
+        self._lbl_project_name = QLabel()
+        self._lbl_project_name.setWordWrap(True)
+        layout.addWidget(self._lbl_project_name)
+        self._show_project_name(None)
 
         layout.addWidget(_make_separator())
 
@@ -605,8 +602,11 @@ class LeftPanel(QWidget):
         self._height_clip_group.setEnabled(enabled)
         self._apply_height_edit_state()   # 再有効化後もバーは非Editのまま隠しておく
 
-    def set_project_open(self, is_open: bool):
-        """プロジェクトが開いているかをプロジェクト3ボタンに反映する。
+    def set_project_open(self, is_open: bool, name: str | None = None):
+        """プロジェクトが開いているかをプロジェクト3ボタンと上部のプロジェクト名に反映する。
+
+        `name` は開いているプロジェクトの名前（フォルダ名）。閉じているときは
+        上部ラベルが "Open or create a project" に戻る。
 
         `Close Project` は開いているときだけ押せる。`New Project` / `Open Project`
         はその逆で、**開いている間は押せない** —— 乗り換えを必ず `Close Project`
@@ -620,6 +620,19 @@ class LeftPanel(QWidget):
         self._btn_close_project.setEnabled(is_open)
         self._btn_new_project.setEnabled(not is_open)
         self._btn_open_project.setEnabled(not is_open)
+        self._show_project_name(name if is_open else None)
+
+    def _show_project_name(self, name: str | None):
+        """上部ラベルにプロジェクト名を出す。None なら灰色の "Open or create a project"。"""
+        if name:
+            self._lbl_project_name.setText(name)
+            self._lbl_project_name.setToolTip(name)
+            self._lbl_project_name.setStyleSheet(
+                "font-size: 12pt; font-weight: bold; color: #4a9eff;")
+        else:
+            self._lbl_project_name.setText("Open or create a project")
+            self._lbl_project_name.setToolTip("")
+            self._lbl_project_name.setStyleSheet("font-size: 10pt; color: #888;")
 
     def set_status(self, text: str):
         self._lbl_status.setText(text)

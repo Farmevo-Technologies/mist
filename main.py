@@ -605,7 +605,7 @@ class MistApp(QMainWindow):
         self.panel.set_hide_button_enabled(False)
         self._refresh_view_bounds(reset_camera=True)
         self._update_window_title()
-        self.panel.set_project_open(True)
+        self.panel.set_project_open(True, folder.name)
         if created:
             self.panel.set_status(
                 f"Created project {folder.name}"

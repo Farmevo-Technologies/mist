@@ -20,6 +20,9 @@ import_dialog.py
   （番号は欠番）が、点を全部読むまで分からないので、表には格子の全タイルを出す
 - 編集・設定変更のたびに全行を判定し直し、問題のある行はNameを赤字にしてStatusに理由を出す。
   問題が残っている間はImportを押せない
+- Tile sizeの変更は「Recalculate」（またはTile size欄でEnter）を押すまで表に反映しない。
+  表とインポート内容は常に適用済みのサイズ（`_applied_tile_size`）で作る。未反映の変更が
+  ある間はImportを押せない（Enterで表を確かめないままインポートされないように）
 - PLYはヘッダにXY範囲が無いので、分割がオンになったときに全点を1回読んで範囲を求める
   （`_ensure_bboxes`、待ちカーソル。結果はファイルごとに覚えるので1回だけ）
 - 判定ロジック（ヘッダの読み込み・格子・同名の規則・ボタン可否・件数表示）はすべて
@@ -33,11 +36,18 @@ ImportDialog._build_options_panel：　右のImport options（Split into tiles�
 ImportDialog._on_add_files      ：　ファイル選択ダイアログで追加する（同じパスは二重に足さない）
 ImportDialog.add_paths          ：　入力ファイルを末尾に足す
 ImportDialog._on_remove         ：　選択中の行のファイルを取り除く（子行を選んでもファイルごと）
-ImportDialog._on_tiling_changed ：　分割設定の変更を受けて表を作り直す
+ImportDialog._on_split_toggled  ：　分割オン/オフの変更を受け、今のTile sizeも適用して表を作り直す
+ImportDialog._on_tile_size_edited：　Tile sizeの入力を受け、未反映の状態（ボタン可否・案内）だけ更新する
+ImportDialog._on_recalculate    ：　入力中のTile sizeを適用して表を作り直す（Recalculate・Enter）
+ImportDialog.eventFilter        ：　Tile size欄のEnterをRecalculateにする（Importへ流さない）
+ImportDialog._tile_size_pending ：　Tile sizeに未反映の変更があるか
+ImportDialog._set_tile_enabled  ：　Tile sizeのラベルと入力欄を分割オン/オフに合わせて有効/無効にする
 ImportDialog._ensure_bboxes     ：　分割オン時、XY範囲の無いファイル（PLY）の範囲を全点から求める
 ImportDialog._items             ：　現在の入力・名前・設定から`ImportItem`の並びを作る
-ImportDialog._rebuild_table     ：　表を作り直す（行の増減がある変更）
+ImportDialog._rebuild_table     ：　表を作り直す（行の増減がある変更）。既存Sourceの行はそのまま残す
+ImportDialog._build_existing_rows：　既存Sourceの行を作る（ダイアログを開いたときに1回だけ）
 ImportDialog._refresh_status    ：　全行の名前・問題文・色、件数ラベル、Importボタンの可否を引き直す
+ImportDialog._update_pending_state：　Recalculate/Importの可否と件数ラベル（未反映なら案内）を合わせる
 ImportDialog.import_plan        ：　`ImportItem`の一覧を返す
 ImportDialog.get_import_plan    ：　ダイアログを表示し、結果を返す（キャンセル時None）
 """
@@ -48,7 +58,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import QEvent, Qt
 from PyQt5.QtGui import QBrush, QColor
 from PyQt5.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame,
@@ -57,7 +67,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 
-from ui.widgets import _load_svg_icon
+from ui.widgets import _ASSETS_DIR, _load_svg_icon
 from core.import_plan import (
     ImportItem, PointSummary, PlannedOutput, can_import, format_file_size, format_import_count,
     grid_for, needs_bbox_scan, plan_outputs, read_point_summary, with_scanned_bbox,
@@ -103,6 +113,7 @@ QLineEdit { background-color: #1e1e1e; color: #ddd; border: 1px solid #4a9eff; }
 QPushButton:disabled { color: #666; border-color: #3a3a3a; }
 QFrame#optionsPanel { background-color: #252525; border: 1px solid #3a3a3a; }
 QFrame#optionsPanel QLabel, QFrame#optionsPanel QCheckBox { background: transparent; border: none; }
+QFrame#optionsPanel QLabel:disabled { color: #666; }
 QFrame#optionsPanel QDoubleSpinBox { background-color: #1e1e1e; color: #ddd; border: 1px solid #555; }
 QFrame#optionsPanel QDoubleSpinBox:disabled { color: #666; border-color: #3a3a3a; }
 QLabel#optionsTitle { font-weight: bold; color: #ccc; }
@@ -110,9 +121,27 @@ QLabel#optionsNote { color: #888; }
 QPushButton#importButton { padding: 8px; font-weight: bold; border-color: #4a9eff; }
 QPushButton#importButton:hover { background-color: #2f4a6b; }
 QPushButton#importButton:disabled { border-color: #3a3a3a; }
+QPushButton#recalcButton:enabled { border-color: #4a9eff; }
+QPushButton#recalcButton:enabled:hover { background-color: #2f4a6b; }
 QSplitter::handle:horizontal { background-color: #333; width: 5px; }
 QSplitter::handle:horizontal:hover { background-color: #4a9eff; }
 """
+
+# 「Split into tiles」のチェック枠。アプリ全体のQSS（暗い背景）の下ではFusionの枠が暗い地に
+# 暗い色で描かれてほとんど見えないので、枠・チェック時の塗り・チェックマークを明示する。
+# SVGが読めない環境（qsvgプラグイン無し）でも、チェック時は青い塗りで状態が分かる
+_CHECK_ICON = (_ASSETS_DIR / "ti-check.svg").as_posix()
+_QSS += """
+QFrame#optionsPanel QCheckBox { spacing: 8px; font-weight: bold; }
+QFrame#optionsPanel QCheckBox::indicator {
+    width: 14px; height: 14px;
+    border: 1px solid #aaa; border-radius: 3px; background-color: #1e1e1e;
+}
+QFrame#optionsPanel QCheckBox::indicator:hover { border-color: #4a9eff; }
+QFrame#optionsPanel QCheckBox::indicator:checked {
+    border-color: #4a9eff; background-color: #4a9eff; image: url("%s");
+}
+""" % _CHECK_ICON
 
 
 @dataclass
@@ -164,6 +193,11 @@ class ImportDialog(QDialog):
                                 key=str.casefold)
         self._entries: list[_Entry] = []
         self._rows: list[_Row] = []
+        # 表とインポート内容に使っているTile size。入力欄の値はRecalculateまでここへ入らない
+        self._applied_tile_size: float = ImportDialog._tile_size
+        # 直近の_refresh_statusの結果（未反映の状態が変わっただけのときに計算し直さないため）
+        self._can_import = False
+        self._count_text = ""
 
         add_btn = QPushButton("Add files...")
         add_btn.clicked.connect(self._on_add_files)
@@ -179,7 +213,14 @@ class ImportDialog(QDialog):
 
         self._table = QTableWidget(0, len(_HEADERS))
         self._table.setHorizontalHeaderLabels(_HEADERS)
-        self._table.verticalHeader().setVisible(False)
+        # 行を詰めて一度に多く見せる（既定は約31 px）。行はどれも1行テキストなので、文字の高さ＋
+        # 少しの余白で固定する。値をハードコードしないのはフォント設定やDPIで変わるため
+        rows = self._table.verticalHeader()
+        rows.setVisible(False)
+        rows.setSectionResizeMode(QHeaderView.Fixed)
+        row_h = self._table.fontMetrics().height() + 5
+        rows.setMinimumSectionSize(row_h)
+        rows.setDefaultSectionSize(row_h)
         self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self._table.setEditTriggers(QAbstractItemView.DoubleClicked
@@ -235,6 +276,7 @@ class ImportDialog(QDialog):
         layout.addLayout(bottom)
 
         self.resize(1040, 520)
+        self._build_existing_rows()
         self._rebuild_table()
 
     def _build_options_panel(self) -> QFrame:
@@ -247,19 +289,33 @@ class ImportDialog(QDialog):
 
         self._split_check = QCheckBox("Split into tiles")
         self._split_check.setChecked(ImportDialog._split)
+        self._split_check.setToolTip("Split files larger than one tile into square tiles")
         self._tile_spin = QDoubleSpinBox()
         self._tile_spin.setRange(_TILE_SIZE_MIN, _TILE_SIZE_MAX)
         self._tile_spin.setDecimals(1)
         self._tile_spin.setSingleStep(5.0)
         self._tile_spin.setSuffix(" m")
         self._tile_spin.setValue(ImportDialog._tile_size)
-        self._tile_spin.setKeyboardTracking(False)   # 打鍵ごとに表を作り直さない（確定時だけ）
-        self._tile_spin.setEnabled(ImportDialog._split)
-        self._split_check.toggled.connect(self._on_tiling_changed)
-        self._tile_spin.valueChanged.connect(self._on_tiling_changed)
+        # 打鍵ごとに未反映の状態にする（表の作り直しはRecalculateのときだけなので軽い）
+        self._tile_spin.setKeyboardTracking(True)
+        self._tile_spin.installEventFilter(self)      # Enter → Recalculate（Importへ流さない）
+        self._recalc_btn = QPushButton("Recalculate")
+        self._recalc_btn.setObjectName("recalcButton")
+        self._recalc_btn.setAutoDefault(False)
+        self._recalc_btn.setToolTip("Update the list for the new tile size (Enter)")
+        self._recalc_btn.setEnabled(False)
+        self._recalc_btn.clicked.connect(self._on_recalculate)
+        # ラベルもスピンボックスと一緒にグレーにして、チェックに従う設定だと分かるようにする
+        self._tile_label = QLabel("Tile size")
+        self._set_tile_enabled(ImportDialog._split)
+        self._split_check.toggled.connect(self._on_split_toggled)
+        self._tile_spin.valueChanged.connect(self._on_tile_size_edited)
+        tile_row = QHBoxLayout()
+        tile_row.addWidget(self._tile_spin, 1)
+        tile_row.addWidget(self._recalc_btn)
         form = QFormLayout()
         form.setContentsMargins(16, 0, 0, 0)
-        form.addRow("Tile size", self._tile_spin)
+        form.addRow(self._tile_label, tile_row)
 
         note = QLabel("Files wider than one tile are split into square tiles starting at "
                       "their south-west corner, named name_01, name_02, … (west to east, "
@@ -354,14 +410,45 @@ class ImportDialog(QDialog):
         self._entries = [e for i, e in enumerate(self._entries) if i not in drop]
         self._rebuild_table()
 
-    def _on_tiling_changed(self, *_args):
-        ImportDialog._split = self._split_check.isChecked()
-        ImportDialog._tile_size = float(self._tile_spin.value())
-        self._tile_spin.setEnabled(ImportDialog._split)
+    def _apply_tile_size(self):
+        self._tile_spin.interpretText()   # 打ちかけの文字も値として確定させる
+        self._applied_tile_size = float(self._tile_spin.value())
+        ImportDialog._tile_size = self._applied_tile_size
+
+    def _on_split_toggled(self, checked: bool):
+        ImportDialog._split = checked
+        self._apply_tile_size()           # 入力中のサイズもここで反映し、未反映を残さない
+        self._set_tile_enabled(checked)
         self._rebuild_table()
 
+    def _on_tile_size_edited(self, *_args):
+        self._update_pending_state()      # 表は作り直さない（Recalculateまで待つ）
+
+    def _on_recalculate(self):
+        self._tile_spin.interpretText()
+        if not self._tile_size_pending():
+            return
+        self._apply_tile_size()
+        self._rebuild_table()
+
+    def eventFilter(self, obj, event):
+        # QAbstractSpinBoxはEnterを確定後に親へ流すので、そのままだとImport（既定ボタン）が押される
+        if (obj is self._tile_spin and event.type() == QEvent.KeyPress
+                and event.key() in (Qt.Key_Return, Qt.Key_Enter)):
+            self._on_recalculate()
+            return True
+        return super().eventFilter(obj, event)
+
+    def _tile_size_pending(self) -> bool:
+        return (self._split_check.isChecked()
+                and float(self._tile_spin.value()) != self._applied_tile_size)
+
+    def _set_tile_enabled(self, enabled: bool):
+        self._tile_label.setEnabled(enabled)
+        self._tile_spin.setEnabled(enabled)
+
     def _tile_size_or_none(self) -> float | None:
-        return float(self._tile_spin.value()) if self._split_check.isChecked() else None
+        return self._applied_tile_size if self._split_check.isChecked() else None
 
     def _items(self) -> list[ImportItem]:
         tile_size = self._tile_size_or_none()
@@ -398,21 +485,15 @@ class ImportDialog(QDialog):
         self._rows = [r for r in self._rows if r.tile is None or r.entry in tiled]
 
         right = Qt.AlignRight
+        n_existing = len(self._existing)
         self._table.blockSignals(True)
         try:
-            self._table.clearContents()
+            # 既存Sourceの行（先頭）は__init__で作ったまま残し、新規分の行だけ作り直す
+            # （既存が数千件あると、毎回作り直すだけで切り替えが目に見えて遅くなる）
+            self._table.setRowCount(n_existing)
             self._table.setRowCount(len(self._rows))
-            for row, r in enumerate(self._rows):
-                if r.entry is None:
-                    name = self._existing[row]
-                    for col in (_COL_FILE, _COL_POINTS, _COL_SIZE):
-                        self._table.setItem(row, col, _item("", selectable=False))
-                    # 入力が無い（対応元の無い）行なので矢印は出さない
-                    self._table.setItem(row, _COL_ARROW, self._arrow_item("", selectable=False))
-                    self._table.setItem(row, _COL_NAME, _item(name, selectable=False, color=_COLOR_DIM))
-                    self._table.setItem(row, _COL_STATUS,
-                                        _item("in project", selectable=False, color=_COLOR_DIM))
-                    continue
+            for row in range(n_existing, len(self._rows)):
+                r = self._rows[row]
                 entry = self._entries[r.entry]
                 if r.tile is None:
                     s = entry.summary
@@ -438,8 +519,24 @@ class ImportDialog(QDialog):
             self._table.blockSignals(False)
 
         self._hint.setVisible(not self._entries)
-        self._refresh_status()
+        self._refresh_status(items, outputs)
         self._update_remove_button()
+
+    def _build_existing_rows(self):
+        """既存Sourceの行（表の先頭、グレーで編集・選択不可）を作る。ダイアログ中は変わらないので1回だけ。"""
+        self._table.blockSignals(True)
+        try:
+            self._table.setRowCount(len(self._existing))
+            for row, name in enumerate(self._existing):
+                for col in (_COL_FILE, _COL_POINTS, _COL_SIZE):
+                    self._table.setItem(row, col, _item("", selectable=False))
+                # 入力が無い（対応元の無い）行なので矢印は出さない
+                self._table.setItem(row, _COL_ARROW, self._arrow_item("", selectable=False))
+                self._table.setItem(row, _COL_NAME, _item(name, selectable=False, color=_COLOR_DIM))
+                self._table.setItem(row, _COL_STATUS,
+                                    _item("in project", selectable=False, color=_COLOR_DIM))
+        finally:
+            self._table.blockSignals(False)
 
     @staticmethod
     def _arrow_item(text: str = "→", selectable: bool = True) -> QTableWidgetItem:
@@ -460,10 +557,13 @@ class ImportDialog(QDialog):
     def _outputs(self) -> list[PlannedOutput]:
         return plan_outputs(self._items(), [e.summary for e in self._entries], self._source_names)
 
-    def _refresh_status(self):
-        """全行の名前・問題文・色、件数ラベル、Importボタンの可否を引き直す。"""
-        items = self._items()
-        outputs = self._outputs()
+    def _refresh_status(self, items: list[ImportItem] | None = None,
+                        outputs: list[PlannedOutput] | None = None):
+        """全行の名前・問題文・色、件数ラベル、Importボタンの可否を引き直す。
+        `_rebuild_table`は計算済みの`items`/`outputs`を渡す（同名判定を二重に回さない）。"""
+        if items is None or outputs is None:
+            items = self._items()
+            outputs = self._outputs()
         by_key = {(o.item, o.tile): o for o in outputs}
         self._table.blockSignals(True)   # 文字・色の変更でitemChangedが再入しないように
         try:
@@ -500,10 +600,20 @@ class ImportDialog(QDialog):
         finally:
             self._table.blockSignals(False)
         problems = [o.problem for o in outputs]
-        self._count_label.setText(format_import_count(
+        self._count_text = format_import_count(
             len(items), len(outputs), sum(p is not None for p in problems),
-            any(it.grid is not None for it in items)))
-        self._import_btn.setEnabled(can_import(problems))
+            any(it.grid is not None for it in items))
+        self._can_import = can_import(problems)
+        self._update_pending_state()
+
+    def _update_pending_state(self):
+        """Recalculate/Importの可否と件数ラベルを、Tile sizeの未反映の有無に合わせる。"""
+        pending = self._tile_size_pending()
+        self._recalc_btn.setEnabled(pending)
+        self._import_btn.setEnabled(self._can_import and not pending)
+        self._count_label.setText(
+            "Tile size changed — press Recalculate to update the list." if pending
+            else self._count_text)
 
     def _update_remove_button(self):
         self._remove_btn.setEnabled(any(
@@ -518,6 +628,9 @@ class ImportDialog(QDialog):
 
     def accept(self):
         # ボタンの有効/無効は編集の確定ごとに引き直しているが、念のため最後にもう一度確かめる
+        if self._tile_size_pending():
+            self._update_pending_state()
+            return
         if not can_import([o.problem for o in self._outputs()]):
             self._refresh_status()
             return
