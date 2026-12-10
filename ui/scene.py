@@ -237,6 +237,8 @@ class _OverlayPlacer(QObject):
 
 
 CLICK_SLOP_PX = 4   # a left press/release closer than this is a click, not a rotation
+FREEHAND_STEP_PX = 3.0        # spacing of freehand lasso vertices
+FREEHAND_MIN_LEN_PX = 15.0    # a drag at least this long is a freehand stroke (closes on release)
 
 
 class _LeaveFilter(QObject):
@@ -307,6 +309,10 @@ class PointCloudScene:
         # CLICK_SLOP_PX is a click (tree selection), not a rotation. Set by MistApp.
         self.on_click: Optional[Callable] = None    # (screen_pt, ctrl: bool)
         self.on_hover: Optional[Callable] = None    # screen_pt | None (cursor left the view)
+        self.on_refine_click: Optional[Callable] = None  # (screen_pt, add: bool) Shift+left / Shift+right
+        # Freehand lasso: a left drag in polygon mode draws the outline, release closes it.
+        self._stroke = False
+        self._stroke_len = 0.0
         self._press_pos = None
         self._leave_filter = _LeaveFilter(self)
         self.canvas.native.installEventFilter(self._leave_filter)
@@ -860,7 +866,7 @@ class PointCloudScene:
         self._polygon_pts = []
         self.view.camera.interactive = False
         print("[SCENE] ポリゴン選択モード ON")
-        print("  左クリック: 頂点追加 / 右クリック: 確定 / Esc: キャンセル")
+        print("  左クリック: 頂点追加 / 左ドラッグ: フリーハンド / 右クリック: 確定 / Esc: キャンセル")
 
     def cancel_polygon_selection(self):
         if not self._polygon_mode:
@@ -870,9 +876,18 @@ class PointCloudScene:
         if self.on_selection_cancelled:
             self.on_selection_cancelled()
 
+    def _finish_polygon(self):
+        """Close the lasso (right click, or release of a freehand stroke) and report it."""
+        screen_pts = np.array(self._polygon_pts, dtype=np.float64)
+        self._reset_polygon_state()
+        if self.on_polygon_selected:
+            self.on_polygon_selected(screen_pts)
+
     def _reset_polygon_state(self):
         self._polygon_mode = False
         self._polygon_pts = []
+        self._stroke = False
+        self._stroke_len = 0.0
         self._clear_polygon_line()
         self.view.camera.interactive = not (self._center_pick_mode or self._identify_mode)
 
@@ -896,6 +911,8 @@ class PointCloudScene:
         if self._polygon_mode:
             if event.button == 1:
                 self._polygon_pts.append(list(event.pos))
+                self._stroke = True          # becomes a freehand stroke if the mouse moves
+                self._stroke_len = 0.0
                 self._draw_polygon_line(self._polygon_pts)
                 print(f"  頂点追加 {len(self._polygon_pts)}点目: {event.pos}")
 
@@ -903,10 +920,7 @@ class PointCloudScene:
                 if len(self._polygon_pts) < 3:
                     print("[SCENE] 3点以上必要です")
                     return
-                screen_pts = np.array(self._polygon_pts)
-                self._reset_polygon_state()
-                if self.on_polygon_selected:
-                    self.on_polygon_selected(screen_pts)
+                self._finish_polygon()
             return
 
         self._press_pos = (list(event.pos), event.button)
@@ -930,18 +944,27 @@ class PointCloudScene:
             self._show_center_marker()
 
     def _on_mouse_release(self, event):
-        if self._polygon_mode or self._center_pick_mode:
+        if self._polygon_mode:
+            if self._stroke and event.button == 1:
+                self._stroke = False
+                if self._stroke_len >= FREEHAND_MIN_LEN_PX and len(self._polygon_pts) >= 3:
+                    self._finish_polygon()   # a drawn loop closes on release
+            return
+        if self._center_pick_mode:
             return
         press, self._press_pos = self._press_pos, None
-        if (press is not None and press[1] == 1 and event.button == 1
-                and not self._identify_mode and self.on_click is not None):
+        if (press is not None and press[1] == event.button and event.button in (1, 2)
+                and not self._identify_mode):
             dx = event.pos[0] - press[0][0]
             dy = event.pos[1] - press[0][1]
             if dx * dx + dy * dy <= CLICK_SLOP_PX ** 2:
-                ctrl = any(getattr(m, "name", str(m)) in ("Control", "Meta")
-                           for m in (event.modifiers or ()))
+                names = {getattr(m, "name", str(m)) for m in (event.modifiers or ())}
+                ctrl = bool(names & {"Control", "Meta"})
                 # after the LOD exit below, so the pick sees the full-resolution view
-                self._pending_click = (list(event.pos), ctrl)
+                if "Shift" in names and self.on_refine_click is not None:
+                    self._pending_click = ("refine", list(event.pos), event.button == 1)
+                elif event.button == 1 and self.on_click is not None:
+                    self._pending_click = ("click", list(event.pos), ctrl)
         self._hide_center_marker()
         # カメラ操作終了: 静止用（高解像度）表示に戻す（visibleフラグの反転のみなので即時）
         if self._dragging:
@@ -950,7 +973,8 @@ class PointCloudScene:
         click = getattr(self, "_pending_click", None)
         if click is not None:
             self._pending_click = None
-            self.on_click(*click)
+            kind, pt, flag = click
+            (self.on_refine_click if kind == "refine" else self.on_click)(pt, flag)
 
     def _on_mouse_wheel(self, event):
         """ホイールズーム中はLOD表示にし、操作が止まってから少し待って高解像度に戻す。
@@ -973,7 +997,14 @@ class PointCloudScene:
         self._exit_lod("wheel")
 
     def _on_mouse_move(self, event):
-        if self._polygon_mode and len(self._polygon_pts) > 0:
+        if self._polygon_mode and self._stroke and event.is_dragging and self._polygon_pts:
+            last = self._polygon_pts[-1]
+            step = float(np.hypot(event.pos[0] - last[0], event.pos[1] - last[1]))
+            if step >= FREEHAND_STEP_PX:
+                self._polygon_pts.append(list(event.pos))
+                self._stroke_len += step
+                self._draw_polygon_line(self._polygon_pts)
+        elif self._polygon_mode and len(self._polygon_pts) > 0:
             self._draw_polygon_line(self._polygon_pts + [list(event.pos)])
         elif self._center_marker.visible:
             self._update_center_marker()

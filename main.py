@@ -160,12 +160,13 @@ from core import cloud_io
 from core import labelled_export as lx
 from core.semantic import CLASS_NAMES, semantic_lut, semantic_rgba
 from core.adjacency import find_adjacent
+from core import smart_lasso as sl
 from core.las_io import save_las
 from core.format_utils import clamp_height_range, height_slider_bounds, dim_color
 from core.panel_metrics import catalog_source_metrics, catalog_tree_metrics, pool_metrics
 from core import project_store as ps
 from core import picking as pk
-from ui.left_panel import LeftPanel, COLOR_BY_TREE, COLOR_BY_SEMANTIC
+from ui.left_panel import LeftPanel, COLOR_BY_TREE, COLOR_BY_SEMANTIC, LASSO_PLAIN
 from ui.import_dialog import ImportDialog
 from ui.right_panel import RightPanel
 from ui.new_project_dialog import NewProjectDialog
@@ -183,6 +184,7 @@ CENTER_PICK_RADIUS_PX = 20  # 回転中心ピックの許容ピクセル距離
 # 点の直径（画面上のpx）。ui/scene.py: commit_layers が edge_width=0 を渡すので
 # この値がそのまま gl_PointSize になる（渡さないと vispy 既定の縁1.0pxで +4px される）
 POINT_SIZE = 1.0
+SMART_RASTER_SCALE = 2.0   # smart lasso: one distance-image cell per 2x2 canvas px
 HOVER_DELAY_MS = 40   # hover picking runs once the cursor rests this long
 HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # (no longer drawn: selection/hover brighten the pool's colors)
 # Pool emphasis: selected / hovered pools are pulled toward white, so their own colors (tree color
@@ -260,6 +262,11 @@ class MistApp(QMainWindow):
         self._tree_sel: list[int] = []
         self._hover_tree: int | None = None       # tree under the cursor (brightened)
         self._neighbours: set[int] = set()        # trees shown (darker) around the isolated tree
+        self._lasso_mode = LASSO_PLAIN
+        self._snap = 0.5
+        # Live smart-lasso proposal: {"base", "keys", "rows", "offsets", "lasso", "pos", "neg",
+        # "result"}; valid while self._selected is still "result" (same rule as _last_poly).
+        self._smart: dict | None = None
         self._hover_pos = None
         self._hover_timer = QTimer(self)
         self._hover_timer.setSingleShot(True)
@@ -338,6 +345,7 @@ class MistApp(QMainWindow):
         )
         self.scene.on_click = self._on_scene_click
         self.scene.on_hover = self._on_scene_hover
+        self.scene.on_refine_click = self._on_refine_click
         splitter.addWidget(self.scene.canvas.native)
         self.scene.attach_bottom_overlay(self.panel.height_clip_bar)
 
@@ -409,6 +417,8 @@ class MistApp(QMainWindow):
         p.sig_neighbours_changed.connect(self._on_neighbours_changed)
         p.sig_merge_selected.connect(self._on_merge_selected)
         p.sig_delete_selected.connect(self._on_delete_selected)
+        p.sig_lasso_mode.connect(self._on_lasso_mode)
+        p.sig_snap_changed.connect(self._on_snap_changed)
 
         rp = self.right_panel
         rp.sig_source_visibility.connect(self._on_source_visibility)
@@ -608,6 +618,7 @@ class MistApp(QMainWindow):
         self._draw_cache.clear()                # プール配列への参照を残さない（discard_all_layers と同じ理由）
         self._color_cache.clear()
         self._last_poly = None
+        self._smart = None
         self._focus_tree = None
         self._tree_sel = []
         self._hover_tree = None
@@ -1935,6 +1946,8 @@ class MistApp(QMainWindow):
 
         candidates = self.store.view_state["selectable_indices"]
         screen_pts = np.asarray(screen_pts, dtype=np.float64)
+        if len(screen_pts) > 64:   # freehand stroke: hundreds of vertices -> a few dozen
+            screen_pts = sl.simplify_polygon(screen_pts, tol=0.75)
 
         M = self.scene.screen_projection_matrix()
         for key, indices in candidates.items():
@@ -1948,6 +1961,14 @@ class MistApp(QMainWindow):
                     )
                     return
                 break
+
+        self._smart = None
+        if self._lasso_mode != LASSO_PLAIN:
+            try:
+                self._smart_lasso(screen_pts, M, candidates)
+            finally:
+                dlg.close()
+            return
 
         # Hits of every pool with their view depth (m), kept so the depth ruler can
         # re-apply the same polygon without projecting again.
@@ -1990,6 +2011,136 @@ class MistApp(QMainWindow):
         depth_note = "" if limit is None else f" (depth ≤ {limit:.2f} m from the front)"
         self.panel.set_status(f"Selected: {n_sel:,} pts{depth_note}")
         self.panel.set_hide_button_enabled(len(self._selected) > 0)
+
+    # ──────────────────────────────────────
+    # Smart lasso (core/smart_lasso.py)
+    # ──────────────────────────────────────
+
+    def _smart_lasso(self, poly: np.ndarray, M: np.ndarray, candidates: dict):
+        """Collect the points under the lasso plus a margin band, build the graph once,
+        then solve (`_apply_smart`). Mode / Snap / refine clicks only re-solve."""
+        cw, ch = (int(v) for v in self.scene.canvas.size)
+        scale = SMART_RASTER_SCALE
+        sd = sl.signed_distance_image(poly, cw, ch, scale)
+        margin = float(np.clip(0.3 * float(sd.max()), 12.0, 60.0))
+        A, b = M[:3, :], M[3, :]
+        w_scale = float(np.linalg.norm(M[:3, 3])) or 1.0
+        keys, rows_l, edge_l, depth_l, px_l, py_l = [], [], [], [], [], []
+        for key, indices in candidates.items():
+            if len(indices) == 0:
+                continue
+            xyz = self.store.pool_xyz(key)
+            k_rows, k_edge, k_depth, k_px, k_py = [], [], [], [], []
+            for s0 in range(0, len(indices), _PROJECT_CHUNK):
+                idx = indices[s0:s0 + _PROJECT_CHUNK]
+                h = xyz[idx] @ A + b
+                w = h[:, 3]
+                valid = w > 0
+                ws = np.where(valid, w, 1.0)
+                x, y = h[:, 0] / ws, h[:, 1] / ws
+                ix = np.floor(x / scale).astype(np.int64)
+                iy = np.floor(y / scale).astype(np.int64)
+                valid &= (ix >= 0) & (iy >= 0) & (ix < sd.shape[1]) & (iy < sd.shape[0])
+                e = np.full(len(idx), -np.inf, dtype=np.float32)
+                e[valid] = sd[iy[valid], ix[valid]]
+                keep = valid & (e > -margin)
+                if keep.any():
+                    k_rows.append(idx[keep])
+                    k_edge.append(e[keep])
+                    k_depth.append((w[keep] / w_scale).astype(np.float32))
+                    k_px.append(x[keep].astype(np.float32))
+                    k_py.append(y[keep].astype(np.float32))
+            if k_rows:
+                keys.append(key)
+                rows_l.append(np.concatenate(k_rows))
+                edge_l.append(np.concatenate(k_edge))
+                depth_l.append(np.concatenate(k_depth))
+                px_l.append(np.concatenate(k_px))
+                py_l.append(np.concatenate(k_py))
+        if not keys or not any((e > 0).any() for e in edge_l):
+            self.panel.set_status("Nothing under the lasso")
+            return
+        offsets = np.cumsum([0] + [len(r) for r in rows_l])
+        xyz = np.vstack([self.store.pool_xyz(k)[r] for k, r in zip(keys, rows_l)])
+        sem = np.concatenate([self.store.pool_semantic(k)[r] for k, r in zip(keys, rows_l)])
+        group = np.concatenate([np.full(len(r), i, dtype=np.int64) for i, r in enumerate(rows_l)])
+        behind = sl.behind_front(np.concatenate(px_l), np.concatenate(py_l), np.concatenate(depth_l))
+        lasso = sl.SmartLasso(xyz, np.concatenate(edge_l), behind, sem, group, margin_px=margin)
+        self._last_poly = None
+        self._smart = {"base": dict(self._selected), "keys": keys, "rows": rows_l,
+                       "offsets": offsets, "lasso": lasso, "pos": [], "neg": [], "result": None}
+        self._apply_smart()
+
+    def _smart_live(self) -> bool:
+        sm = self._smart
+        return sm is not None and sm["result"] is self._selected
+
+    def _apply_smart(self):
+        sm = self._smart
+        mode = self._lasso_mode if self._lasso_mode != LASSO_PLAIN else sl.MODE_OBJECT
+        fg = sm["lasso"].solve(mode, self._snap, sm["pos"], sm["neg"])
+        selected = dict(sm["base"])
+        n_new = 0
+        for i, (key, rows) in enumerate(zip(sm["keys"], sm["rows"])):
+            take = rows[fg[sm["offsets"][i]:sm["offsets"][i + 1]]]
+            if len(take) == 0:
+                continue
+            m = selected.get(key)
+            m = np.zeros(self.store.pool_len(key), dtype=bool) if m is None else m.copy()
+            m[take] = True
+            selected[key] = m
+            n_new += len(take)
+        self._selected = selected
+        sm["result"] = selected
+        self._redraw()
+        self.panel.set_hide_button_enabled(bool(selected))
+        refined = f", {len(sm['pos'])}+ / {len(sm['neg'])}− clicks" if sm["pos"] or sm["neg"] else ""
+        self.panel.set_status(
+            f"Smart {mode}: {n_new:,} pts{refined} — Shift+click add, Shift+right-click remove, "
+            "Snap / mode re-solve")
+
+    def _on_lasso_mode(self, mode: str):
+        self._lasso_mode = mode
+        if mode != LASSO_PLAIN and self._smart_live():
+            self._apply_smart()
+
+    def _on_snap_changed(self, snap: float):
+        self._snap = snap
+        if self._lasso_mode != LASSO_PLAIN and self._smart_live():
+            self._apply_smart()
+
+    def _on_refine_click(self, screen_pt, add: bool):
+        """Shift+click: "this too"; Shift+right-click: "not this" (the region around the point)."""
+        if not self._smart_live():
+            self.panel.set_status("Shift+click refines a smart lasso selection — draw one first")
+            return
+        try:
+            hit = self._pick_nearest_visible(screen_pt)
+        except ProjectionMismatchError as e:
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        sm = self._smart
+        if hit is None or hit[0] not in sm["keys"]:
+            self.panel.set_status("No lasso point there — draw a new lasso to include that area")
+            return
+        i = sm["keys"].index(hit[0])
+        rows = sm["rows"][i]
+        row = self._last_pick_row
+        j = int(np.searchsorted(rows, row))
+        if j >= len(rows) or rows[j] != row:
+            self.panel.set_status("That point is outside the lasso area — draw a new lasso to include it")
+            return
+        vox = int(sm["lasso"].vox_of_pt[sm["offsets"][i] + j])
+        mine, other = (sm["pos"], sm["neg"]) if add else (sm["neg"], sm["pos"])
+        if vox in other:
+            other.remove(vox)
+        if vox not in mine:
+            mine.append(vox)
+        dlg = self._show_busy("Refining selection...")
+        try:
+            self._apply_smart()
+        finally:
+            dlg.close()
 
     def _on_depth_changed(self, on: bool, depth: float):
         """Depth ruler moved: re-apply the last polygon if the selection is still its result."""

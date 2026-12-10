@@ -18,6 +18,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `core/cloud_io.py` — LAS/LAZ/PLY/PCD header probe + chunked reading (pure numpy PLY/PCD, LZF)
 - `core/semantic.py` — semantic classes (ground/wood/foliage/unlabelled), colors, tree palette
 - `core/labelled_export.py` — whole source + `instance_pred`/`semantic_pred` per point
+- `core/smart_lasso.py` — smart lasso: lasso raster/distance, voxel graph + graph cut (scipy)
 - `core/format_utils.py` — display / Height Clip bar math
 - `core/adjacency.py` — bbox-only neighbor search
 - `core/object_table.py` — Advance table rows
@@ -61,6 +62,12 @@ cut with screen-space polygons, and saved as individuals (auto-save).
   `on_hover` → debounced `_do_hover` (tree pools only). Emphasis is `_pool_style`: selected >
   hovered > neighbour (dimmed) — colors are brightened, never replaced, so classes stay visible.
 - Isolate: `_isolate_tree` shows the tree plus `_neighbours` (bbox gap ≤ "Neighbours" radius).
+- Lasso drawing: in polygon mode a left drag draws freehand and closes on release
+  (`PointCloudScene._finish_polygon`); clicks + right-click still work. Long strokes are
+  simplified (`smart_lasso.simplify_polygon`) before selection.
+- Smart lasso (Lasso ≠ Plain): `_on_polygon_selected` → `_smart_lasso` (candidates = points
+  inside + margin band, `SmartLasso` built once) → `_apply_smart` (graph cut). Mode / Snap /
+  Shift+click (`_on_refine_click`) only re-solve, while `_smart["result"] is _selected`.
 - Depth limit: `_on_polygon_selected` keeps the polygon hits with view depth in `_last_poly`;
   `_on_depth_changed` re-applies them (`_apply_polygon_hits`) while the selection is unchanged.
 

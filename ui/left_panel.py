@@ -90,6 +90,8 @@ from core.semantic import CLASSES, CLASS_NAMES, CLASS_COLORS
 DEPTH_MIN, DEPTH_MAX, DEPTH_DEFAULT = 0.1, 50.0, 2.0
 _DEPTH_SLIDER_STEPS = 1000
 
+LASSO_PLAIN = "plain"
+
 COLOR_BY_TREE = "tree"
 COLOR_BY_SEMANTIC = "semantic"
 
@@ -162,6 +164,8 @@ class LeftPanel(QWidget):
     sig_neighbours_changed = pyqtSignal(bool, float)  # (show neighbours of the isolated tree, radius m)
     sig_merge_selected    = pyqtSignal()            # merge the trees selected by click / panel
     sig_delete_selected   = pyqtSignal()            # return the selected trees to unassigned
+    sig_lasso_mode        = pyqtSignal(str)         # LASSO_PLAIN or a core.smart_lasso mode
+    sig_snap_changed      = pyqtSignal(float)       # smart lasso: 0 follow lasso .. 1 follow structure
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -381,6 +385,7 @@ class LeftPanel(QWidget):
         row_assign.addWidget(self._btn_unassign, 2)
         layout.addLayout(row_assign)
 
+        layout.addWidget(self._make_lasso_row())
         layout.addWidget(self._make_depth_row())
 
         group.setStyleSheet("""
@@ -475,6 +480,73 @@ class LeftPanel(QWidget):
         return group
 
     # ──────────────────────────────────────
+    # Lasso mode (plain / smart)
+    # ──────────────────────────────────────
+
+    def _make_lasso_row(self) -> QWidget:
+        """Lasso mode + Snap. Smart modes refine the drawn lasso to the 3D structure meant
+        (core/smart_lasso.py); Shift+click adds, Shift+right-click removes afterwards."""
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 2, 0, 0)
+        v.setSpacing(2)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("Lasso"))
+        self._cmb_lasso = QComboBox()
+        self._cmb_lasso.setFocusPolicy(Qt.NoFocus)
+        for text, data, tip in (
+            ("Plain", LASSO_PLAIN, "Exactly the points inside the outline (optionally depth-limited)"),
+            ("Smart: surface", "surface", "The visible surface under the outline; stops at depth gaps"),
+            ("Smart: object", "object",
+             "The structure the outline mostly covers, including hidden parts and bits the\n"
+             "outline missed; other objects peeking through are left out"),
+            ("Smart: class", "class", "Like object, but only the main semantic class under the outline"),
+        ):
+            self._cmb_lasso.addItem(text, data)
+            self._cmb_lasso.setItemData(self._cmb_lasso.count() - 1, tip, Qt.ToolTipRole)
+        self._cmb_lasso.setToolTip(
+            "Draw: drag to draw freely (closes on release), or click vertices and right-click.\n"
+            "Smart modes: Shift+click = this too, Shift+right-click = not this.")
+        row.addWidget(self._cmb_lasso, 1)
+        v.addLayout(row)
+
+        self._snap_row = QWidget()
+        r2 = QHBoxLayout(self._snap_row)
+        r2.setContentsMargins(0, 0, 0, 0)
+        lbl = QLabel("Snap")
+        lbl.setToolTip("Left: follow the outline. Right: follow the structure (gaps, class edges)")
+        r2.addWidget(lbl)
+        self._slider_snap = QSlider(Qt.Horizontal)
+        self._slider_snap.setRange(0, 100)
+        self._slider_snap.setValue(50)
+        self._slider_snap.setFocusPolicy(Qt.NoFocus)
+        self._slider_snap.setToolTip(lbl.toolTip())
+        r2.addWidget(self._slider_snap, 1)
+        v.addWidget(self._snap_row)
+        self._snap_row.setVisible(False)
+
+        self._cmb_lasso.currentIndexChanged.connect(self._on_lasso_mode_changed)
+        self._slider_snap.valueChanged.connect(
+            lambda val: self.sig_snap_changed.emit(val / 100.0))
+        return box
+
+    def _on_lasso_mode_changed(self, _i):
+        mode = self._cmb_lasso.currentData()
+        smart = mode != LASSO_PLAIN
+        self._snap_row.setVisible(smart)
+        # the smart modes find the depth themselves; the fixed depth limit is for Plain
+        if hasattr(self, "_chk_depth"):
+            for w in (self._chk_depth, self._spin_depth, self._slider_depth):
+                w.setEnabled(not smart and (w is self._chk_depth or self._chk_depth.isChecked()))
+        self.sig_lasso_mode.emit(mode)
+
+    def lasso_mode(self) -> str:
+        return self._cmb_lasso.currentData()
+
+    def snap(self) -> float:
+        return self._slider_snap.value() / 100.0
+
+    # ──────────────────────────────────────
     # Depth limit (polygon selection)
     # ──────────────────────────────────────
 
@@ -548,8 +620,9 @@ class LeftPanel(QWidget):
 
     def _on_depth_control_changed(self, *_):
         on = self._chk_depth.isChecked()
-        self._spin_depth.setEnabled(on)
-        self._slider_depth.setEnabled(on)
+        plain = not hasattr(self, "_cmb_lasso") or self._cmb_lasso.currentData() == LASSO_PLAIN
+        self._spin_depth.setEnabled(on and plain)
+        self._slider_depth.setEnabled(on and plain)
         self.sig_depth_changed.emit(on, float(self._spin_depth.value()))
 
     def depth_limit(self) -> float | None:
