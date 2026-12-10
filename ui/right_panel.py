@@ -43,7 +43,7 @@ QScrollAreaは無い）。各グループの見出し（`▾`/`▸`）はクリ�
 実効maximumHeightにも伝播するため、`outer`自体が見出し2本ぶんまで縮み、吸収先が無いと
 Qtのボックスレイアウトが中央に配置してしまう）。
 
-点群のLAS出力ボタンは ui/left_panel.py の LeftPanel（Import LASの下）にある。
+点群のLAS出力ボタンは ui/left_panel.py の LeftPanel（Importの下）にある。
 
 関数一覧：
 ──────────────────────────────────────

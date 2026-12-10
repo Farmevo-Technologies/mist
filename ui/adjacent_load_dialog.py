@@ -43,7 +43,6 @@ AdjacentLoadDialog.get_selection          ：　ダイアログを表示し、(s
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
@@ -55,7 +54,7 @@ from PyQt5.QtWidgets import (
 from core.adjacency import AdjacentItem, find_adjacent, source_remaining_points
 from core.format_utils import format_point_count
 from core.object_table import SOURCE_BYTES_PER_POINT, TREE_BYTES_PER_POINT
-from core.tree_store import TreeStore
+from core.tree_store import TreeStore, source_display_name
 from ui.widgets import _ColorSwatch, _group_check_state, _make_separator
 from ui.right_panel import _section_label
 
@@ -97,7 +96,7 @@ class AdjacentLoadDialog(QDialog):
         layout = QVBoxLayout(self)
 
         if kind == "source":
-            origin_name = Path(store.meta.sources[ident].name).stem
+            origin_name = source_display_name(store.meta.sources[ident].name)
             origin_kind_label = "Source"
         else:
             origin_name = store.meta.trees[ident].name
@@ -234,7 +233,7 @@ class AdjacentLoadDialog(QDialog):
         color = store.source_colors[item.ident] if is_source else store.tree_colors[item.ident]
         h.addWidget(_ColorSwatch(color))
 
-        name = Path(entry.name).stem if is_source else entry.name
+        name = source_display_name(entry.name) if is_source else entry.name
         h.addWidget(QLabel(name), 1)
         h.addWidget(QLabel(format_point_count(entry.n_points)))
 

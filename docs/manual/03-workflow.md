@@ -7,7 +7,7 @@ first tree takes about five minutes. After that, use the steps as a reference.
 <!-- TODO(author): link the sample LAS on Zenodo (DOI) once it is published. -->
 
 1. [Set up a project](#step-1-set-up-a-project)
-2. [Import LAS files](#step-2-import-las-files)
+2. [Import point clouds](#step-2-import-point-clouds)
 3. [Load what you need](#step-3-load-what-you-need)
 4. [Keep only the clouds you need](#step-4-keep-only-the-clouds-you-need)
 5. [Select and isolate one tree](#step-5-select-and-isolate-one-tree)
@@ -88,14 +88,33 @@ items could not be restored.
 
 ---
 
-## Step 2. Import LAS files
+## Step 2. Import point clouds
 
-1. Click **Import LAS**.
-2. Select the `.las` or `.laz` files you want to import. If the folder contains only the
-   files for this project, click in the file list and press **Ctrl+A** to select them all.
-3. Click **Open**.
+1. Click **Import**. The **Import Point Clouds** window opens.
+2. Click **Add files...** and select the `.las`, `.laz`, or `.ply` files you want to import. If the
+   folder contains only the files for this project, click in the file list and press
+   **Ctrl+A** to select them all, then click **Open**.
 
-<img src="images/select-las-files.png" alt="Multiple LAS files selected together in the file picker" width="760">
+   <img src="images/select-las-files.png" alt="Multiple LAS files selected together in the file picker" width="760">
+
+3. Check the list. Each row pairs a file you selected (left: file name, points, size) with the
+   source it will become in the project (right: **Name in project** and **Status**). Sources
+   already in the project are listed in gray at the top.
+   - **Name in project** is the name shown in the Project panel, without an extension. It starts as
+     the file name without its extension (any `.` in it becomes `_`, e.g. `plot_1.2.las` →
+     `plot_1_2`). To change it, double-click the cell. Names cannot contain `.`.
+   - To drop a file from the list, select its row and click **Remove**. Click **Add files...**
+     again to add more.
+   - When you add many files at once, a progress window shows while MIST reads each file's
+     header. **Cancel** stops there and keeps the files read so far in the list.
+4. To split wide point clouds into tiles, turn on **Split into tiles** in the **Import
+   options** panel on the right and set the **Tile size** (default 20 m). Each file wider than
+   one tile is shown with one row per tile below it, named `name_01`, `name_02`, … (numbered
+   from the south-west corner, west to east, then south to north). Files that fit in one tile,
+   such as a single tree, are imported whole and keep their name. Tiles that contain no points
+   are not created, so some numbers may be missing after import.
+5. When every row shows **Ready** (or **Split into up to N tiles**), click the **Import** button
+   at the bottom.
 
 A progress window shows each file as it is read. When it finishes, each file appears as a
 source under **Source** in the **Project** list on the right. Nothing is drawn in the 3D view
@@ -107,16 +126,22 @@ Things to know:
   any files containing unassigned points. A branch missing from one tree may be in a
   neighboring tree's file or among the unassigned points. You can then load just the
   sources you need for each correction.
-- **Tile point clouds that cover a wide area before import.** For example, if unassigned
-  points span the whole plot, split them into horizontal tiles (e.g., 20 m × 20 m) so you
-  can load just the tiles near the tree. Automatic tiling during import is planned for a
-  future release.
+- **Split point clouds that cover a wide area into tiles.** For example, if unassigned
+  points span the whole plot, turn on **Split into tiles** (e.g., 20 m × 20 m) so you can load
+  just the tiles near the tree. Splitting reads the file twice, so it takes longer than a
+  plain import. For a PLY file, MIST also reads all points once when you turn splitting on,
+  because a PLY header does not record the extent.
 - **Only the X, Y, Z coordinates are imported.** Intensity, classification, color, GPS time,
-  and other attributes are not kept.
-- **Source names must be unique.** If a selected file has the same name as a source already in
-  the project — or as another selected file — nothing is imported. Rename the file and try
-  again.
-- The original LAS/LAZ files are not changed or moved. MIST copies the coordinates into the
+  normals, faces, and other attributes are not kept.
+- **PLY files** can be ASCII or binary (little- or big-endian). Coordinates stored as `float`
+  (32-bit) keep only about 7 significant digits, so large map coordinates (such as UTM) lose
+  millimetre detail; export PLY with `double` coordinates when you can.
+- **Source names must be unique.** A row whose name matches a source already in the project —
+  or another row — is shown in red with the reason, and **Import** stays disabled until you
+  rename it in the **Name in project** column (or remove it). Names are compared without the
+  extension and ignoring case, so `a.las`, `A.LAZ`, and `a` count as the same name. A file whose
+  header cannot be read is also shown in red.
+- The original LAS/LAZ/PLY files are not changed or moved. MIST copies the coordinates into the
   project folder.
 
 ---
@@ -300,7 +325,7 @@ branches from one tree to another.
 
    ![The folder field showing export_data and the button to confirm the destination](images/export-destination.png)
 
-The example above exports `trees/final_3036.las`. If you also check `3036.las` under **Source**, MIST saves the remaining unassigned points from that source to `sources/3036.las`.
+The example above exports `trees/final_3036.las`. If you also check `3036` under **Source**, MIST saves the remaining unassigned points from that source to `sources/3036.las`.
 
 ```text
 export_data/

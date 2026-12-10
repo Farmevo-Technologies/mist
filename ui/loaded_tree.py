@@ -98,7 +98,6 @@ sig_context_menu_requested  ：　(viewport, pos, is_source, ident) ―
 
 from __future__ import annotations
 
-from pathlib import Path
 
 from PyQt5.QtCore import Qt, QModelIndex, QItemSelectionModel, QRect, QSize, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QIcon, QPainter, QPixmap, QStandardItem, QStandardItemModel
@@ -110,7 +109,7 @@ from core.panel_metrics import (
     METRIC_DISTANCE, METRIC_PROG, MetricSpec, format_metric, loaded_metrics, metric_spec,
     sorted_ids,
 )
-from core.tree_store import PALETTE_COLORS
+from core.tree_store import PALETTE_COLORS, source_display_name
 from ui.widgets import _load_icon, _load_svg_icon, _show_palette_popup
 
 _ITEM_INDENT = 14          # 子行の字下げ（旧 right_panel._ITEM_INDENT と同じ値）
@@ -421,7 +420,7 @@ class LoadedTreeView(QTreeView):
                 self._source_args or ({}, {}, {}, {}, None))
             tree_names, tree_colors, tree_metrics, tree_locked, tree_visible = (
                 self._tree_args or ({}, {}, {}, {}, None))
-            src_display = {sid: Path(name).stem for sid, name in src_names.items()}
+            src_display = {sid: source_display_name(name) for sid, name in src_names.items()}
 
             src_folder, src_blanks = self._build_folder(
                 "source", "Source", self._source_icon,

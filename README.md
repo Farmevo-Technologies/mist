@@ -63,10 +63,11 @@ prompts, the ZIP version, and updates.
 
 > [!IMPORTANT]
 > In the current version, import initial tree segmentation results as **one LAS/LAZ file per tree**.
-> Splitting point clouds during import is planned for a future release.
+> Wide point clouds (such as unassigned points) can be split into tiles during import
+> (**Split into tiles** in the Import window).
 
 1. **New Project** — Create a project.
-2. **Import LAS** — Import the LAS/LAZ files. In the **Project** list, right-click
+2. **Import** — Import the LAS/LAZ or PLY files. In the **Project** list, right-click
    a source and choose **Load**.
 3. **Start** and **Hide** — Click **Start**, draw a polygon around points that obscure
    the target tree, and right-click to finish. Click **Hide** to hide those points.

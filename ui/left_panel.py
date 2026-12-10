@@ -2,7 +2,7 @@
 left_panel.py
 =============
 左サイドパネル（最小構成）。
-- New Project / Open Project / Close Project / Import LAS / Export LAS
+- New Project / Open Project / Close Project / Import / Export LAS
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
 - Height Clip: 見出し / 有効範囲のMin・Max表示 / 範囲の横棒 / Edit / Reset だけ。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
@@ -27,7 +27,8 @@ sig_new_project         ：　プロジェクトを新規作成
 sig_close_project       ：　プロジェクトを閉じる
 sig_export_las          ：　点群をLAS出力（ExportSelectionDialogを開く）
 sig_identify_pick       ：　点をクリックして所属（source/tree）を表示
-sig_view_preset         ：　ビュープリセット切替 ("top"/"bottom"/"front"/"back"/"left"/"right"/"iso")
+sig_pick_mode_cancel    ：　モード中（Start/Set Center/Identify）のボタン再押下。そのモードを抜ける
+sig_view_preset        ：　ビュープリセット切替 ("top"/"bottom"/"front"/"back"/"left"/"right"/"iso")
 sig_zoom_fit            ：　Zoom to Fit（表示中の点群に合わせてカメラを調整）
 sig_height_range_changed：　高さクリップを適用 (z_min, z_max)
 sig_height_range_reset  ：　高さクリップを解除
@@ -58,6 +59,7 @@ LeftPanel.reset_identify_button   ：　所属表示ピックボタンを通常�
 LeftPanel._on_polygon_clicked    ：　ポリゴン選択ボタン押下時の見た目変更＋シグナル発火
 LeftPanel._on_center_pick_clicked：　回転中心設定ボタン押下時の見た目変更＋シグナル発火
 LeftPanel._on_identify_clicked   ：　所属表示ピックボタン押下時の見た目変更＋シグナル発火
+                          （3つとも、自分のモード中の再押下ならsig_pick_mode_cancelだけを出す）
 
 [内部処理：Height Clip Editモード]
 LeftPanel._apply_height_edit_state：　_height_editをウィジェットの見た目・有効状態へ反映する（唯一の反映点）。
@@ -92,6 +94,9 @@ _ICON_COLOR = QColor("#ddd")  # Tabler SVG アイコン用のUI基調色
 _DISABLED_QSS = " QToolButton:disabled, QPushButton:disabled { background-color: #2a2a2a; color: #555; }"
 # Set Center / Identify ボタン（QPushButton）共通のレイアウト指定
 _VIEW_BTN_LAYOUT = "text-align: left; padding-left: 8px; spacing: 6px;"
+# Set Center / Identify のモード中の表示。ボタン再押下でも抜けられる（_cancel_if_active）
+_PICK_TEXT = "Pick point... (Esc to cancel)"
+_PICK_TOOLTIP = "Click a point. Click this button again or press Esc to cancel"
 
 
 def _svg_icon(name: str) -> QIcon:
@@ -131,6 +136,7 @@ class LeftPanel(QWidget):
     sig_clear_selection   = pyqtSignal()            # 選択を解除
     sig_center_pick       = pyqtSignal()            # 回転中心をクリックで設定
     sig_identify_pick     = pyqtSignal()            # 点をクリックして所属(source/tree)を表示
+    sig_pick_mode_cancel  = pyqtSignal()            # モード中のボタン再押下（そのモードを抜ける）
     sig_view_preset       = pyqtSignal(str)         # ビュープリセット切替
     sig_zoom_fit          = pyqtSignal()            # Zoom to Fit
     sig_height_range_changed = pyqtSignal(float, float)  # 高さクリップを適用 (z_min, z_max)
@@ -143,6 +149,8 @@ class LeftPanel(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedWidth(220)
+        # 進行中のモード（'polygon'|'center'|'identify'|None）。_set_mode_buttonsだけが書く
+        self._active_mode: str | None = None
         self._setup_ui()
 
     def _setup_ui(self):
@@ -192,7 +200,7 @@ class LeftPanel(QWidget):
         layout.addWidget(_make_separator())
 
         # ── LASの入出力 ──
-        btn_import = _project_btn("Import LAS", "file-import")
+        btn_import = _project_btn("Import", "file-import")
         btn_import.clicked.connect(self.sig_import_las.emit)
         layout.addWidget(btn_import)
 
@@ -606,7 +614,7 @@ class LeftPanel(QWidget):
         タイミングで暗黙に走らないようにするため。
         起動直後と Close 直後は False で、`MistApp._open_project` が成功したときに
         True になる。
-        `Import LAS` / `Export LAS` は従来どおり押せて、押したときに
+        `Import` / `Export LAS` は従来どおり押せて、押したときに
         警告ダイアログで断る。
         """
         self._btn_close_project.setEnabled(is_open)
@@ -632,15 +640,32 @@ class LeftPanel(QWidget):
         3つのモード(ポリゴン選択/回転中心ピック/所属表示ピック)は同時に1つしか
         アクティブにできないため、いずれかが開始したら残り2つを押下不可にする。
         active=None で全ボタンを再有効化する。
+        進行中のモード（`_active_mode`）もここで更新する。開始・終了はどれもここを通るので、
+        再押下の判定（`_cancel_if_active`）はこの値だけを見ればよい。
         """
+        self._active_mode = active
         self._btn_polygon.setEnabled(active in (None, "polygon"))
         self._btn_center_pick.setEnabled(active in (None, "center"))
         self._btn_identify.setEnabled(active in (None, "identify"))
 
+    def _cancel_if_active(self, mode: str) -> bool:
+        """mode のモード中に押されたなら抜ける合図を出して True を返す（再押下＝キャンセル）。
+
+        ボタンを戻すのは main.py 側（`MistApp._cancel_pick_modes` が scene のモードを
+        畳んでから reset_*_button を呼ぶ）。ここで先に戻すと scene だけモードが残る。
+        """
+        if self._active_mode != mode:
+            return False
+        self.sig_pick_mode_cancel.emit()
+        return True
+
     def _on_polygon_clicked(self):
+        if self._cancel_if_active("polygon"):
+            return
         self._btn_polygon.setStyleSheet(
             "QToolButton { background-color: #4d1e1e; }" + _DISABLED_QSS
         )
+        self._btn_polygon.setToolTip("Click again, Space or Esc to cancel")
         self._set_mode_buttons("polygon")
         self.sig_polygon_select.emit()
 
@@ -649,13 +674,17 @@ class LeftPanel(QWidget):
         self._btn_polygon.setStyleSheet(
             "QToolButton { background-color: #1e4d1e; }" + _DISABLED_QSS
         )
+        self._btn_polygon.setToolTip("Start selection (Space)")
         self._set_mode_buttons(None)
 
     def _on_center_pick_clicked(self):
+        if self._cancel_if_active("center"):
+            return
         self._btn_center_pick.setStyleSheet(
             f"QPushButton {{ background-color: #4d1e1e; {_VIEW_BTN_LAYOUT} }}" + _DISABLED_QSS
         )
-        self._btn_center_pick.setText("Pick point... (Esc to cancel)")
+        self._btn_center_pick.setText(_PICK_TEXT)
+        self._btn_center_pick.setToolTip(_PICK_TOOLTIP)
         self._set_mode_buttons("center")
         self.sig_center_pick.emit()
 
@@ -665,13 +694,17 @@ class LeftPanel(QWidget):
             f"QPushButton {{ background-color: #1e3a4d; {_VIEW_BTN_LAYOUT} }}" + _DISABLED_QSS
         )
         self._btn_center_pick.setText("Set Center")
+        self._btn_center_pick.setToolTip("")
         self._set_mode_buttons(None)
 
     def _on_identify_clicked(self):
+        if self._cancel_if_active("identify"):
+            return
         self._btn_identify.setStyleSheet(
             f"QPushButton {{ background-color: #4d1e1e; {_VIEW_BTN_LAYOUT} }}" + _DISABLED_QSS
         )
-        self._btn_identify.setText("Pick point... (Esc to cancel)")
+        self._btn_identify.setText(_PICK_TEXT)
+        self._btn_identify.setToolTip(_PICK_TOOLTIP)
         self._set_mode_buttons("identify")
         self.sig_identify_pick.emit()
 
@@ -681,4 +714,5 @@ class LeftPanel(QWidget):
             f"QPushButton {{ background-color: #1e3a4d; {_VIEW_BTN_LAYOUT} }}" + _DISABLED_QSS
         )
         self._btn_identify.setText("Identify Point")
+        self._btn_identify.setToolTip("")
         self._set_mode_buttons(None)

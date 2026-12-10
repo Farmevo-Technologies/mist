@@ -24,7 +24,7 @@ current project first.
 
 | Button | What it does |
 |---|---|
-| **Import LAS** | Adds LAS/LAZ files to the project as sources |
+| **Import** | Adds LAS/LAZ or PLY files to the project as sources |
 | **Export LAS** | Writes trees and unassigned points to LAS files |
 
 ### View
