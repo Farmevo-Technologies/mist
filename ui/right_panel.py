@@ -274,6 +274,10 @@ class RightPanel(QWidget):
     sig_unload_all_requested = pyqtSignal()   # 「ロード済み」を全てアンロードする要求
     sig_advance_requested = pyqtSignal()      # 「プロジェクト」見出しのAdvanceボタン
     sig_loaded_advance_requested = pyqtSignal()  # 「ロード済み」見出しのAdvanceボタン
+    sig_merge_trees_requested = pyqtSignal(list)   # tree ids selected in the Project list (>= 2)
+    sig_load_all_requested = pyqtSignal(str, bool) # (kind "source"/"tree", load)
+    sig_isolate_requested = pyqtSignal(str, int)   # (kind, ident): load if needed, show only it
+    sig_trees_selected = pyqtSignal(list)          # Project list tree selection changed by the user
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -347,7 +351,23 @@ class RightPanel(QWidget):
         self._project_view.sig_tree_renamed.connect(self.sig_tree_renamed)
         self._project_view.sig_tree_unassign_requested.connect(self.sig_tree_unassign_requested)
         self._project_view.sig_context_menu_requested.connect(self._on_project_context_menu)
+        self._project_view.sig_folder_menu_requested.connect(self._on_project_folder_menu)
+        self._project_view.sig_trees_selected.connect(self.sig_trees_selected)
+        self._project_view.sig_tree_activated.connect(
+            lambda tid: self.sig_isolate_requested.emit("tree", tid))
         return self._project_view
+
+    def _on_project_folder_menu(self, viewport: QWidget, pos, kind: str):
+        menu = QMenu(self)
+        label = "Sources" if kind == "source" else "Trees"
+        act_load = menu.addAction(f"Load All {label}")
+        act_unload = menu.addAction(f"Unload All {label}")
+        chosen = menu.exec_(viewport.mapToGlobal(pos))
+        menu.deleteLater()
+        if chosen is act_load:
+            self.sig_load_all_requested.emit(kind, True)
+        elif chosen is act_unload:
+            self.sig_load_all_requested.emit(kind, False)
 
     def _on_project_metric_picked(self, key: str):
         """見出しの⇅メニューでプロジェクトパネルの表示プロパティを切り替える
@@ -389,14 +409,22 @@ class RightPanel(QWidget):
             lambda i=obj_id: self.sig_tree_unassign_requested.emit(i))
         on_delete = None if not is_source else (
             lambda i=obj_id: self.sig_source_delete_requested.emit(i))
+        merge_ids = [] if is_source else self._project_view.selected_ids("tree")
+        on_merge = None if len(merge_ids) < 2 else (
+            lambda ids=merge_ids: self.sig_merge_trees_requested.emit(ids))
         self._show_load_menu(
             row_widget, pos, loaded,
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
-            on_rename, on_unassign, on_delete)
+            on_rename, on_unassign, on_delete,
+            on_isolate=lambda: self.sig_isolate_requested.emit(kind, obj_id),
+            isolate_label="Load && Isolate" if not loaded else "Show Only This",
+            on_merge=on_merge, n_merge=len(merge_ids))
 
     def _show_load_menu(self, row: QWidget, pos, loaded: bool, on_chosen, on_adjacent,
-                         on_rename=None, on_unassign=None, on_delete=None):
+                         on_rename=None, on_unassign=None, on_delete=None,
+                         on_isolate=None, isolate_label="Show Only This",
+                         on_merge=None, n_merge=0):
         """行の右クリックメニュー（ロード / アンロード ＋ 隣接一括ロード、
          ＋ 個体の改名 ＋
         個体を未分類に戻す）。
@@ -412,7 +440,12 @@ class RightPanel(QWidget):
         """
         menu = QMenu(self)
         act_load = menu.addAction("Unload" if loaded else "Load")
+        act_isolate = menu.addAction(isolate_label) if on_isolate is not None else None
         act_adjacent = menu.addAction("Load Neighbors")
+        act_merge = None
+        if on_merge is not None:
+            menu.addSeparator()
+            act_merge = menu.addAction(f"Merge {n_merge} Selected Trees…")
         act_rename = None
         if on_rename is not None:
             menu.addSeparator()
@@ -427,8 +460,14 @@ class RightPanel(QWidget):
             act_delete = menu.addAction("Delete Source")
         chosen = menu.exec_(row.mapToGlobal(pos))
         menu.deleteLater()   # 親付きのままだと右クリックのたびにメニュー窓が残る（GDI/USERハンドルの消費）
+        if chosen is None:
+            return
         if chosen is act_load:
             on_chosen(not loaded)
+        elif act_isolate is not None and chosen is act_isolate:
+            on_isolate()
+        elif act_merge is not None and chosen is act_merge:
+            on_merge()
         elif chosen is act_adjacent:
             on_adjacent()
         elif act_rename is not None and chosen is act_rename:
@@ -638,6 +677,10 @@ class RightPanel(QWidget):
         """
         self._loaded_view.set_highlight(source_id, tree_id)
 
+    def set_tree_selection(self, tree_ids: list[int]):
+        """Mirror the 3D tree selection in the Project list (no signal)."""
+        self._project_view.select_trees(tree_ids)
+
     def set_advance_enabled(self, enabled: bool):
         """Advanceボタンと見出しの⇅ボタンの有効・無効（プロジェクト未オープン時は無効、
         。名前はAdvanceだけを指しているが、⇅の面倒もここで見る、
@@ -673,4 +716,5 @@ class RightPanel(QWidget):
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
             on_rename, on_unassign, on_delete,
+            on_isolate=lambda: self.sig_isolate_requested.emit(kind, obj_id),
         )

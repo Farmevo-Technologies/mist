@@ -145,6 +145,9 @@ class ProjectTreeView(QTreeView):
     sig_tree_renamed = pyqtSignal(int, str)
     sig_tree_unassign_requested = pyqtSignal(int)
     sig_context_menu_requested = pyqtSignal(object, object, bool, int, bool)
+    sig_folder_menu_requested = pyqtSignal(object, object, str)   # (viewport, pos, "source"/"tree")
+    sig_tree_activated = pyqtSignal(int)   # Enter on a tree row: load + isolate it
+    sig_trees_selected = pyqtSignal(list)  # user changed the selected tree rows (ids, display order)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -177,7 +180,9 @@ class ProjectTreeView(QTreeView):
         self.setUniformRowHeights(True)        # 行高を一定にして描画を軽くする
         self.setRootIsDecorated(False)         # 三角はdelegateが左端ガターに描く
         self.setIndentation(_ITEM_INDENT)      # 子行の字下げは現行と同じ14px
-        self.setSelectionMode(QTreeView.SingleSelection)
+        # Extended: Ctrl/Shift-click several trees. The selected trees are the 3D tree selection
+        # (sig_trees_selected); clicking trees in the 3D view selects them here (select_trees).
+        self.setSelectionMode(QTreeView.ExtendedSelection)
         self.setSelectionBehavior(QTreeView.SelectRows)
         self.setEditTriggers(QTreeView.DoubleClicked)   # 個体の名前セルだけ編集可
         self.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -198,6 +203,8 @@ class ProjectTreeView(QTreeView):
         self.customContextMenuRequested.connect(self._on_context_menu)
 
         self.setStyleSheet(_QSS)
+        self._syncing_selection = False
+        self.selectionModel().selectionChanged.connect(self._on_selection_changed)
 
         # 起動直後（まだset_sources/set_treesが来ていない状態）でも、列ヘッダーと
         # 件数0のSource/Treeフォルダ行を出しておく。_source_args/_tree_argsがNoneでも
@@ -254,6 +261,52 @@ class ProjectTreeView(QTreeView):
         if kind not in ("source", "tree"):
             return None
         return (kind, item.data(_ROLE_IDENT))
+
+    def selected_ids(self, kind: str) -> list[int]:
+        """Ids of every selected row of `kind` ("source" / "tree"), in display order."""
+        out = []
+        for index in self.selectionModel().selectedRows(0):
+            item = self.model().itemFromIndex(index)
+            if item is not None and item.data(_ROLE_KIND) == kind:
+                out.append(item.data(_ROLE_IDENT))
+        out.sort(key=lambda i: (self._tree_name_items if kind == "tree"
+                                else self._source_name_items)[i].row())
+        return out
+
+    def _on_selection_changed(self, *_):
+        if self._building or self._syncing_selection:
+            return
+        self.sig_trees_selected.emit(self.selected_ids("tree"))
+
+    def select_trees(self, tree_ids: list[int]):
+        """Select exactly these tree rows (from the 3D view). Emits nothing; scrolls to the last."""
+        self._syncing_selection = True
+        try:
+            sm = self.selectionModel()
+            sm.clearSelection()
+            last = None
+            for tid in tree_ids:
+                item = self._tree_name_items.get(tid)
+                if item is None:
+                    continue
+                sm.select(item.index(), QItemSelectionModel.Select | QItemSelectionModel.Rows)
+                last = item
+            if last is not None:
+                if self._tree_folder_item is not None and not self.isExpanded(self._tree_folder_item.index()):
+                    self.setExpanded(self._tree_folder_item.index(), True)
+                sm.setCurrentIndex(last.index(), QItemSelectionModel.NoUpdate)
+                self.scrollTo(last.index())
+        finally:
+            self._syncing_selection = False
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter) and self.state() != QTreeView.EditingState:
+            sel = self.selected()
+            if sel is not None and sel[0] == "tree":
+                self.sig_tree_activated.emit(sel[1])
+                event.accept()
+                return
+        super().keyPressEvent(event)
 
     def edit_tree_name(self, tree_id: int):
         """指定した個体の名前セルの編集を開始する（右クリックメニューの「名前を変更」用）。"""
@@ -428,11 +481,18 @@ class ProjectTreeView(QTreeView):
             return
         name_index = index.siblingAtColumn(0)
         item = self.model().itemFromIndex(name_index)
-        if item is None or item.data(_ROLE_KIND) == _KIND_FOLDER:
+        if item is None:
             return
-        self.setCurrentIndex(name_index)
-        self.selectionModel().select(
-            name_index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        if item.data(_ROLE_KIND) == _KIND_FOLDER:
+            kind = "source" if item is self._source_folder_item else "tree"
+            self.sig_folder_menu_requested.emit(self.viewport(), pos, kind)
+            return
+        # Right-clicking inside a multi-selection keeps it (so "Merge" sees all of it);
+        # right-clicking elsewhere selects just that row, as before.
+        if not self.selectionModel().isRowSelected(name_index.row(), name_index.parent()):
+            self.setCurrentIndex(name_index)
+            self.selectionModel().select(
+                name_index, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
         is_source = item.data(_ROLE_KIND) == "source"
         ident = item.data(_ROLE_IDENT)
         loaded = item.data(_ROLE_LOADED)

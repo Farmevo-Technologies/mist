@@ -133,6 +133,13 @@ Uncompressed `.npy`.
 | `data/trees/<tid>/<rev>/xyz.npy` | `float64` (M,3) | copy of `raw` (cache) |
 | `data/trees/<tid>/<rev>/source_id.npy` | `uint16` (M,) | `0` is invalid |
 | `data/trees/<tid>/<rev>/local_id.npy` | `int32` (M,) | index within the origin source |
+| `data/sources/<sid>/<rev>/semantic.npy` | `int8` (N,) | only if `sources[sid].semantic`; `0` ground, `1` wood, `2` foliage, `-1` unlabelled |
+
+`semantic.npy` sits in the same version directory as `assignment.npy` and shares its `ref`. A save
+that changes only one of the two still writes a new version directory; the unchanged file is
+hard-linked forward (`project_store.carry_forward_source_file`, copy + fsync if links fail).
+Semantic classes belong to points, so they live with the source: moving a point between trees
+never touches `semantic.npy`.
 
 ---
 
@@ -214,6 +221,11 @@ This is the only file ever replaced: temp file → fsync → `os.replace`.
 | `trees[tid].n_points` | int | point count |
 | `trees[tid].sources` | {sid: count} | per-source point counts |
 | `trees[tid].bbox` | [[x,y,z],[x,y,z]] | min / max |
+| `sources[sid].semantic` | bool, optional | `semantic.npy` exists (absent = false) |
+| `sources[sid].unassigned_id` | int, optional | instance id written for unassigned points by Labelled export (absent = 0) |
+| `trees[tid].instance_id` | int, optional | instance id of the tree in the imported file; kept on Labelled export |
+
+The optional keys are written only when set, so a plain-LAS project's catalog is unchanged.
 
 - Object keys are strings (`"1"`), converted with `int()` on read.
 - Colors are not saved; they are reassigned from `PALETTE_COLORS` by ID order.
@@ -428,17 +440,36 @@ A multi-file import is one generation. If interrupted, the next attempt reissues
 since overwriting is forbidden, import first deletes an existing `raw/sources/<sid>/` **only if
 that `sid` is not in the current catalog**.
 
+### 8.1.1 Segmented clouds (`TreeStore.import_point_clouds`)
+
+LAS / LAZ / PLY / PCD (`core/cloud_io.py`). The Import dialog picks the instance and semantic
+fields (auto-detected, e.g. `instance_pred` / `semantic_pred`). Same guards, rollback and single
+generation as §8.1, but per file:
+
+- `raw/sources/<sid>/xyz.npy` as in §8.1 (`project_store.import_cloud_to_npy`).
+- One tree per instance id (`data/trees/<tid>/R/`), named `tree_<id>`, `instance_id` = the id.
+  Negative ids are unassigned; id `0` is too unless the file uses negative ids (ForestFormer3D
+  writes `-1`), which the dialog pre-sets by scanning the field. `unassigned_id` records which.
+- `assignment.npy` points at the new trees, so trees are not dirty after import.
+- `semantic.npy` from the semantic field (unknown values → `-1`), or all `-1` without one.
+
 ### 8.2 Export
 
 Pure file operation, independent of what is loaded:
 
 - tree: read `tree_dir(tid)/xyz.npy`
 - unclassified points of a source: `assignment_path(sid) == 0`, gathered from `raw_xyz_path(sid)` via mmap
+- Labelled (`core/labelled_export.py`): every point of a source with `instance_pred` (tree
+  `instance_id`, fresh ids above the maximum for trees made in MIST, `unassigned_id` for
+  unassigned) and `semantic_pred`; `.las` / `.laz` (extra bytes) or binary `.ply`.
+  Pending edits are saved first.
 
 ### 8.3 Load / unload
 
 Paths go through the catalog (§3.3). `load_source` applies `pending` to `assignment` before taking
 `== 0`, otherwise moved points reappear (invariant 11). Dirty trees cannot be unloaded.
+Pools gather their semantic column from `semantic.npy` and then apply `pending_semantic`, by the
+same rule.
 
 ---
 

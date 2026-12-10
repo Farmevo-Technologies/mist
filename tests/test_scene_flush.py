@@ -54,6 +54,7 @@ def _make_app(visible_indices: dict, xyz_by_key: dict) -> object:
     app.scene = _FakeScene()
     app._selected = {}
     app._draw_cache = {}
+    app._color_cache = {}
     app._highlighted_source_id = None
     app._highlighted_tree_id = None
     app._height_edit_range = None

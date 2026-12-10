@@ -156,12 +156,17 @@ from core.tree_store import (
     ProjectPointerMissingError, ProjectRefsMissingError,
     find_duplicate_sources,
 )
+from core import cloud_io
+from core import labelled_export as lx
+from core.semantic import CLASS_NAMES, semantic_lut, semantic_rgba
+from core.adjacency import find_adjacent
 from core.las_io import save_las
 from core.format_utils import clamp_height_range, height_slider_bounds, dim_color
 from core.panel_metrics import catalog_source_metrics, catalog_tree_metrics, pool_metrics
 from core import project_store as ps
 from core import picking as pk
-from ui.left_panel import LeftPanel
+from ui.left_panel import LeftPanel, COLOR_BY_TREE, COLOR_BY_SEMANTIC
+from ui.import_dialog import ImportDialog
 from ui.right_panel import RightPanel
 from ui.new_project_dialog import NewProjectDialog
 from ui.export_dialog import ExportSelectionDialog
@@ -178,13 +183,44 @@ CENTER_PICK_RADIUS_PX = 20  # 回転中心ピックの許容ピクセル距離
 # 点の直径（画面上のpx）。ui/scene.py: commit_layers が edge_width=0 を渡すので
 # この値がそのまま gl_PointSize になる（渡さないと vispy 既定の縁1.0pxで +4px される）
 POINT_SIZE = 1.0
-HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # ハイライト時の点群色（白）
+HOVER_DELAY_MS = 40   # hover picking runs once the cursor rests this long
+HIGHLIGHT_COLOR = [1.0, 1.0, 1.0]  # (no longer drawn: selection/hover brighten the pool's colors)
+# Pool emphasis: selected / hovered pools are pulled toward white, so their own colors (tree color
+# or semantic classes) stay readable; neighbours shown around an isolated tree are pulled toward
+# the background. "sel" wins over "hover", "hover" over "dim".
+STYLE_SEL, STYLE_HOVER, STYLE_DIM = "sel", "hover", "dim"
+_STYLE_BRIGHTEN = {STYLE_SEL: 0.55, STYLE_HOVER: 0.30}
+_NEIGHBOUR_DIM = 0.55
+
+
+def _styled_rgb(rgb, style):
+    if style in _STYLE_BRIGHTEN:
+        f = _STYLE_BRIGHTEN[style]
+        return [c + (1.0 - c) * f for c in rgb[:3]]
+    if style == STYLE_DIM:
+        return dim_color(list(rgb[:3]), factor=_NEIGHBOUR_DIM)
+    return list(rgb)
 _EXPORT_CHUNK = 1_000_000  # エクスポート時にxyz.npyから拾うチャンクの点数
 _DUP_PREVIEW = 10  # 同名インポート警告ダイアログの本文に並べる最大件数
 _EMPTY_XYZ = np.empty((0, 3), dtype=np.float32)  # Height Clip Edit中、空レイヤをset_layerへ渡す用
 # 作業状態（session/、developer_guide.md §10）を書くまでの待ち。操作が続く間は延び、
 # 止まってからこの時間後に1回だけ書く
 SESSION_SAVE_DELAY_MS = 2000
+
+# Semantic colors pulled toward the background, for the Height Clip Edit "outside" layers.
+_SEM_LUT_DIM = semantic_lut()
+_SEM_LUT_DIM[:, :3] = np.asarray(
+    [dim_color(list(row[:3])) for row in _SEM_LUT_DIM], dtype=np.float32)
+
+
+def _styled_lut(style):
+    lut = semantic_lut()
+    lut[:, :3] = np.asarray([_styled_rgb(list(row[:3]), style) for row in lut], dtype=np.float32)
+    return lut
+
+
+# One LUT object per style, so color caches can compare them by identity.
+_SEM_LUTS = {None: semantic_lut(), **{st: _styled_lut(st) for st in (STYLE_SEL, STYLE_HOVER, STYLE_DIM)}}
 
 
 class MistApp(QMainWindow):
@@ -212,6 +248,22 @@ class MistApp(QMainWindow):
         self._adjacent_distance = 1.0  # 隣接検索の検知距離(m)。セッション中は覚える（プロジェクトには保存しない）
         self._c2c_results: dict[tuple[str, int], float | None] | None = None  # 直近のC2C結果
         self._c2c_target: tuple[str, int] | None = None                       # そのときの対象
+        self._color_mode = COLOR_BY_TREE   # COLOR_BY_TREE / COLOR_BY_SEMANTIC
+        self._depth_limit: float | None = None   # polygon selection depth (m), None = off
+        # Last polygon, so the depth ruler can re-apply it: {"poly", "M", "base", "result"}.
+        # Valid only while self._selected is still "result" (any other change replaces it).
+        self._last_poly: dict | None = None
+        self._focus_tree: int | None = None   # tree shown by Isolate / Prev / Next
+        self._color_cache: dict[str, tuple] = {}   # layer id -> (pts, semantic, colors, lut)
+        # Tree selection by click (Ctrl+click adds) or the Project list. Last = primary
+        # (= _highlighted_tree_id). Separate from the point selection `_selected`.
+        self._tree_sel: list[int] = []
+        self._hover_tree: int | None = None       # tree under the cursor (brightened)
+        self._neighbours: set[int] = set()        # trees shown (darker) around the isolated tree
+        self._hover_pos = None
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.timeout.connect(self._do_hover)
                                         # （ロード構成が
                                         # 変わると_invalidate_c2cで捨てる）
 
@@ -284,6 +336,8 @@ class MistApp(QMainWindow):
             on_identify_pick=self._on_identify_pick,
             on_camera_settled=self._schedule_session_save,
         )
+        self.scene.on_click = self._on_scene_click
+        self.scene.on_hover = self._on_scene_hover
         splitter.addWidget(self.scene.canvas.native)
         self.scene.attach_bottom_overlay(self.panel.height_clip_bar)
 
@@ -342,6 +396,19 @@ class MistApp(QMainWindow):
         p.sig_height_range_committed.connect(self._on_height_range_committed)
         p.sig_height_edit_toggled.connect(self._on_height_edit_toggled)
         p.sig_height_interaction_toggled.connect(self._on_height_interaction_toggled)
+        p.sig_export_labelled.connect(self._on_export_labelled)
+        p.sig_depth_changed.connect(self._on_depth_changed)
+        p.sig_assign_to_tree.connect(self._on_assign_to_tree)
+        p.sig_unassign_selection.connect(self._on_unassign_selection)
+        p.sig_color_mode.connect(self._on_color_mode)
+        p.sig_semantic_visible.connect(self._on_semantic_visible)
+        p.sig_set_semantic.connect(self._on_set_semantic)
+        p.sig_tree_step.connect(self._on_tree_step)
+        p.sig_isolate_current.connect(self._on_isolate_current)
+        p.sig_show_all.connect(self._on_show_all)
+        p.sig_neighbours_changed.connect(self._on_neighbours_changed)
+        p.sig_merge_selected.connect(self._on_merge_selected)
+        p.sig_delete_selected.connect(self._on_delete_selected)
 
         rp = self.right_panel
         rp.sig_source_visibility.connect(self._on_source_visibility)
@@ -362,6 +429,10 @@ class MistApp(QMainWindow):
         rp.sig_unload_all_requested.connect(self._on_unload_all_requested)
         rp.sig_advance_requested.connect(self._on_advance_requested)
         rp.sig_loaded_advance_requested.connect(self._on_loaded_advance_requested)
+        rp.sig_merge_trees_requested.connect(self._on_merge_trees)
+        rp.sig_load_all_requested.connect(self._on_load_all)
+        rp.sig_isolate_requested.connect(self._on_isolate_requested)
+        rp.sig_trees_selected.connect(lambda ids: self._set_tree_selection(ids, mirror_project=False))
 
     # ──────────────────────────────────────
     # プロジェクト読み込み・LASインポート
@@ -535,6 +606,12 @@ class MistApp(QMainWindow):
 
         self.scene.discard_all_layers()         # Markersと_layer_cacheごと捨てる
         self._draw_cache.clear()                # プール配列への参照を残さない（discard_all_layers と同じ理由）
+        self._color_cache.clear()
+        self._last_poly = None
+        self._focus_tree = None
+        self._tree_sel = []
+        self._hover_tree = None
+        self._neighbours = set()
         self._invalidate_c2c()                  # プロジェクトを閉じるので距離も捨てる
         self.right_panel.set_highlight(None, None)
         self.panel.set_hide_button_enabled(False)
@@ -744,6 +821,7 @@ class MistApp(QMainWindow):
             dlg = self._show_busy("Updating view...")
         dlg.setLabelText("Updating view...")
         QApplication.processEvents()
+        self.panel.set_semantic_checks(self.store.view_state["semantic_visible"])
         self._after_load_change(was_empty=True)   # 選択はここで一度捨てられる
         self._selected = selected
         self.panel.set_hide_button_enabled(bool(selected))
@@ -907,31 +985,33 @@ class MistApp(QMainWindow):
                 or self.store.project_bbox())
 
     def _on_import_las(self):
-        """LASファイルをインポートする（developer_guide.md §8.1）。
+        """Import point clouds (LAS/LAZ/PLY/PCD, developer_guide.md §8.1).
 
-        複数ファイルの一括インポートも**まとめて1つの世代**にする。世代の採番・目録の
-        組み立て・コミットは`TreeStore.import_las_files`が行い、ここは進捗表示だけを担う。
-        インポートは常にアンロード状態で完了するので、3Dビューには何も出ず、
-        プロジェクトパネルに行が増えるだけである。
+        All files go into **one generation** (`TreeStore.import_point_clouds`). A file with an
+        instance field is split into one tree per instance; its semantic field becomes the
+        editable class of every point. Everything is imported unloaded; afterwards the user is
+        offered to load the new clouds right away.
         """
         if self.project_folder is None:
             QMessageBox.warning(self, "Warning", "Open a project first.")
             return
 
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Select LAS files", "", "LAS files (*.las *.laz)"
+            self, "Select point clouds", "", cloud_io.FILE_DIALOG_FILTER
         )
         if not paths:
             return
 
         # 進捗ダイアログを出す前に検査する（一瞬出てすぐ消えるのを避けるため）。
-        # TreeStore.import_las_files側のガードは他の呼び出し元・テストのための最後の砦
         duplicates = find_duplicate_sources(paths, self.store.source_names)
         if duplicates:
             self._warn_duplicate_sources(duplicates)
             return
+        specs = ImportDialog.get_specs(self, paths)
+        if not specs:
+            return
 
-        progress = QProgressDialog("Reading LAS files...", None, 0, len(paths), self)
+        progress = QProgressDialog("Reading point clouds...", None, 0, len(specs), self)
         progress.setAttribute(Qt.WA_DeleteOnClose)   # _show_busyと同じ理由（closeだけでは窓が残る）
         progress.setWindowTitle("Reading")
         progress.setWindowModality(Qt.WindowModal)
@@ -953,26 +1033,69 @@ class MistApp(QMainWindow):
             )
             QApplication.processEvents()
 
+        def _on_stage(text):
+            progress.setLabelText(text)
+            QApplication.processEvents()
+
         try:
-            added = self.store.import_las_files(paths, on_file=_on_file,
-                                                on_progress=_on_progress)
-            progress.setValue(len(paths))
+            added, trees = self.store.import_point_clouds(
+                specs, on_file=_on_file, on_progress=_on_progress, on_stage=_on_stage)
+            progress.setValue(len(specs))
         except Exception as e:
             progress.close()
             QMessageBox.critical(self, "Error", str(e))
-            # コミット点の前で失敗しているのでディスクは元のまま。メモリも
-            # import_las_files が巻き戻すので、開き直す必要はない
+            # コミット点の前で失敗しているのでディスクは元のまま。メモリも巻き戻し済み
             return
 
         progress.close()
 
-        self._refresh_source_panel()
+        self._refresh_project_source_panel()
+        self._refresh_project_tree_panel()
         self._refresh_view_bounds(reset_camera=not self.store.has_loaded_pools())
         self._update_window_title()
-        self.panel.set_status(
-            f"Imported {len(added)} file(s) — not loaded; right-click to load"
-            + self._orphan_raw_note()
-        )
+        msg = f"Imported {len(added)} file(s), {len(trees)} tree(s)"
+        answer = QMessageBox.question(
+            self, "Import finished",
+            msg + ".\nLoad the imported clouds now (unassigned points and every tree)?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if answer == QMessageBox.Yes:
+            self._load_many(added, trees)
+        else:
+            self.panel.set_status(msg + " — not loaded; right-click to load"
+                                  + self._orphan_raw_note())
+
+    def _load_many(self, source_ids, tree_ids, label: str = "Loading"):
+        """Load several sources / trees under one busy dialog and one redraw."""
+        source_ids = [s for s in source_ids if s not in self.store.loaded_sources]
+        tree_ids = [t for t in tree_ids if t not in self.store.loaded_trees]
+        total = len(source_ids) + len(tree_ids)
+        if total == 0:
+            return
+        was_empty = not self.store.has_loaded_pools()
+        dlg = self._show_busy(f"{label}... (0/{total})")
+        failed: list[str] = []
+        done = 0
+        for kind, ids in (("source", source_ids), ("tree", tree_ids)):
+            for ident in ids:
+                done += 1
+                if done % 10 == 1 or done == total:
+                    dlg.setLabelText(f"{label}... ({done}/{total})")
+                    QApplication.processEvents()
+                try:
+                    if kind == "source":
+                        self.store.load_source(ident)
+                    else:
+                        self.store.load_tree(ident)
+                except Exception as e:
+                    failed.append(f"{kind} {ident}: {e}")
+        dlg.setLabelText("Updating view...")
+        QApplication.processEvents()
+        self._after_load_change(was_empty)
+        dlg.close()
+        if failed:
+            QMessageBox.warning(self._dialog_parent(), "Some items could not be loaded",
+                                "\n".join(failed[:30]))
+        self.panel.set_status(f"Loaded {total - len(failed)} item(s)")
 
     def _warn_duplicate_sources(self, duplicates):
         """同名のためインポートを中止したことを伝える。"""
@@ -1069,6 +1192,60 @@ class MistApp(QMainWindow):
             f"Exported {n_sources} source(s) and {n_trees} tree(s) to LAS: {out_folder}"
         )
 
+    def _on_export_labelled(self):
+        """Write a whole source with its corrected per-point labels (instance + semantic).
+
+        Reads the saved project files (like Export LAS), so unsaved edits are saved first.
+        """
+        if self.project_folder is None or not self.store.meta.sources:
+            QMessageBox.warning(self, "Warning", "No clouds available to export.")
+            return
+        if not self._save_if_dirty():
+            return
+        names = [f"{sid}: {e.name}" for sid, e in self.store.meta.sources.items()]
+        if len(names) == 1:
+            sid = next(iter(self.store.meta.sources))
+        else:
+            choice, ok = QInputDialog.getItem(self, "Export Labelled Cloud", "Cloud:", names, 0, False)
+            if not ok:
+                return
+            sid = int(choice.split(":", 1)[0])
+        stem = Path(self.store.meta.sources[sid].name).stem
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export labelled cloud", f"{stem}_qc.ply", lx.FILE_DIALOG_FILTER)
+        if not path:
+            return
+        if Path(path).suffix.lower() not in lx.EXPORT_EXTENSIONS:
+            path += ".ply"
+        dlg = self._show_busy("Writing labelled cloud...")
+        try:
+            instance, semantic = lx.source_labels(self.project_folder, self.store.meta, sid)
+            xyz = np.asarray(ps.load_source_xyz(self.project_folder, sid, mmap=True))
+            lx.write_labelled(path, xyz, instance, semantic)
+            del xyz
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        dlg.close()
+        n_inst = len(np.unique(instance[instance > 0]))
+        self.panel.set_status(f"Exported {len(instance):,} pts, {n_inst} instance(s): {path}")
+
+    def _save_if_dirty(self) -> bool:
+        """Save pending edits (semantic changes are saved lazily). False if saving failed."""
+        if not self.store.has_unsaved_changes():
+            return True
+        dlg = self._show_busy("Saving...")
+        try:
+            self.store.save()
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", f"Save failed:\n{e}")
+            return False
+        dlg.close()
+        self._update_window_title()
+        return True
+
     # ──────────────────────────────────────
     # シーン更新
     # ──────────────────────────────────────
@@ -1083,7 +1260,7 @@ class MistApp(QMainWindow):
         プールが最初からレイヤーの単位になっているため、旧実装のような
         「所属idでのソート / np.unique / ソース横断のvstack」は不要。
 
-        `_draw_cache`（layer_id -> (indices, sel_mask, pts, sel_pts)）が
+        `_draw_cache`（layer_id -> (indices, sel_mask, pts, sel_pts, rows)）が
         `indices`/`sel_mask` のオブジェクト同一性でgatherコピーの再実行を避ける
         （不変条件V）。クリップも高さ絞りも
         無ければ `pts` は `xyz` そのもの（コピー無し）。
@@ -1101,6 +1278,9 @@ class MistApp(QMainWindow):
         for lid in list(self._draw_cache):
             if lid not in live:
                 del self._draw_cache[lid]
+        for lid in list(self._color_cache):
+            if lid not in live:
+                del self._color_cache[lid]
 
         self.scene.clear_all_layers()
         sel_parts = []
@@ -1113,29 +1293,32 @@ class MistApp(QMainWindow):
 
             c = self._draw_cache.get(lid)
             if c is not None and c[0] is indices and c[1] is sel_mask:
-                pts, sel_pts = c[2], c[3]  # ヒット: 前回と同じオブジェクト
+                pts, sel_pts, rows = c[2], c[3], c[4]  # ヒット: 前回と同じオブジェクト
             else:
                 sel_pts = None
                 if sel_mask is None:
                     # clipも高さ絞りも無ければindicesは全行 → コピーせずxyzをそのまま渡す
-                    pts = xyz if len(indices) == len(xyz) else xyz[indices]
+                    rows = None if len(indices) == len(xyz) else indices
+                    pts = xyz if rows is None else xyz[rows]
                 else:
                     hit = sel_mask[indices]
-                    pts = xyz[indices[~hit]]
+                    rows = indices[~hit]
+                    pts = xyz[rows]
                     if hit.any():
                         sel_pts = xyz[indices[hit]]
-                self._draw_cache[lid] = (indices, sel_mask, pts, sel_pts)
+                self._draw_cache[lid] = (indices, sel_mask, pts, sel_pts, rows)
 
             if sel_pts is not None:
                 sel_parts.append(sel_pts)
 
-            if kind == POOL_SOURCE:
-                color = (HIGHLIGHT_COLOR if ident == self._highlighted_source_id
-                         else self.store.source_colors[ident])
+            color, style = _pool_style(self, key)
+            colors = None
+            if getattr(self, "_color_mode", COLOR_BY_TREE) == COLOR_BY_SEMANTIC:
+                colors = self._semantic_colors(lid, key, pts, rows, _SEM_LUTS[style])
+            if colors is None:
+                self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
             else:
-                color = (HIGHLIGHT_COLOR if ident == self._highlighted_tree_id
-                         else self.store.tree_colors[ident])
-            self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
+                self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE, colors=colors)
 
         if sel_parts:
             self.scene.set_layer("sel", np.vstack(sel_parts), SELECTED_COLOR, point_size=POINT_SIZE)
@@ -1145,6 +1328,17 @@ class MistApp(QMainWindow):
         # commit_layersは予約までで、実際のGPUアップロードは次のpaintGLの中で起きる。
         # 進行中ダイアログを閉じる前に画面を更新し終えるため、ここで同期的に1フレーム描く
         self.scene.flush_to_screen()
+
+    def _semantic_colors(self, lid: str, key, pts: np.ndarray, rows, lut=None) -> np.ndarray:
+        """Per-point class colors for a layer, cached on (pts, semantic array, LUT) identity so an
+        unchanged layer keeps the same color object (commit_layers then skips the upload)."""
+        sem = self.store.pool_semantic(key)
+        c = self._color_cache.get(lid)
+        if c is not None and c[0] is pts and c[1] is sem and c[3] is lut:
+            return c[2]
+        colors = semantic_rgba(sem if rows is None else sem[rows], lut)
+        self._color_cache[lid] = (pts, sem, colors, lut)
+        return colors
 
     def _redraw_height_edit(self):
         """Height ClipのEdit中の描画。帯の内側は通常どおり、外側は暗い色の別レイヤで描く。
@@ -1173,6 +1367,14 @@ class MistApp(QMainWindow):
         Edit中のコミットにダイアログは無く、UIスレッドを止める理由が無いため。
         """
         z_min, z_max = self._height_edit_range
+        by_class = getattr(self, "_color_mode", COLOR_BY_TREE) == COLOR_BY_SEMANTIC
+
+        def sem_colors(key, rows, lut, color):
+            if not by_class:
+                return None
+            sem = self.store.pool_semantic(key)
+            return semantic_rgba(sem if rows is None else sem[rows], lut)
+
         candidates = self.store.visible_indices_ignoring_height()
         pool_z = self.store.visible_pool_z_bounds()
         self.scene.clear_all_layers()
@@ -1199,12 +1401,7 @@ class MistApp(QMainWindow):
             sel_mask = self._selected.get(key)
             hit = None if sel_mask is None else sel_mask[idx]
 
-            if kind == POOL_SOURCE:
-                color = (HIGHLIGHT_COLOR if ident == self._highlighted_source_id
-                         else self.store.source_colors[ident])
-            else:
-                color = (HIGHLIGHT_COLOR if ident == self._highlighted_tree_id
-                         else self.store.tree_colors[ident])
+            color, style = _pool_style(self, key)
 
             lid = layer_id(key)
 
@@ -1215,14 +1412,15 @@ class MistApp(QMainWindow):
                     in_rows = idx[inside]
                     in_hit = None if hit is None else hit[inside]
                 if in_hit is None:
-                    pts = xyz if len(in_rows) == len(xyz) else xyz[in_rows]
+                    rows = None if len(in_rows) == len(xyz) else in_rows
+                    pts = xyz if rows is None else xyz[rows]
                 else:
                     rows = in_rows[~in_hit]
                     sel_rows = in_rows[in_hit]
                     if len(sel_rows):
                         sel_in.append(xyz[sel_rows])
                     pts = xyz[rows]
-                self.scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
+                _set_layer(self.scene, lid, pts, color, sem_colors(key, rows, _SEM_LUTS[style], color))
 
             if n_in != n_total:  # 外側があるときだけ（全内なら丸ごと省略）
                 if n_in == 0:
@@ -1231,14 +1429,16 @@ class MistApp(QMainWindow):
                     out_rows = idx[~inside]
                     out_hit = None if hit is None else hit[~inside]
                 if out_hit is None:
-                    pts = xyz if len(out_rows) == len(xyz) else xyz[out_rows]
+                    rows = None if len(out_rows) == len(xyz) else out_rows
+                    pts = xyz if rows is None else xyz[rows]
                 else:
                     rows = out_rows[~out_hit]
                     sel_rows = out_rows[out_hit]
                     if len(sel_rows):
                         sel_out.append(xyz[sel_rows])
                     pts = xyz[rows]
-                self.scene.set_layer(lid + ":dim", pts, dim_color(color), point_size=POINT_SIZE)
+                _set_layer(self.scene, lid + ":dim", pts, dim_color(color),
+                           sem_colors(key, rows, _SEM_LUT_DIM, color))
 
         self.scene.set_layer(
             "sel", np.vstack(sel_in) if sel_in else _EMPTY_XYZ, SELECTED_COLOR, point_size=POINT_SIZE)
@@ -1632,6 +1832,9 @@ class MistApp(QMainWindow):
             catalog_tree_metrics(self.store.meta),
             {tid: self.store.is_tree_loaded(tid) for tid in self.store.meta.trees},
         )
+        self._tree_sel = [t for t in getattr(self, "_tree_sel", []) if t in self.store.meta.trees]
+        if self._tree_sel:
+            self.right_panel.set_tree_selection(self._tree_sel)   # refresh keeps only one row
 
     def _refresh_loaded_panel(self):
         """ロード済みパネル（Source/Tree共通の1つのQTreeView）を`refresh()`1回でまとめて
@@ -1746,28 +1949,54 @@ class MistApp(QMainWindow):
                     return
                 break
 
+        # Hits of every pool with their view depth (m), kept so the depth ruler can
+        # re-apply the same polygon without projecting again.
+        hits: dict = {}
         for key, indices in candidates.items():
             if len(indices) == 0:
                 continue
             pool_xyz = self.store.pool_xyz(key)
 
             # チャンク投影 + スクリーンbbox絞り込み（カメラ後方の点は除外）
-            inside = _select_in_polygon(pool_xyz, indices, M, screen_pts)
-
+            inside, depth = _select_in_polygon(pool_xyz, indices, M, screen_pts, with_depth=True)
             if inside.any():
-                m = self._selected.get(key)
-                m = np.zeros(len(pool_xyz), dtype=bool) if m is None else m.copy()
-                m[indices[inside]] = True
-                self._selected[key] = m  # 不変条件V: in-placeで書き換えず差し替える
+                hits[key] = (indices[inside], depth[inside])
 
-        n_sel = self._selection_count()
-        print(f"[MAIN] selected: {n_sel} pts")
-
-        self._redraw()
+        front = min((float(d.min()) for _r, d in hits.values()), default=0.0)
+        self._last_poly = {"base": dict(self._selected), "hits": hits, "front": front}
+        self._apply_polygon_hits()
         dlg.close()
 
-        self.panel.set_status(f"Selected: {n_sel:,} pts — press Hide to hide them")
+    def _apply_polygon_hits(self):
+        """Selection = base selection ∪ polygon hits within the depth limit (if on)."""
+        lp = self._last_poly
+        if lp is None:
+            return
+        limit = self._depth_limit
+        selected = dict(lp["base"])
+        for key, (rows, depth) in lp["hits"].items():
+            keep = rows if limit is None else rows[depth <= lp["front"] + limit]
+            if len(keep) == 0:
+                continue
+            m = selected.get(key)
+            m = np.zeros(self.store.pool_len(key), dtype=bool) if m is None else m.copy()
+            m[keep] = True
+            selected[key] = m  # 不変条件V: in-placeで書き換えず差し替える
+        self._selected = selected
+        lp["result"] = selected
+
+        n_sel = self._selection_count()
+        self._redraw()
+        depth_note = "" if limit is None else f" (depth ≤ {limit:.2f} m from the front)"
+        self.panel.set_status(f"Selected: {n_sel:,} pts{depth_note}")
         self.panel.set_hide_button_enabled(len(self._selected) > 0)
+
+    def _on_depth_changed(self, on: bool, depth: float):
+        """Depth ruler moved: re-apply the last polygon if the selection is still its result."""
+        self._depth_limit = depth if on else None
+        lp = self._last_poly
+        if lp is not None and lp.get("result") is self._selected:
+            self._apply_polygon_hits()
 
     def _on_selection_cancelled(self):
         self.panel.reset_polygon_button()
@@ -1885,6 +2114,219 @@ class MistApp(QMainWindow):
             f"Created {name} ({len(self.store.meta.trees)} tree(s) total / revision {self.store.meta.rev})"
         )
 
+    # ──────────────────────────────────────
+    # QC: semantic classes, assign / unassign, merge, one tree at a time
+    # ──────────────────────────────────────
+
+    def _after_edit(self, dlg, status: str, structure: bool = True):
+        """Common tail of an edit: drop the selection, redraw, refresh panels, auto-save."""
+        if structure:
+            self._invalidate_c2c()   # 点がプール間を移ったので距離も捨てる
+        self._selected = {}
+        self._last_poly = None
+        self.panel.set_hide_button_enabled(False)
+        self._redraw()
+        if structure:
+            self._refresh_project_tree_panel()
+            self._refresh_project_source_panel()
+            self._refresh_loaded_panel()
+        dlg.setLabelText("Saving...")
+        QApplication.processEvents()
+        try:
+            self.store.save()
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", f"Auto-save failed:\n{e}")
+            return
+        dlg.close()
+        self._update_window_title()
+        self.panel.set_status(f"{status} (revision {self.store.meta.rev})")
+
+    def _on_set_semantic(self, cls: int):
+        if not self._selected:
+            return
+        if not self._confirm_selection_visible("changing the class"):
+            return
+        dlg = self._show_busy("Setting class...")
+        n = self.store.set_semantic(self._selected_as_indices(), cls)
+        self._after_edit(dlg, f"{n:,} pts set to {CLASS_NAMES[cls].lower()}", structure=False)
+
+    def _on_semantic_visible(self, cls: int, visible: bool):
+        self.store.set_semantic_visible(cls, visible)
+        self._redraw()
+
+    def _on_color_mode(self, mode: str):
+        self._color_mode = mode
+        self.panel.set_color_mode(mode)
+        self._redraw()
+
+    def _ask_tree(self, title: str, label: str, tree_ids: list[int], default: int | None) -> int | None:
+        """Pick one tree by name (QInputDialog). Returns the tree id or None."""
+        names = [f"{self.store.meta.trees[t].name}  [{t}]" for t in tree_ids]
+        current = tree_ids.index(default) if default in tree_ids else 0
+        choice, ok = QInputDialog.getItem(self, title, label, names, current, False)
+        if not ok:
+            return None
+        return tree_ids[names.index(choice)]
+
+    def _on_assign_to_tree(self):
+        if not self._selected:
+            return
+        if not self._confirm_selection_visible("assigning"):
+            return
+        trees = sorted(self.store.loaded_trees)
+        if not trees:
+            QMessageBox.information(self, "Assign to Tree", "Load the target tree first.")
+            return
+        default = self._highlighted_tree_id if self._highlighted_tree_id in trees else self._focus_tree
+        target = self._ask_tree("Assign to Tree", "Move the selected points into:", trees, default)
+        if target is None:
+            return
+        dlg = self._show_busy("Assigning...")
+        n = self.store.assign_to_tree(target, self._selected_as_indices())
+        self._after_edit(dlg, f"{n:,} pts moved to {self.store.meta.trees[target].name}")
+
+    def _on_unassign_selection(self):
+        if not self._selected:
+            return
+        if not self._confirm_selection_visible("unassigning"):
+            return
+        dlg = self._show_busy("Unassigning...")
+        n = self.store.unassign_points(self._selected_as_indices())
+        self._after_edit(dlg, f"{n:,} pts returned to unassigned")
+
+    def _on_merge_trees(self, tree_ids: list[int]):
+        tree_ids = [t for t in tree_ids if t in self.store.meta.trees]
+        if len(tree_ids) < 2:
+            return
+        dirty_unloaded = [t for t in tree_ids if t not in self.store.loaded_trees
+                          and t in self.store.dirty_trees]
+        if dirty_unloaded:
+            return
+        keep = self._ask_tree(
+            "Merge Trees", f"Merge {len(tree_ids)} trees. Keep the id and name of:",
+            tree_ids, self._focus_tree if self._focus_tree in tree_ids else tree_ids[0])
+        if keep is None:
+            return
+        others = [t for t in tree_ids if t != keep]
+        names = ", ".join(self.store.meta.trees[t].name for t in others)
+        dlg = self._show_busy("Merging...")
+        was_empty = not self.store.has_loaded_pools()
+        try:
+            n = self.store.merge_trees(keep, others)
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        if was_empty:
+            self._refresh_view_bounds(reset_camera=True)
+        self._tree_sel = []
+        self._highlighted_tree_id = None
+        self.panel.set_tree_selection_count(0)
+        self._neighbours -= set(others)
+        focus = self._focus_tree
+        self._after_edit(dlg, f"Merged {names} into {self.store.meta.trees[keep].name} ({n:,} pts)")
+        if focus is not None:   # stay isolated; if the focus tree was merged away, follow it
+            self._isolate_tree(focus if focus in self.store.meta.trees else keep,
+                               zoom=False, announce=False)
+
+    def _on_load_all(self, kind: str, load: bool):
+        ids = list(self.store.meta.sources if kind == "source" else self.store.meta.trees)
+        if load:
+            self._load_many(ids if kind == "source" else [], ids if kind == "tree" else [])
+            return
+        was_empty = not self.store.has_loaded_pools()
+        dlg = self._show_busy("Unloading...")
+        failed = []
+        for ident in ids:
+            try:
+                if kind == "source":
+                    if ident in self.store.loaded_sources:
+                        self.store.unload_source(ident)
+                elif ident in self.store.loaded_trees:
+                    self.store.unload_tree(ident)
+            except ValueError as e:
+                failed.append(str(e))
+        self._after_load_change(was_empty)
+        dlg.close()
+        if failed:
+            QMessageBox.warning(self, "Some items could not be unloaded", "\n".join(failed[:30]))
+
+    def _isolate_tree(self, tree_id: int, zoom: bool = True, announce: bool = True):
+        """Show only `tree_id` and, with "Neighbours within" on, the trees whose footprint is
+        within that distance (bbox gap in XY, drawn darker). Loads them if needed; zooms to the tree."""
+        radius = self.panel.neighbour_radius()
+        neighbours: list[int] = []
+        if radius is not None:
+            neighbours = [it.ident for it in find_adjacent(self.store.meta, "tree", tree_id, radius)
+                          if it.kind == "tree" and it.reason == "adjacent"]
+        to_load = [t for t in [tree_id, *neighbours] if t not in self.store.loaded_trees]
+        if to_load:
+            was_empty = not self.store.has_loaded_pools()
+            for t in to_load:
+                self.store.load_tree(t)
+            self._after_load_change(was_empty)
+        self._focus_tree = tree_id
+        self._neighbours = set(neighbours)
+        self._selected = {}
+        self._last_poly = None
+        self.panel.set_hide_button_enabled(False)
+        self.store.set_visible_only({(POOL_TREE, t) for t in [tree_id, *neighbours]})
+        self._refresh_loaded_panel()
+        if zoom:
+            lo, hi = self.store.meta.trees[tree_id].bbox
+            self.scene.zoom_to_fit((np.asarray(lo, dtype=np.float64), np.asarray(hi, dtype=np.float64)))
+        self._redraw()
+        if not announce:
+            return
+        e = self.store.meta.trees[tree_id]
+        order = sorted(self.store.loaded_trees)
+        pos = order.index(tree_id) + 1
+        inst = "" if e.instance_id is None else f", instance {e.instance_id}"
+        nb = f" + {len(neighbours)} neighbour(s)" if radius is not None else ""
+        self.panel.set_status(f"Tree {pos}/{len(order)}: {e.name} — {e.n_points:,} pts{inst}{nb}")
+
+    def _on_isolate_requested(self, kind: str, ident: int):
+        if kind == "tree":
+            self._isolate_tree(ident)
+            return
+        if ident not in self.store.loaded_sources:
+            self._on_source_load_requested(ident, True)
+        self._focus_tree = None
+        self._neighbours = set()
+        self.store.set_visible_only({(POOL_SOURCE, ident)})
+        self._refresh_loaded_panel()
+        self._redraw()
+
+    def _on_tree_step(self, step: int):
+        order = sorted(self.store.loaded_trees)
+        if not order:
+            self.panel.set_status("Load trees first (right-click the Trees folder → Load All Trees)")
+            return
+        if self._focus_tree in order:
+            i = (order.index(self._focus_tree) + step) % len(order)
+        else:
+            i = 0 if step > 0 else len(order) - 1
+        self._isolate_tree(order[i])
+
+    def _on_isolate_current(self):
+        tid = self._highlighted_tree_id if self._highlighted_tree_id is not None else self._focus_tree
+        if tid is None or tid not in self.store.meta.trees:
+            self.panel.set_status("Highlight a tree (click it in the panel or Identify) to isolate it")
+            return
+        self._isolate_tree(tid)
+
+    def _on_show_all(self):
+        self._focus_tree = None
+        self._neighbours = set()
+        self._selected = {}
+        self._last_poly = None
+        self.panel.set_hide_button_enabled(False)
+        self.store.set_visible_only(None)
+        self._refresh_loaded_panel()
+        self._redraw()
+        self.panel.set_status(f"Showing all — {self._visible_point_count():,} pts visible")
+
     def _on_clear_selection(self):
         if not self._selected:
             return
@@ -1922,13 +2364,141 @@ class MistApp(QMainWindow):
         self._identify_active = False  # パネル由来のハイライトに切替（Escでは消さない）
         self._highlighted_source_id = sid
         self._highlighted_tree_id = None
+        self._tree_sel = []
+        self.right_panel.set_tree_selection([])
+        self.panel.set_tree_selection_count(0)
         self._redraw()
 
     def _on_tree_highlighted(self, tid: int | None):
         self._identify_active = False  # パネル由来のハイライトに切替（Escでは消さない）
-        self._highlighted_tree_id = tid
+        self._set_tree_selection([] if tid is None else [tid], mirror_loaded=False)
+
+    # ──────────────────────────────────────
+    # Tree selection in the 3D view: click, Ctrl+click, hover
+    # ──────────────────────────────────────
+
+    def _set_tree_selection(self, ids, mirror_project: bool = True, mirror_loaded: bool = True):
+        """Make `ids` the selected trees (last = primary) and mirror them in both panels."""
+        ids = [t for t in dict.fromkeys(ids) if t in self.store.meta.trees]
+        self._tree_sel = ids
+        self._highlighted_tree_id = ids[-1] if ids else None
         self._highlighted_source_id = None
+        if mirror_loaded:
+            self.right_panel.set_highlight(None, self._highlighted_tree_id)
+        if mirror_project:
+            self.right_panel.set_tree_selection(ids)
+        self.panel.set_tree_selection_count(len(ids))
         self._redraw()
+        if not ids:
+            return
+        names = ", ".join(self.store.meta.trees[t].name for t in ids[:6])
+        more = f" +{len(ids) - 6}" if len(ids) > 6 else ""
+        if len(ids) == 1:
+            e = self.store.meta.trees[ids[0]]
+            inst = "" if e.instance_id is None else f", instance {e.instance_id}"
+            self.panel.set_status(f"Selected {e.name} ({e.n_points:,} pts{inst}) — "
+                                  "Ctrl+click to add trees")
+        else:
+            self.panel.set_status(f"Selected {len(ids)} trees: {names}{more} — "
+                                  "M merge, Del delete")
+
+    def _on_scene_click(self, screen_pt, ctrl: bool):
+        """Left click without dragging: select the tree under the cursor (Ctrl: add/remove)."""
+        if not self.store.loaded_trees:
+            return
+        try:
+            hit = self._pick_nearest_visible(screen_pt, trees_only=True)
+        except ProjectionMismatchError as e:
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        tid = None if hit is None else hit[0][1]
+        self._identify_active = False
+        if ctrl:
+            if tid is None:
+                return
+            sel = [t for t in self._tree_sel if t != tid]
+            if len(sel) == len(self._tree_sel):
+                sel.append(tid)
+        else:
+            sel = [] if tid is None else [tid]
+        self._set_tree_selection(sel)
+
+    def _on_scene_hover(self, screen_pt):
+        """Cursor moved over / left the 3D view. Picking waits until the cursor rests briefly."""
+        self._hover_pos = screen_pt
+        if screen_pt is None:
+            self._hover_timer.stop()
+            self._set_hover(None)
+            return
+        self._hover_timer.start(HOVER_DELAY_MS)
+
+    def _do_hover(self):
+        pos = self._hover_pos
+        if (pos is None or not self.store.loaded_trees or self._height_edit_range is not None
+                or self.scene.is_pick_mode_active or QApplication.activeModalWidget() is not None):
+            self._set_hover(None)
+            return
+        try:
+            hit = self._pick_nearest_visible(pos, trees_only=True)
+        except ProjectionMismatchError:
+            return
+        self._set_hover(None if hit is None else hit[0][1])
+
+    def _set_hover(self, tid: int | None):
+        if tid == self._hover_tree:
+            return
+        self._hover_tree = tid
+        if tid is None:
+            if not self._identify_active:
+                self.scene.hide_pick_label()
+        else:
+            self.scene.show_pick_label(self.store.meta.trees[tid].name)
+        if self._height_edit_range is None:
+            self._redraw()
+
+    def _on_merge_selected(self):
+        if len(self._tree_sel) < 2:
+            self.panel.set_status("Select two or more trees to merge (Ctrl+click)")
+            return
+        self._on_merge_trees(list(self._tree_sel))
+
+    def _on_delete_selected(self):
+        ids = [t for t in self._tree_sel if t in self.store.meta.trees]
+        if not ids:
+            return
+        n_pts = sum(self.store.meta.trees[t].n_points for t in ids)
+        names = ", ".join(self.store.meta.trees[t].name for t in ids[:8])
+        answer = QMessageBox.question(
+            self, "Delete Trees",
+            f"Delete {len(ids)} tree(s) ({names}{'…' if len(ids) > 8 else ''}, {n_pts:,} pts)?\n"
+            "Their points become unassigned.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer != QMessageBox.Yes:
+            return
+        dlg = self._show_busy("Deleting trees...")
+        try:
+            for t in ids:
+                self.store.unassign_tree(t)
+        except Exception as e:
+            dlg.close()
+            QMessageBox.critical(self, "Error", str(e))
+            return
+        self._tree_sel = []
+        self._highlighted_tree_id = None
+        self._neighbours -= set(ids)
+        self.panel.set_tree_selection_count(0)
+        focus = self._focus_tree
+        if focus in ids:
+            self._focus_tree = None
+        self._after_edit(dlg, f"Deleted {len(ids)} tree(s), {n_pts:,} pts unassigned")
+        if self._focus_tree is not None:
+            self._isolate_tree(self._focus_tree, zoom=False, announce=False)
+        elif focus is not None:
+            self._on_show_all()
+
+    def _on_neighbours_changed(self, on: bool, radius: float):
+        if self._focus_tree is not None and self._focus_tree in self.store.meta.trees:
+            self._isolate_tree(self._focus_tree, zoom=False)
 
     def _tree_name_taken(self, name: str, exclude_id: int | None = None) -> bool:
         """同名の個体が既にあるか。
@@ -1993,6 +2563,9 @@ class MistApp(QMainWindow):
 
         if self._highlighted_tree_id == tree_id:
             self._highlighted_tree_id = None  # 消えた個体をハイライト対象にしたままにしない
+        self._tree_sel = [t for t in self._tree_sel if t != tree_id]
+        self._neighbours.discard(tree_id)
+        self.panel.set_tree_selection_count(len(self._tree_sel))
         self._after_load_change(was_empty=False)
 
         dlg.setLabelText("Saving...")
@@ -2178,7 +2751,8 @@ class MistApp(QMainWindow):
             return
         self.scene.start_center_pick_mode()
 
-    def _pick_nearest_visible(self, screen_pt) -> tuple[PoolKey, np.ndarray, float] | None:
+    def _pick_nearest_visible(self, screen_pt, trees_only: bool = False
+                              ) -> tuple[PoolKey, np.ndarray, float] | None:
         """クリック位置から CENTER_PICK_RADIUS_PX 以内で最も近い可視点を返す。
 
         戻り値は (key, xyz(3,), 距離²) か、近くに点が無ければ None。
@@ -2196,6 +2770,8 @@ class MistApp(QMainWindow):
         """
         screen_pt = np.asarray(screen_pt, dtype=np.float64)
         candidates = self.store.view_state["visible_indices"]
+        if trees_only:   # click / hover select trees; skips the (large) unassigned pools
+            candidates = {k: v for k, v in candidates.items() if k[0] == POOL_TREE}
 
         M = self.scene.screen_projection_matrix()
         for key, indices in candidates.items():          # 先頭の非空プールで1回だけ検証
@@ -2226,6 +2802,7 @@ class MistApp(QMainWindow):
                 best_d2 = d2
                 best_xyz = xyz[row]
                 best_key = key
+                self._last_pick_row = int(row)   # Identify reads the class of this row
 
         if best_xyz is None or best_d2 > CENTER_PICK_RADIUS_PX ** 2:
             return None                                   # 正方形の角は半径より遠い
@@ -2291,14 +2868,21 @@ class MistApp(QMainWindow):
         best_key, _best_xyz, _d2 = hit
         kind, ident = best_key
         if kind == POOL_SOURCE:
-            text = f"source / {self.store.meta.sources[ident].name}"
+            text = f"unassigned / {self.store.meta.sources[ident].name}"
             self._highlighted_source_id = ident
             self._highlighted_tree_id = None
         else:
-            text = f"tree / {self.store.meta.trees[ident].name}"
+            e = self.store.meta.trees[ident]
+            text = f"tree / {e.name}" + ("" if e.instance_id is None else f" (instance {e.instance_id})")
             self._highlighted_tree_id = ident
             self._highlighted_source_id = None
+        self._tree_sel = [ident] if kind == POOL_TREE else []
 
+        row = getattr(self, "_last_pick_row", None)
+        if row is not None:
+            sem = self.store.pool_semantic(best_key)
+            if row < len(sem):
+                text += f" — {CLASS_NAMES.get(int(sem[row]), '?').lower()}"
         self._identify_active = True
         self.right_panel.set_highlight(self._highlighted_source_id, self._highlighted_tree_id)
         self._redraw()
@@ -2335,12 +2919,10 @@ class MistApp(QMainWindow):
             self.panel.reset_center_pick_button()
             self.panel.reset_identify_button()
             self.panel.cancel_height_edit()
-            if self._identify_active:
+            if self._identify_active or self._tree_sel:
                 self._identify_active = False
                 self._highlighted_source_id = None
-                self._highlighted_tree_id = None
-                self.right_panel.set_highlight(None, None)
-                self._redraw()
+                self._set_tree_selection([])
             event.accept()
             return
 
@@ -2378,8 +2960,55 @@ class MistApp(QMainWindow):
                 self._on_clip_reset()
                 event.accept()
                 return
+            qc_keys = {
+                Qt.Key_1: lambda: self._on_set_semantic(0),     # ground
+                Qt.Key_2: lambda: self._on_set_semantic(1),     # wood
+                Qt.Key_3: lambda: self._on_set_semantic(2),     # foliage
+                Qt.Key_0: lambda: self._on_set_semantic(-1),    # unlabelled
+                Qt.Key_C: lambda: self._on_color_mode(
+                    COLOR_BY_TREE if self._color_mode == COLOR_BY_SEMANTIC else COLOR_BY_SEMANTIC),
+                Qt.Key_Comma: lambda: self._on_tree_step(-1),
+                Qt.Key_Period: lambda: self._on_tree_step(1),
+                Qt.Key_O: self._on_isolate_current,
+                Qt.Key_A: self._on_show_all,
+                Qt.Key_BracketLeft: lambda: self.panel.nudge_depth(1 / 1.25),
+                Qt.Key_BracketRight: lambda: self.panel.nudge_depth(1.25),
+                Qt.Key_M: self._on_merge_selected,
+                Qt.Key_Delete: self._on_delete_selected,
+            }
+            if key in qc_keys:
+                qc_keys[key]()
+                event.accept()
+                return
 
         super().keyPressEvent(event)
+
+
+def _pool_style(app, key) -> tuple[list, str | None]:
+    """(flat color, emphasis style) of a pool: selected > hovered > neighbour > plain."""
+    kind, ident = key
+    if kind == POOL_SOURCE:
+        base = app.store.source_colors[ident]
+        style = STYLE_SEL if ident == app._highlighted_source_id else None
+    else:
+        base = app.store.tree_colors[ident]
+        if ident == app._highlighted_tree_id or ident in getattr(app, "_tree_sel", ()):
+            style = STYLE_SEL
+        elif ident == getattr(app, "_hover_tree", None):
+            style = STYLE_HOVER
+        elif ident in getattr(app, "_neighbours", ()):
+            style = STYLE_DIM
+        else:
+            style = None
+    return _styled_rgb(base, style), style
+
+
+def _set_layer(scene, lid, pts, color, colors):
+    """set_layer with per-point colors only when there are some (keeps the plain call shape)."""
+    if colors is None:
+        scene.set_layer(lid, pts, color, point_size=POINT_SIZE)
+    else:
+        scene.set_layer(lid, pts, color, point_size=POINT_SIZE, colors=colors)
 
 
 def _points_in_polygon(points: np.ndarray, polygon: np.ndarray) -> np.ndarray:
@@ -2412,7 +3041,7 @@ _PROJECT_CHUNK = 2_000_000  # _select_in_polygonの1チャンクあたりの点�
 
 
 def _select_in_polygon(src_xyz: np.ndarray, indices: np.ndarray,
-                       M: np.ndarray, polygon: np.ndarray) -> np.ndarray:
+                       M: np.ndarray, polygon: np.ndarray, with_depth: bool = False):
     """
     候補点のうちスクリーン上のポリゴン内に投影される点を返す。
 
@@ -2431,8 +3060,14 @@ def _select_in_polygon(src_xyz: np.ndarray, indices: np.ndarray,
     Returns
     -------
     inside : (K,) bool配列（indicesと同じ並び）
+    depth  : (K,) float32, only with `with_depth`: distance along the view direction in scene
+             units (m). With a perspective camera the homogeneous w is an affine function of
+             the point, w = xyz·a + c with a = M[:3, 3] = s·(view direction), so w / |a| is
+             the eye-space depth. NaN outside the polygon.
     """
     bx0, by0 = polygon.min(axis=0)
+    depth = np.full(len(indices), np.nan, dtype=np.float32) if with_depth else None
+    w_scale = float(np.linalg.norm(M[:3, 3])) or 1.0
     bx1, by1 = polygon.max(axis=0)
     A = M[:3, :]
     b = M[3, :]  # 同次w=1の展開: pts_h @ M == xyz @ A + b
@@ -2449,7 +3084,9 @@ def _select_in_polygon(src_xyz: np.ndarray, indices: np.ndarray,
             sub = np.zeros(len(idx), dtype=bool)
             sub[cand] = _points_in_polygon(xy[cand], polygon)
             inside[s:s + len(idx)] = sub
-    return inside
+            if depth is not None:
+                depth[s:s + len(idx)][sub] = w[sub] / w_scale
+    return (inside, depth) if with_depth else inside
 
 
 def _count_selected_outside(selected: dict, visible: dict) -> int:

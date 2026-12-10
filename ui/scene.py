@@ -190,6 +190,14 @@ STRIDE_SETTLE_SEC = 0.4          # 描画が止まってからストライドを
 STRIDE_SETTLE_RATIO = 2.0        # 表示中が基準の1/2以下になって初めて組み直す（ヒステリシス）
 
 
+def _same_colors(a, b) -> bool:
+    """Color of a cached layer vs. a new one: lists by value, per-point arrays by identity."""
+    a_arr, b_arr = isinstance(a, np.ndarray), isinstance(b, np.ndarray)
+    if a_arr or b_arr:
+        return a is b
+    return a == b
+
+
 class ProjectionMismatchError(RuntimeError):
     """合成投影行列がvispyのチェーン変換とサンプル点で一致しなかった場合に送出する。
 
@@ -226,6 +234,22 @@ class _OverlayPlacer(QObject):
         x, y, w, h = self._rect_fn(self._host.width(), self._host.height(), self._widget)
         self._widget.setGeometry(x, y, w, h)
         self._widget.raise_()
+
+
+CLICK_SLOP_PX = 4   # a left press/release closer than this is a click, not a rotation
+
+
+class _LeaveFilter(QObject):
+    """Reports the cursor leaving the 3D view (clears the hover highlight)."""
+
+    def __init__(self, scene_obj):
+        super().__init__()
+        self._scene = scene_obj
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Leave and self._scene.on_hover is not None:
+            self._scene.on_hover(None)
+        return False
 
 
 class PointCloudScene:
@@ -279,6 +303,13 @@ class PointCloudScene:
         self._polygon_line: Optional[Line] = None
         self._center_pick_mode = False
         self._identify_mode = False
+        # Click / hover in the normal (camera) mode: a left press released within
+        # CLICK_SLOP_PX is a click (tree selection), not a rotation. Set by MistApp.
+        self.on_click: Optional[Callable] = None    # (screen_pt, ctrl: bool)
+        self.on_hover: Optional[Callable] = None    # screen_pt | None (cursor left the view)
+        self._press_pos = None
+        self._leave_filter = _LeaveFilter(self)
+        self.canvas.native.installEventFilter(self._leave_filter)
 
         # 所属表示ピックのラベル: GL シーン内ではなく canvas 上に重ねる Qt オーバーレイ
         # （高DPIでも OS のUIスケールでクッキリした通常サイズの文字になる）。
@@ -341,11 +372,20 @@ class PointCloudScene:
     # ──────────────────────────────────────
 
     def set_layer(self, layer_id: str, xyz: np.ndarray,
-                  color: list = None, point_size: float = 2.0):
-        """レイヤーの内容を登録する（登録のみ。GPUへの反映は commit_layers() が行う）。"""
-        if color is None:
-            color = SOURCE_COLOR
-        rgba = color + [1.0] if len(color) == 3 else color
+                  color: list = None, point_size: float = 2.0,
+                  colors: np.ndarray | None = None):
+        """レイヤーの内容を登録する（登録のみ。GPUへの反映は commit_layers() が行う）。
+
+        `colors` ((N,4) float32, one row per point of `xyz`) overrides `color`; used for
+        coloring by semantic class. Like `xyz` it is compared by identity in commit_layers,
+        so pass the same array object to skip the upload.
+        """
+        if colors is not None:
+            rgba = colors
+        else:
+            if color is None:
+                color = SOURCE_COLOR
+            rgba = color + [1.0] if len(color) == 3 else color
 
         if len(xyz) == 0:
             self._pending.pop(layer_id, None)
@@ -388,17 +428,21 @@ class PointCloudScene:
 
         for layer_id, (xyz, rgba, point_size) in self._pending.items():
             cached = self._layer_cache.get(layer_id)
-            if (cached is not None and cached[1] == rgba and cached[2] == point_size
+            per_point = isinstance(rgba, np.ndarray)
+            if (cached is not None and cached[2] == point_size
                     and cached[3] == static_step and cached[4] == lod_step
+                    and _same_colors(cached[1], rgba)
                     and (cached[0] is xyz or np.array_equal(cached[0], xyz))):
                 continue  # 内容もストライドも前回と同一 → アップロード不要
 
             m = self._get_or_create_marker(self._markers, layer_id)
-            m.set_data(xyz[::static_step], face_color=rgba, edge_color=rgba,
+            fc = rgba[::static_step] if per_point else rgba
+            m.set_data(xyz[::static_step], face_color=fc, edge_color=fc,
                        size=point_size, edge_width=0)
             if self._lod_needed:
                 lod = self._get_or_create_marker(self._lod_markers, layer_id)
-                lod.set_data(xyz[::lod_step], face_color=rgba, edge_color=rgba,
+                fc = rgba[::lod_step] if per_point else rgba
+                lod.set_data(xyz[::lod_step], face_color=fc, edge_color=fc,
                              size=point_size, edge_width=0)
             self._layer_cache[layer_id] = (xyz, rgba, point_size, static_step, lod_step)
 
@@ -865,6 +909,8 @@ class PointCloudScene:
                     self.on_polygon_selected(screen_pts)
             return
 
+        self._press_pos = (list(event.pos), event.button)
+
         # 回転・パン開始時は所属ラベルを消す（画面固定なので回転で位置がズレるため）
         self.hide_pick_label()
 
@@ -886,11 +932,25 @@ class PointCloudScene:
     def _on_mouse_release(self, event):
         if self._polygon_mode or self._center_pick_mode:
             return
+        press, self._press_pos = self._press_pos, None
+        if (press is not None and press[1] == 1 and event.button == 1
+                and not self._identify_mode and self.on_click is not None):
+            dx = event.pos[0] - press[0][0]
+            dy = event.pos[1] - press[0][1]
+            if dx * dx + dy * dy <= CLICK_SLOP_PX ** 2:
+                ctrl = any(getattr(m, "name", str(m)) in ("Control", "Meta")
+                           for m in (event.modifiers or ()))
+                # after the LOD exit below, so the pick sees the full-resolution view
+                self._pending_click = (list(event.pos), ctrl)
         self._hide_center_marker()
         # カメラ操作終了: 静止用（高解像度）表示に戻す（visibleフラグの反転のみなので即時）
         if self._dragging:
             self._dragging = False
             self._exit_lod("camera")
+        click = getattr(self, "_pending_click", None)
+        if click is not None:
+            self._pending_click = None
+            self.on_click(*click)
 
     def _on_mouse_wheel(self, event):
         """ホイールズーム中はLOD表示にし、操作が止まってから少し待って高解像度に戻す。
@@ -917,6 +977,9 @@ class PointCloudScene:
             self._draw_polygon_line(self._polygon_pts + [list(event.pos)])
         elif self._center_marker.visible:
             self._update_center_marker()
+        if (self.on_hover is not None and not self._dragging and not event.is_dragging
+                and not self.is_pick_mode_active):
+            self.on_hover(list(event.pos))
 
     # ──────────────────────────────────────
     # 回転中心ギズモ（点・XYZ軸・円）

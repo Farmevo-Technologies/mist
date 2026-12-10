@@ -15,6 +15,9 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `core/tree_store.py` — `TreeStore`: two point pools, view_state, unsaved edits
 - `core/project_store.py` — the only code that reads/writes the project folder
 - `core/las_io.py` — `save_las` (export)
+- `core/cloud_io.py` — LAS/LAZ/PLY/PCD header probe + chunked reading (pure numpy PLY/PCD, LZF)
+- `core/semantic.py` — semantic classes (ground/wood/foliage/unlabelled), colors, tree palette
+- `core/labelled_export.py` — whole source + `instance_pred`/`semantic_pred` per point
 - `core/format_utils.py` — display / Height Clip bar math
 - `core/adjacency.py` — bbox-only neighbor search
 - `core/object_table.py` — Advance table rows
@@ -31,7 +34,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `ui/axis_compass.py` — `AxisCompass`: XYZ axis overlay at the 3D view's bottom-right
 - `ui/widgets.py` — shared widgets, icon loaders
 - `ui/startup_splash.py` — startup splash and `QApplication` creation (before the heavy imports)
-- `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs
+- `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs (`import_dialog.py`: field mapping)
 
 ## Main flows
 
@@ -47,6 +50,19 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - Open/close: `_on_open_project` / `_on_new_project` → `_close_current_project` →
   `_open_project` → `TreeStore.open`. `_on_close_project` → `_close_current_project`.
 - Load: `_on_source_load_requested` / `_on_tree_load_requested` → `_after_load_change`.
+- Import: `_on_import_las` → `ImportDialog.get_specs` → `TreeStore.import_point_clouds`
+  (one tree per instance id) → optional `_load_many`.
+- QC edits: `_on_set_semantic` / `_on_assign_to_tree` / `_on_unassign_selection` /
+  `_on_merge_trees` → `TreeStore.set_semantic` / `assign_to_tree` / `unassign_points` /
+  `merge_trees` → `_after_edit` (auto-save). Split = Create Tree from part of a tree.
+- Tree selection: `PointCloudScene.on_click` (left press/release within `CLICK_SLOP_PX`) →
+  `MistApp._on_scene_click` → `_set_tree_selection` (Ctrl toggles), mirrored in both panels;
+  Project list Ctrl/Shift selection feeds back via `RightPanel.sig_trees_selected`. Hover:
+  `on_hover` → debounced `_do_hover` (tree pools only). Emphasis is `_pool_style`: selected >
+  hovered > neighbour (dimmed) — colors are brightened, never replaced, so classes stay visible.
+- Isolate: `_isolate_tree` shows the tree plus `_neighbours` (bbox gap ≤ "Neighbours" radius).
+- Depth limit: `_on_polygon_selected` keeps the polygon hits with view depth in `_last_poly`;
+  `_on_depth_changed` re-applies them (`_apply_polygon_hits`) while the selection is unchanged.
 
 ## Invariants
 
@@ -56,7 +72,10 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `visible_indices` = clip_mask ∧ eye ∧ height_range; `selectable_indices` = visible minus
   locked pools. Selection reads selectable. Change view_state only via `TreeStore` setters.
 - Arrays in `xyz`, `clip_mask`, `_selected` are replaced, never mutated in place (`is` caches).
-- Load/unload/create_tree/unassign clear the selection and `clip_history`.
+- Load/unload/create_tree/unassign/assign/merge clear the selection and `clip_history`.
+- Every pool carries `semantic` (int8, one per row), sliced/concatenated with `xyz`. Edits go to
+  `pending_semantic` per source; `visible_indices` also applies the class filter
+  (`_effective_mask`, which returns `clip_mask` itself when every class is shown).
 - `loaded_bbox`, `visible_bbox`, `visible_xyz_bounds` answer different questions; don't swap them.
 - Height Clip Edit exits only via `_end_height_edit` and never changes `height_range`.
 - Height clip changes keep `_selected`. Hide / Create Tree stop and offer a height reset while

@@ -161,6 +161,9 @@ import numpy as np
 
 from core import project_store as ps
 from core.project_store import Catalog, SourceEntry, TreeEntry
+from core.semantic import (
+    CLASSES, SEMANTIC_DTYPE, UNLABELLED, normalise_semantic, tree_color,
+)
 
 
 class ProjectPointerMissingError(Exception):
@@ -325,6 +328,12 @@ class SourcePool:
     """未分類プール。assignment == 0 の点のみを持つ。"""
     xyz: np.ndarray       # (M,3) float64
     local_id: np.ndarray  # (M,)  int32  由来ソース内でのインデックス
+    # (M,) int8 semantic class per row (core.semantic). Replaced, never mutated (invariant V).
+    semantic: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.semantic is None:
+            self.semantic = np.full(len(self.xyz), UNLABELLED, dtype=SEMANTIC_DTYPE)
 
 
 @dataclass
@@ -333,6 +342,23 @@ class TreePool:
     xyz: np.ndarray        # (K,3) float64
     source_id: np.ndarray  # (K,)  uint16
     local_id: np.ndarray   # (K,)  int32
+    # (K,) int8 semantic class per row. Not stored with the tree: it is gathered from the
+    # origin source's semantic.npy at load (one copy of the truth, §1.4).
+    semantic: np.ndarray | None = None
+
+    def __post_init__(self):
+        if self.semantic is None:
+            self.semantic = np.full(len(self.xyz), UNLABELLED, dtype=SEMANTIC_DTYPE)
+
+
+@dataclass(frozen=True)
+class ImportSpec:
+    """One file to import and how to read its labels (`TreeStore.import_point_clouds`)."""
+    path: Path
+    instance_field: str | None = None
+    semantic_field: str | None = None
+    # True: instance id 0 means "no tree" (besides negative ids, which always do).
+    zero_is_unassigned: bool = True
 
 
 class TreeStore:
@@ -381,6 +407,12 @@ class TreeStore:
         # 未保存の変更。保存完了時にクリアする
         self.pending: dict[int, list[tuple[np.ndarray, int]]] = {}
         self.dirty_trees: set[int] = set()
+        # semantic edits to write back: source_id -> [(local_ids, class), ...] (like `pending`)
+        self.pending_semantic: dict[int, list[tuple[np.ndarray, int]]] = {}
+
+        # clip_mask narrowed by the semantic class filter, per pool:
+        # key -> (clip_mask, semantic, filter, effective_mask). `is` hits only (invariant V).
+        self._eff_cache: dict[PoolKey, tuple] = {}
 
         self.view_state: dict = {
             "visible_indices": {},      # ★一次アウトプット: dict[PoolKey, np.ndarray]
@@ -392,6 +424,9 @@ class TreeStore:
             "selectable_indices": {},   # ★二次アウトプット: dict[PoolKey, np.ndarray]
             "source_locked": {},        #   └─ feeds selectable
             "tree_locked": {},          #   └─ feeds selectable
+            # class -> shown. Feeds visible (and so selectable): hiding a class hides it
+            # in every pool. Change only via set_semantic_visible.
+            "semantic_visible": {c: True for c in CLASSES},
         }
 
         self._sync_catalog()
@@ -495,9 +530,12 @@ class TreeStore:
             source_id, list(PALETTE_COLORS[(source_id - 1) % len(PALETTE_COLORS)]))
 
     def _init_tree_state(self, tree_id: int):
-        """色だけを初期化する（`_init_source_state` と同じ理由）。"""
-        self.tree_colors.setdefault(
-            tree_id, list(PALETTE_COLORS[(tree_id - 1) % len(PALETTE_COLORS)]))
+        """色だけを初期化する（`_init_source_state` と同じ理由）。
+
+        Trees use a golden-angle palette instead of the 15 PALETTE_COLORS: an imported
+        segmentation has 100+ trees side by side, and a 15-color cycle repeats on neighbours.
+        """
+        self.tree_colors.setdefault(tree_id, tree_color(tree_id))
 
     def _reset_source_view_flags(self, source_id: int):
         """ロード時に eye / lock を初期値へ戻す（`setdefault` ではなく代入）。
@@ -638,7 +676,9 @@ class TreeStore:
                 out[key] = (b[4], b[5])
         return out
 
-    def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str) -> int:
+    def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str,
+                   n_assigned: int = 0, has_semantic: bool = False,
+                   unassigned_id: int = 0) -> int:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
 
         xyzは受け取らない。インポートの出口は raw/sources/NNNN/xyz.npy であり、
@@ -648,10 +688,143 @@ class TreeStore:
         source_id = self.meta.next_source_id
         self.meta.next_source_id += 1
         self.meta.sources[source_id] = SourceEntry(
-            name=name, ref=ref, n_points=int(n_points), n_assigned=0, bbox=bbox,
+            name=name, ref=ref, n_points=int(n_points), n_assigned=int(n_assigned), bbox=bbox,
+            has_semantic=has_semantic, unassigned_id=int(unassigned_id),
         )
         self._init_source_state(source_id)
         return source_id
+
+    def import_point_clouds(
+        self,
+        specs: list[ImportSpec],
+        on_file: Callable[[int, Path], None] | None = None,
+        on_progress: Callable[[int, int], None] | None = None,
+        on_stage: Callable[[str], None] | None = None,
+    ) -> tuple[list[int], list[int]]:
+        """Import LAS/LAZ/PLY/PCD files as **one generation**, splitting each into trees.
+
+        Per file (developer_guide.md §8.1, extended):
+          1. `raw/sources/<sid>/xyz.npy` streamed from the file (`ps.import_cloud_to_npy`)
+          2. one tree per instance id: `data/trees/<tid>/R/{xyz,source_id,local_id}.npy`,
+             `TreeEntry.instance_id` = the id in the file, name `tree_<id>`
+          3. `assignment.npy` (tree id per point, 0 for unassigned) and `semantic.npy`
+             (classes from the semantic field, UNLABELLED without one)
+        then one catalog + pointer commit. Everything stays unloaded, like `import_las_files`.
+
+        Negative instance ids are always unassigned; id 0 is too when
+        `spec.zero_is_unassigned` (pipelines disagree: ForestFormer3D uses -1, others 0).
+
+        Same guards and rollback as `import_las_files`: refused with unsaved changes or
+        duplicate names; on failure the catalog in memory is restored and nothing is committed.
+
+        Returns
+        -------
+        (source ids, tree ids) issued, in input order
+        """
+        folder = self._require_folder()
+        if self.has_unsaved_changes():
+            raise ValueError("There are unsaved changes. Save before importing.")
+        duplicates = find_duplicate_sources([s.path for s in specs], self.source_names)
+        if duplicates:
+            raise DuplicateSourceNameError(duplicates)
+
+        rev = ps.new_rev_id(self.meta.rev)
+        saved_sources = dict(self.meta.sources)
+        saved_trees = dict(self.meta.trees)
+        saved_next_source_id = self.meta.next_source_id
+        saved_next_tree_id = self.meta.next_tree_id
+        added_sources: list[int] = []
+        added_trees: list[int] = []
+        try:
+            for i, spec in enumerate(specs):
+                path = Path(spec.path)
+                if on_file is not None:
+                    on_file(i, path)
+                source_id = self.meta.next_source_id
+                info = ps.import_cloud_to_npy(
+                    path, folder, self.meta, source_id,
+                    instance_field=spec.instance_field, semantic_field=spec.semantic_field,
+                    on_progress=on_progress,
+                )
+                n = info["n_points"]
+                if on_stage is not None:
+                    on_stage(f"Splitting {path.name} into trees...")
+                assignment, tree_ids, unassigned_id = self._import_trees(
+                    folder, rev, source_id, path, n, info["instance"], spec.zero_is_unassigned)
+                added_trees += tree_ids
+
+                semantic = (normalise_semantic(info["semantic"]) if info["semantic"] is not None
+                            else np.full(n, UNLABELLED, dtype=SEMANTIC_DTYPE))
+                ps.write_source_assignment(folder, source_id, rev, assignment)
+                ps.write_source_semantic(folder, source_id, rev, semantic)
+                assigned = self.add_source(
+                    path.name, n, info["bbox"], ref=rev,
+                    n_assigned=int(np.count_nonzero(assignment)),
+                    has_semantic=True, unassigned_id=unassigned_id,
+                )
+                assert assigned == source_id
+                added_sources.append(source_id)
+
+            prev_cat = self._commit_generation(rev)
+        except Exception:
+            self.meta.sources = saved_sources
+            self.meta.trees = saved_trees
+            self.meta.next_source_id = saved_next_source_id
+            self.meta.next_tree_id = saved_next_tree_id
+            for tid in added_trees:
+                self.tree_colors.pop(tid, None)
+            raise
+
+        self._collect_garbage(prev_cat)
+        return added_sources, added_trees
+
+    def _import_trees(self, folder: Path, rev: str, source_id: int, path: Path, n_points: int,
+                      instance: np.ndarray | None, zero_is_unassigned: bool,
+                      ) -> tuple[np.ndarray, list[int], int]:
+        """Write one tree per instance id of a freshly imported source (no catalog commit).
+
+        Returns (assignment (N,) int32, issued tree ids, unassigned_id for export).
+        """
+        if instance is None:
+            return np.zeros(n_points, dtype=np.int32), [], 0
+
+        unassigned_id = 0 if zero_is_unassigned and not (instance < 0).any() else -1
+        valid = instance > 0 if zero_is_unassigned else instance >= 0
+        rows = np.flatnonzero(valid)
+        order = np.argsort(instance[rows], kind="stable")   # stable: local ids stay ascending
+        rows = rows[order]
+        ids, starts = np.unique(instance[rows], return_index=True)
+        ends = np.append(starts[1:], len(rows))
+
+        assignment = np.zeros(len(instance), dtype=np.int32)
+        taken = {name for name in self.tree_names.values()}
+        stem = Path(path).stem
+        mm = ps.load_source_xyz(folder, source_id, mmap=True)
+        issued: list[int] = []
+        try:
+            for inst, s, e in zip(ids, starts, ends):
+                local_ids = rows[s:e].astype(np.int32)
+                xyz = np.asarray(mm[local_ids], dtype=np.float64)
+                tree_id = self.meta.next_tree_id
+                self.meta.next_tree_id += 1
+                ps.write_tree_arrays(folder, tree_id, rev, xyz,
+                                     np.full(len(local_ids), source_id, dtype=np.uint16),
+                                     local_ids)
+                name = f"tree_{int(inst):03d}"
+                if name in taken:
+                    name = f"{stem}_tree_{int(inst):03d}"
+                taken.add(name)
+                self.meta.trees[tree_id] = TreeEntry(
+                    name=name, ref=rev, n_points=len(local_ids),
+                    sources={source_id: len(local_ids)}, bbox=_bbox_of(xyz),
+                    instance_id=int(inst),
+                )
+                self._init_tree_state(tree_id)
+                assignment[local_ids] = tree_id
+                issued.append(tree_id)
+        finally:
+            del mm
+        return assignment, issued, unassigned_id
 
     def import_las_files(
         self,
@@ -800,14 +973,30 @@ class TreeStore:
         for s in range(0, len(local_id), _GATHER_CHUNK):
             xyz[s:s + _GATHER_CHUNK] = mm[local_id[s:s + _GATHER_CHUNK]]
         del mm  # mmapのファイルハンドルを掴み続けない（v3 §4.2 のWindows注意）
+        semantic = self._gather_semantic(source_id, local_id)
 
-        self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id)
+        self.loaded_sources[source_id] = SourcePool(xyz=xyz, local_id=local_id, semantic=semantic)
         self._init_source_state(source_id)
         self._reset_source_view_flags(source_id)
         self.view_state["clip_mask"][(POOL_SOURCE, source_id)] = \
             np.ones(len(xyz), dtype=bool)
         self.view_state["clip_history"].clear()  # プール構成が変わるため
         self._update_visible_indices()
+
+    def _gather_semantic(self, source_id: int, local_ids: np.ndarray) -> np.ndarray:
+        """Semantic classes of `local_ids` of a source: semantic.npy (if any) plus the
+        unsaved `pending_semantic` edits applied in order (same rule as `pending` in load_source:
+        skipping them would resurrect the old classes)."""
+        out = np.full(len(local_ids), UNLABELLED, dtype=SEMANTIC_DTYPE)
+        if self.folder is not None and source_id in self.meta.sources:
+            mm = ps.load_source_semantic(self.folder, self.meta, source_id, mmap=True)
+            if mm is not None:
+                for s in range(0, len(local_ids), _GATHER_CHUNK):
+                    out[s:s + _GATHER_CHUNK] = mm[local_ids[s:s + _GATHER_CHUNK]]
+                del mm
+        for edited, cls in self.pending_semantic.get(source_id, []):
+            out[np.isin(local_ids, edited)] = cls
+        return out
 
     def unload_source(self, source_id: int):
         """未分類プールを破棄する。ディスクアクセスも他プールへの移動も発生しない。
@@ -822,6 +1011,7 @@ class TreeStore:
         self._vis_cache.pop((POOL_SOURCE, source_id), None)
         self._xyz_cache.pop((POOL_SOURCE, source_id), None)
         self._novh_cache.pop((POOL_SOURCE, source_id), None)
+        self._eff_cache.pop((POOL_SOURCE, source_id), None)
         # eye / lock はロード済みプールに紐づく
         self.view_state["source_visible"].pop(source_id, None)
         self.view_state["source_locked"].pop(source_id, None)
@@ -834,10 +1024,17 @@ class TreeStore:
             return
         folder = self._require_folder()
         xyz, source_id_arr, local_id_arr = ps.load_tree_arrays(folder, self.meta, tree_id)
+        source_id_arr = np.ascontiguousarray(source_id_arr, dtype=np.uint16)
+        local_id_arr = np.ascontiguousarray(local_id_arr, dtype=np.int32)
+        semantic = np.full(len(local_id_arr), UNLABELLED, dtype=SEMANTIC_DTYPE)
+        for sid in np.unique(source_id_arr):
+            rows = source_id_arr == sid
+            semantic[rows] = self._gather_semantic(int(sid), local_id_arr[rows])
         self.loaded_trees[tree_id] = TreePool(
             xyz=np.ascontiguousarray(xyz, dtype=np.float64),
-            source_id=np.ascontiguousarray(source_id_arr, dtype=np.uint16),
-            local_id=np.ascontiguousarray(local_id_arr, dtype=np.int32),
+            source_id=source_id_arr,
+            local_id=local_id_arr,
+            semantic=semantic,
         )
         self._init_tree_state(tree_id)
         self._reset_tree_view_flags(tree_id)
@@ -864,6 +1061,7 @@ class TreeStore:
         self._vis_cache.pop((POOL_TREE, tree_id), None)
         self._xyz_cache.pop((POOL_TREE, tree_id), None)
         self._novh_cache.pop((POOL_TREE, tree_id), None)
+        self._eff_cache.pop((POOL_TREE, tree_id), None)
         # eye / lock はロード済みプールに紐づく
         self.view_state["tree_visible"].pop(tree_id, None)
         self.view_state["tree_locked"].pop(tree_id, None)
@@ -879,6 +1077,14 @@ class TreeStore:
 
     def set_tree_visible(self, tree_id: int, visible: bool):
         self._set_view_flag("tree_visible", tree_id, visible)
+
+    def set_visible_only(self, keys: set[PoolKey] | None):
+        """Show only the loaded pools in `keys` (None: show every loaded pool), one recompute."""
+        for sid in self.loaded_sources:
+            self.view_state["source_visible"][sid] = keys is None or (POOL_SOURCE, sid) in keys
+        for tid in self.loaded_trees:
+            self.view_state["tree_visible"][tid] = keys is None or (POOL_TREE, tid) in keys
+        self._update_visible_indices()
 
     def set_source_locked(self, source_id: int, locked: bool):
         self._set_view_flag("source_locked", source_id, locked)
@@ -914,6 +1120,7 @@ class TreeStore:
             mask = clip_mask.get(key)
             if mask is None or not shown:
                 return
+            mask = self._effective_mask(key, mask)
             c = self._vis_cache.get(key)
             if c is not None and c[0] is xyz and c[1] is mask and c[2] == height_range:
                 idx = c[3]  # ヒット: 前回と同じndarrayオブジェクトを返す
@@ -954,13 +1161,43 @@ class TreeStore:
                 key = (POOL_SOURCE, source_id)
                 mask = clip_mask.get(key)
                 if mask is not None:
-                    yield key, mask
+                    yield key, self._effective_mask(key, mask)
         for tree_id in self.loaded_trees:
             if self.view_state["tree_visible"].get(tree_id, True):
                 key = (POOL_TREE, tree_id)
                 mask = clip_mask.get(key)
                 if mask is not None:
-                    yield key, mask
+                    yield key, self._effective_mask(key, mask)
+
+    def _effective_mask(self, key: PoolKey, clip: np.ndarray) -> np.ndarray:
+        """clip_mask narrowed by the semantic class filter.
+
+        With every class shown this returns `clip` itself, so the `is`-keyed caches
+        downstream behave exactly as before. Otherwise the narrowed mask is cached on
+        (clip, semantic array, filter) identity, so repeated redraws reuse the same object.
+        """
+        shown = self.view_state["semantic_visible"]
+        if all(shown.values()):
+            return clip
+        sem = self.pool_semantic(key)
+        flt = tuple(sorted(c for c, on in shown.items() if on))
+        c = self._eff_cache.get(key)
+        if c is not None and c[0] is clip and c[1] is sem and c[2] == flt:
+            return c[3]
+        eff = clip & np.isin(sem, np.asarray(flt, dtype=SEMANTIC_DTYPE))
+        self._eff_cache[key] = (clip, sem, flt, eff)
+        return eff
+
+    def pool_semantic(self, key: PoolKey) -> np.ndarray:
+        kind, ident = key
+        pool = self.loaded_sources[ident] if kind == POOL_SOURCE else self.loaded_trees[ident]
+        return pool.semantic
+
+    def set_semantic_visible(self, cls: int, visible: bool):
+        """Show / hide one semantic class in every pool (visible and selectable follow)."""
+        self.view_state["semantic_visible"] = {
+            **self.view_state["semantic_visible"], int(cls): bool(visible)}
+        self._update_visible_indices()
 
     def _pool_xyz_bounds(self, key: PoolKey, mask: np.ndarray
                          ) -> tuple[float, float, float, float, float, float] | None:
@@ -1107,6 +1344,7 @@ class TreeStore:
             ],
             "height_range": (None if vs["height_range"] is None
                              else [float(vs["height_range"][0]), float(vs["height_range"][1])]),
+            "semantic_visible": {str(c): bool(on) for c, on in vs["semantic_visible"].items()},
         }
 
         masks: dict[str, np.ndarray] = {}
@@ -1195,6 +1433,16 @@ class TreeStore:
 
         hr = info.get("height_range")
         vs["height_range"] = None if hr is None else (float(hr[0]), float(hr[1]))
+        sem_vis = info.get("semantic_visible")
+        if isinstance(sem_vis, dict):
+            shown = dict(vs["semantic_visible"])
+            for c, on in sem_vis.items():
+                try:
+                    if int(c) in shown:
+                        shown[int(c)] = bool(on)
+                except (TypeError, ValueError):
+                    continue
+            vs["semantic_visible"] = shown
         vs["clip_history"].clear()
         self._update_visible_indices()
         return selected, skipped
@@ -1232,6 +1480,7 @@ class TreeStore:
         keep[rows] = False
         pool.xyz = pool.xyz[keep]
         pool.local_id = pool.local_id[keep]
+        pool.semantic = pool.semantic[keep]
         self._shrink_clip_mask((POOL_SOURCE, source_id), keep)
 
     def _shrink_tree_pool(self, tree_id: int, rows: np.ndarray):
@@ -1241,6 +1490,7 @@ class TreeStore:
         pool.xyz = pool.xyz[keep]
         pool.source_id = pool.source_id[keep]
         pool.local_id = pool.local_id[keep]
+        pool.semantic = pool.semantic[keep]
         self._shrink_clip_mask((POOL_TREE, tree_id), keep)
         self._refresh_tree_meta(tree_id)
 
@@ -1252,26 +1502,19 @@ class TreeStore:
         self.meta.trees[tree_id].sources = {int(s): int(c) for s, c in zip(sids, counts)}
         self.meta.trees[tree_id].bbox = _bbox_of(pool.xyz)
 
-    def create_tree(self, name: str, selected: dict[PoolKey, np.ndarray]) -> int:
-        """選択点を両プールから抜き取り、新しい個体プールへ移す。
+    def _take_rows(self, selected: dict[PoolKey, np.ndarray], tree_id: int,
+                   skip_tree: int | None = None):
+        """Pull the selected rows out of their pools for tree `tree_id`.
 
-        - 未分類プールから取った点 … source_idはそのソース、local_idはプールが持つ値
-        - 既存の個体プールから取った点 … source_id/local_idをそのまま引き継ぐ。
-          奪われた側の個体もdirty_treesに入る（保存時に書き直す必要があるため）
-        どちらの場合も assignment.npy への書き戻しは (local_id配列, 新tree_id) の
-        1つの形に統一される（元の所属が0でも他の個体でも同じ）。
-
-        Returns
-        -------
-        新しく発行した tree_id
+        Records the assignment write-back (`pending`), shrinks the pools they came from
+        and marks robbed trees dirty. Rows of `skip_tree` are left alone (they already
+        belong to the target). Returns (xyz, source_id, local_id, semantic, gained) where
+        `gained` counts points per source that left the unclassified pool.
         """
-        tree_id = self.meta.next_tree_id
-        self.meta.next_tree_id += 1
-
         parts_xyz: list[np.ndarray] = []
         parts_sid: list[np.ndarray] = []
         parts_lid: list[np.ndarray] = []
-        victims: set[int] = set()
+        parts_sem: list[np.ndarray] = []
         gained: dict[int, int] = {}  # source_id -> 未分類から個体へ移った点数
 
         for key, rows in selected.items():
@@ -1285,31 +1528,61 @@ class TreeStore:
                 parts_xyz.append(pool.xyz[rows])
                 parts_sid.append(np.full(len(rows), ident, dtype=np.uint16))
                 parts_lid.append(local_ids)
+                parts_sem.append(pool.semantic[rows])
                 self._record_pending(ident, local_ids, tree_id)
                 gained[ident] = gained.get(ident, 0) + len(rows)
                 self._shrink_source_pool(ident, rows)
             else:
+                if ident == skip_tree:
+                    continue
                 pool = self.loaded_trees[ident]
                 sub_sid = pool.source_id[rows]
                 sub_lid = pool.local_id[rows]
                 parts_xyz.append(pool.xyz[rows])
                 parts_sid.append(sub_sid)
                 parts_lid.append(sub_lid)
+                parts_sem.append(pool.semantic[rows])
                 for sid in np.unique(sub_sid):
                     self._record_pending(int(sid), sub_lid[sub_sid == sid], tree_id)
-                victims.add(ident)
+                self.dirty_trees.add(ident)
                 self._shrink_tree_pool(ident, rows)
 
         if parts_xyz:
             xyz = np.vstack(parts_xyz)
             source_id_arr = np.concatenate(parts_sid).astype(np.uint16)
             local_id_arr = np.concatenate(parts_lid).astype(np.int32)
+            sem = np.concatenate(parts_sem).astype(SEMANTIC_DTYPE)
         else:
             xyz = np.empty((0, 3), dtype=np.float64)
             source_id_arr = np.empty(0, dtype=np.uint16)
             local_id_arr = np.empty(0, dtype=np.int32)
+            sem = np.empty(0, dtype=SEMANTIC_DTYPE)
+        return xyz, source_id_arr, local_id_arr, sem, gained
 
-        self.loaded_trees[tree_id] = TreePool(xyz, source_id_arr, local_id_arr)
+    def _count_gained(self, gained: dict[int, int]):
+        for source_id, n in gained.items():
+            self.meta.sources[source_id].n_assigned += n
+
+    def create_tree(self, name: str, selected: dict[PoolKey, np.ndarray]) -> int:
+        """選択点を両プールから抜き取り、新しい個体プールへ移す。
+
+        - 未分類プールから取った点 … source_idはそのソース、local_idはプールが持つ値
+        - 既存の個体プールから取った点 … source_id/local_idをそのまま引き継ぐ。
+          奪われた側の個体もdirty_treesに入る（保存時に書き直す必要があるため）
+        どちらの場合も assignment.npy への書き戻しは (local_id配列, 新tree_id) の
+        1つの形に統一される（元の所属が0でも他の個体でも同じ）。
+        Selecting part of one tree and creating a tree from it is how a tree is split.
+
+        Returns
+        -------
+        新しく発行した tree_id
+        """
+        tree_id = self.meta.next_tree_id
+        self.meta.next_tree_id += 1
+
+        xyz, source_id_arr, local_id_arr, sem, gained = self._take_rows(selected, tree_id)
+
+        self.loaded_trees[tree_id] = TreePool(xyz, source_id_arr, local_id_arr, sem)
         # まだディスクに版が無いのでrefはセンチネル。保存時にその世代のrev IDへ差し替わる
         self.meta.trees[tree_id] = TreeEntry(
             name=name, ref=ps.UNWRITTEN_REF, n_points=0, sources={},
@@ -1318,12 +1591,8 @@ class TreeStore:
         self._refresh_tree_meta(tree_id)
         self._init_tree_state(tree_id)
         self._reset_tree_view_flags(tree_id)
-
-        for source_id, n in gained.items():
-            self.meta.sources[source_id].n_assigned += n
-
+        self._count_gained(gained)
         self.dirty_trees.add(tree_id)
-        self.dirty_trees |= victims
 
         self.view_state["clip_mask"][(POOL_TREE, tree_id)] = \
             np.ones(len(xyz), dtype=bool)
@@ -1331,6 +1600,167 @@ class TreeStore:
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
         return tree_id
+
+    def assign_to_tree(self, tree_id: int, selected: dict[PoolKey, np.ndarray]) -> int:
+        """Move the selected points into the existing (loaded) tree `tree_id`.
+
+        Same bookkeeping as `create_tree`, but the points are appended to a tree that
+        already exists, e.g. a branch that leaked to the neighbour goes back to its tree.
+        Rows already in `tree_id` are ignored. Returns the number of points moved.
+        """
+        if tree_id not in self.loaded_trees:
+            raise ValueError(f"Tree {tree_id} is not loaded")
+        xyz, sid, lid, sem, gained = self._take_rows(selected, tree_id, skip_tree=tree_id)
+        if len(xyz) == 0:
+            return 0
+        self._append_to_tree(tree_id, xyz, sid, lid, sem)
+        self._count_gained(gained)
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+        return len(xyz)
+
+    def _append_to_tree(self, tree_id: int, xyz, sid, lid, sem):
+        """Append rows to a loaded tree pool (new arrays, invariant V); new rows are shown."""
+        pool = self.loaded_trees[tree_id]
+        key = (POOL_TREE, tree_id)
+        mask = self.view_state["clip_mask"].get(key)
+        if mask is None:
+            mask = np.ones(len(pool.xyz), dtype=bool)
+        self.view_state["clip_mask"][key] = np.concatenate([mask, np.ones(len(xyz), dtype=bool)])
+        pool.xyz = np.vstack([pool.xyz, xyz])
+        pool.source_id = np.concatenate([pool.source_id, sid]).astype(np.uint16)
+        pool.local_id = np.concatenate([pool.local_id, lid]).astype(np.int32)
+        pool.semantic = np.concatenate([pool.semantic, sem]).astype(SEMANTIC_DTYPE)
+        self._refresh_tree_meta(tree_id)
+        self.dirty_trees.add(tree_id)
+
+    def unassign_points(self, selected: dict[PoolKey, np.ndarray]) -> int:
+        """Return the selected tree points to their sources as unclassified.
+
+        Rows from unclassified pools are already unassigned and are ignored. If the origin
+        source is loaded the points reappear in its pool; otherwise `pending` alone carries
+        the change (as in `unassign_tree`). Returns the number of points returned.
+        """
+        moved = 0
+        for key, rows in selected.items():
+            rows = np.asarray(rows)
+            kind, ident = key
+            if kind != POOL_TREE or len(rows) == 0:
+                continue
+            pool = self.loaded_trees[ident]
+            sub_sid = pool.source_id[rows]
+            sub_lid = pool.local_id[rows]
+            sub_xyz = pool.xyz[rows]
+            sub_sem = pool.semantic[rows]
+            for sid in np.unique(sub_sid):
+                sid = int(sid)
+                m = sub_sid == sid
+                self._return_to_source(sid, sub_lid[m], sub_xyz[m], sub_sem[m])
+            self.dirty_trees.add(ident)
+            self._shrink_tree_pool(ident, rows)
+            moved += len(rows)
+        if moved:
+            self.view_state["clip_history"].clear()
+            self._update_visible_indices()
+        return moved
+
+    def _return_to_source(self, sid: int, local_ids, xyz, sem):
+        """Record points as unclassified again; add them to the source pool if it is loaded."""
+        self._record_pending(sid, local_ids, 0)
+        if sid in self.meta.sources:
+            self.meta.sources[sid].n_assigned -= int(len(local_ids))
+        src = self.loaded_sources.get(sid)
+        if src is None:
+            return  # 未ロード。pendingだけで足りる
+        key = (POOL_SOURCE, sid)
+        mask = self.view_state["clip_mask"].get(key)
+        if mask is None:
+            mask = np.ones(len(src.xyz), dtype=bool)
+        # clip_mask は追加前の長さで作ってから連結する（順序を逆にすると長さがずれる）
+        self.view_state["clip_mask"][key] = np.concatenate(
+            [mask, np.ones(len(local_ids), dtype=bool)])
+        src.xyz = np.vstack([src.xyz, xyz])
+        src.local_id = np.concatenate([src.local_id, local_ids]).astype(np.int32)
+        src.semantic = np.concatenate([src.semantic, sem]).astype(SEMANTIC_DTYPE)
+
+    def merge_trees(self, target_id: int, other_ids: list[int]) -> int:
+        """Merge trees into `target_id` (fixes a tree split into several instances).
+
+        Every point of the other trees moves into the target, then the emptied trees are
+        removed from the catalog the same way `unassign_tree` removes one (recoverable
+        for one generation, ids never reused). Unloaded trees are loaded first.
+        Returns the number of points moved. The caller saves.
+        """
+        others = [int(t) for t in other_ids if int(t) != int(target_id)]
+        if not others:
+            return 0
+        self.load_tree(target_id)
+        for tid in others:
+            self.load_tree(tid)
+        moved = 0
+        for tid in others:
+            n = len(self.loaded_trees[tid].xyz)
+            if n:
+                moved += self.assign_to_tree(
+                    target_id, {(POOL_TREE, tid): np.arange(n, dtype=np.int64)})
+            self._drop_tree(tid)
+        self.view_state["clip_history"].clear()
+        self._update_visible_indices()
+        return moved
+
+    def _drop_tree(self, tree_id: int):
+        """Remove a tree from memory and the catalog (its points must already be elsewhere).
+
+        The catalog entry is stashed in `_unassigned_tree_snapshot` so GC still treats it as
+        referenced by the previous generation (see `unassign_tree`).
+        """
+        self.loaded_trees.pop(tree_id, None)
+        self._unassigned_tree_snapshot[tree_id] = self.meta.trees[tree_id]
+        del self.meta.trees[tree_id]
+        self.dirty_trees.discard(tree_id)  # 外さないと save() が「ロードされていない」で落ちる
+        self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
+        self._vis_cache.pop((POOL_TREE, tree_id), None)
+        self._xyz_cache.pop((POOL_TREE, tree_id), None)
+        self._novh_cache.pop((POOL_TREE, tree_id), None)
+        self._eff_cache.pop((POOL_TREE, tree_id), None)
+        self.view_state["tree_visible"].pop(tree_id, None)
+        self.view_state["tree_locked"].pop(tree_id, None)
+        self.tree_colors.pop(tree_id, None)
+
+    def set_semantic(self, selected: dict[PoolKey, np.ndarray], cls: int) -> int:
+        """Set the semantic class of the selected rows (any pool). Returns points changed.
+
+        The pool's semantic array is replaced (invariant V) and the change is queued per
+        source in `pending_semantic`; trees are not dirtied (classes live with the source,
+        §1.4). Visible indices are recomputed because a class filter may now hide the rows.
+        """
+        cls = int(cls)
+        changed = 0
+        for key, rows in selected.items():
+            rows = np.asarray(rows)
+            if len(rows) == 0:
+                continue
+            kind, ident = key
+            pool = self.loaded_sources[ident] if kind == POOL_SOURCE else self.loaded_trees[ident]
+            sem = pool.semantic.copy()
+            changed += int(np.count_nonzero(sem[rows] != cls))
+            sem[rows] = cls
+            pool.semantic = sem
+            if kind == POOL_SOURCE:
+                self._record_pending_semantic(ident, pool.local_id[rows], cls)
+            else:
+                sub_sid = pool.source_id[rows]
+                sub_lid = pool.local_id[rows]
+                for sid in np.unique(sub_sid):
+                    self._record_pending_semantic(int(sid), sub_lid[sub_sid == sid], cls)
+        self._update_visible_indices()
+        return changed
+
+    def _record_pending_semantic(self, source_id: int, local_ids: np.ndarray, cls: int):
+        if len(local_ids) == 0:
+            return
+        self.pending_semantic.setdefault(source_id, []).append(
+            (np.ascontiguousarray(local_ids, dtype=np.int32), int(cls)))
 
     def unassign_tree(self, tree_id: int) -> bool:
         """個体を削除し、その全点を由来ソースの未分類点へ戻す（行目）。
@@ -1372,35 +1802,9 @@ class TreeStore:
         for sid in np.unique(pool.source_id):
             sid = int(sid)
             rows = pool.source_id == sid
-            local_ids = pool.local_id[rows]
-            self._record_pending(sid, local_ids, 0)
-            if sid in self.meta.sources:
-                # 保存時に書いた配列から数え直されるが、保存までの右パネル表示のために合わせる
-                self.meta.sources[sid].n_assigned -= int(len(local_ids))
-            src = self.loaded_sources.get(sid)
-            if src is None:
-                continue  # 未ロード。pendingだけで足りる
-            key = (POOL_SOURCE, sid)
-            mask = self.view_state["clip_mask"].get(key)
-            if mask is None:
-                mask = np.ones(len(src.xyz), dtype=bool)
-            # clip_mask は追加前の長さで作ってから連結する（順序を逆にすると長さがずれる）
-            self.view_state["clip_mask"][key] = np.concatenate(
-                [mask, np.ones(len(local_ids), dtype=bool)])
-            src.xyz = np.vstack([src.xyz, pool.xyz[rows]])
-            src.local_id = np.concatenate([src.local_id, local_ids]).astype(np.int32)
+            self._return_to_source(sid, pool.local_id[rows], pool.xyz[rows], pool.semantic[rows])
 
-        del self.loaded_trees[tree_id]
-        self._unassigned_tree_snapshot[tree_id] = self.meta.trees[tree_id]
-        del self.meta.trees[tree_id]
-        self.dirty_trees.discard(tree_id)  # 外さないと save() が「ロードされていない」で落ちる
-        self.view_state["clip_mask"].pop((POOL_TREE, tree_id), None)
-        self._vis_cache.pop((POOL_TREE, tree_id), None)
-        self._xyz_cache.pop((POOL_TREE, tree_id), None)
-        self._novh_cache.pop((POOL_TREE, tree_id), None)
-        self.view_state["tree_visible"].pop(tree_id, None)
-        self.view_state["tree_locked"].pop(tree_id, None)
-        self.tree_colors.pop(tree_id, None)
+        self._drop_tree(tree_id)
         # プール構成が変わりUndoの差分が意味を失うため履歴を捨てる（create_treeと同じ扱い）
         self.view_state["clip_history"].clear()
         self._update_visible_indices()
@@ -1485,7 +1889,7 @@ class TreeStore:
     # ──────────────────────────────────────
 
     def has_unsaved_changes(self) -> bool:
-        return bool(self.pending or self.dirty_trees)
+        return bool(self.pending or self.dirty_trees or self.pending_semantic)
 
     def save(self) -> bool:
         """変更されたオブジェクトだけを新しい版として書き、1つの世代を作る（v3 §4.1）。
@@ -1530,17 +1934,36 @@ class TreeStore:
                                  pool.xyz, pool.source_id, pool.local_id)
             new_trees[tree_id] = replace(self.meta.trees[tree_id], ref=rev)
 
-        # 3. assignmentの書き戻し。n_assignedは書いた配列から数え直す（こちらが正）
-        for source_id, edits in self.pending.items():
-            assignment = np.asarray(
-                ps.load_source_assignment(folder, self.meta, source_id)).copy()
-            for local_ids, tree_id in edits:
-                assignment[local_ids] = tree_id
-            ps.write_source_assignment(folder, source_id, rev, assignment)
+        # 3. assignment / semantic の書き戻し。どちらか一方でも変わったソースは新しい版
+        #    ディレクトリを持つので、変わらなかった方は前の版から引き継ぐ（ハードリンク）。
+        #    n_assignedは書いた配列から数え直す（こちらが正）
+        for source_id in sorted(set(self.pending) | set(self.pending_semantic)):
+            entry = self.meta.sources[source_id]
+            n_assigned = entry.n_assigned
+            if source_id in self.pending:
+                assignment = np.asarray(
+                    ps.load_source_assignment(folder, self.meta, source_id)).copy()
+                for local_ids, tree_id in self.pending[source_id]:
+                    assignment[local_ids] = tree_id
+                ps.write_source_assignment(folder, source_id, rev, assignment)
+                n_assigned = int(np.count_nonzero(assignment > 0))
+            else:
+                ps.carry_forward_source_file(folder, self.meta, source_id, rev, "assignment.npy")
+
+            has_semantic = entry.has_semantic
+            if source_id in self.pending_semantic:
+                current = ps.load_source_semantic(folder, self.meta, source_id)
+                semantic = (np.full(entry.n_points, UNLABELLED, dtype=SEMANTIC_DTYPE)
+                            if current is None else np.asarray(current).copy())
+                for local_ids, cls in self.pending_semantic[source_id]:
+                    semantic[local_ids] = cls
+                ps.write_source_semantic(folder, source_id, rev, semantic)
+                has_semantic = True
+            elif has_semantic:
+                ps.carry_forward_source_file(folder, self.meta, source_id, rev, ps.SEMANTIC_NAME)
+
             new_sources[source_id] = replace(
-                self.meta.sources[source_id], ref=rev,
-                n_assigned=int(np.count_nonzero(assignment > 0)),
-            )
+                entry, ref=rev, n_assigned=n_assigned, has_semantic=has_semantic)
 
         # 4-5. 目録 → ポインタ（★コミット点）
         prev_cat = self._commit_generation(rev, sources=new_sources, trees=new_trees)
@@ -1548,6 +1971,7 @@ class TreeStore:
         # 6.
         self.pending = {}
         self.dirty_trees = set()
+        self.pending_semantic = {}
 
         # 7.
         self._collect_garbage(prev_cat)

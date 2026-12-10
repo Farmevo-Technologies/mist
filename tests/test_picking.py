@@ -345,6 +345,7 @@ class _FakeEntry:
     def __init__(self, name, bbox):
         self.name = name
         self.bbox = bbox
+        self.instance_id = None
 
 
 class _FakeMeta:
@@ -365,6 +366,9 @@ class _FakeStore:
 
     def pool_bbox(self, key):
         return self._bbox.get(key)
+
+    def pool_semantic(self, key):
+        return np.full(len(self._xyz[key]), 1, dtype=np.int8)   # every point "wood"
 
 
 def _make_app_for_pick(M, visible_indices, xyz_by_key, bbox_by_key, meta,
@@ -449,7 +453,7 @@ def test_hit_sets_highlight_and_label():
 
     assert app._identify_active is True
     assert app.right_panel.highlight_calls[-1] == (None, 7)
-    assert app.scene.show_calls[-1] == "tree / tree_007"
+    assert app.scene.show_calls[-1] == "tree / tree_007 — wood"
     assert app._redraw_calls == 1
 
 

@@ -146,6 +146,10 @@ class SourceEntry:
     n_points: int
     n_assigned: int
     bbox: BBox
+    # True: data/sources/<sid>/<ref>/semantic.npy exists next to assignment.npy (§1.4)
+    has_semantic: bool = False
+    # instance id written for unassigned points on labelled export (-1 or 0, from import)
+    unassigned_id: int = 0
 
 
 @dataclass
@@ -155,6 +159,9 @@ class TreeEntry:
     n_points: int
     sources: dict[int, int]  # source_id -> そのソース由来の点数
     bbox: BBox
+    # instance id this tree had in the imported cloud (None for trees made in MIST).
+    # Labelled export writes it back, so corrected clouds keep the original ids.
+    instance_id: int | None = None
 
 
 @dataclass
@@ -466,27 +473,38 @@ def _catalog_to_dict(cat: Catalog) -> dict:
         "created_at": cat.created_at,
         "next_source_id": cat.next_source_id,
         "next_tree_id": cat.next_tree_id,
-        "sources": {
-            str(sid): {
-                "name": s.name,
-                "ref": s.ref,
-                "n_points": s.n_points,
-                "n_assigned": s.n_assigned,
-                "bbox": _bbox_to_json(s.bbox),
-            }
-            for sid, s in cat.sources.items()
-        },
-        "trees": {
-            str(tid): {
-                "name": t.name,
-                "ref": t.ref,
-                "n_points": t.n_points,
-                "sources": {str(sid): n for sid, n in t.sources.items()},
-                "bbox": _bbox_to_json(t.bbox),
-            }
-            for tid, t in cat.trees.items()
-        },
+        "sources": {str(sid): _source_to_dict(s) for sid, s in cat.sources.items()},
+        "trees": {str(tid): _tree_to_dict(t) for tid, t in cat.trees.items()},
     }
+
+
+def _source_to_dict(s: SourceEntry) -> dict:
+    d = {
+        "name": s.name,
+        "ref": s.ref,
+        "n_points": s.n_points,
+        "n_assigned": s.n_assigned,
+        "bbox": _bbox_to_json(s.bbox),
+    }
+    # Optional keys are written only when set, so plain-LAS projects keep the original shape.
+    if s.has_semantic:
+        d["semantic"] = True
+    if s.unassigned_id != 0:
+        d["unassigned_id"] = s.unassigned_id
+    return d
+
+
+def _tree_to_dict(t: TreeEntry) -> dict:
+    d = {
+        "name": t.name,
+        "ref": t.ref,
+        "n_points": t.n_points,
+        "sources": {str(sid): n for sid, n in t.sources.items()},
+        "bbox": _bbox_to_json(t.bbox),
+    }
+    if t.instance_id is not None:
+        d["instance_id"] = t.instance_id
+    return d
 
 
 def _catalog_from_dict(data: dict) -> Catalog:
@@ -497,6 +515,8 @@ def _catalog_from_dict(data: dict) -> Catalog:
             n_points=int(s["n_points"]),
             n_assigned=int(s["n_assigned"]),
             bbox=_bbox_from_json(s["bbox"]),
+            has_semantic=bool(s.get("semantic", False)),
+            unassigned_id=int(s.get("unassigned_id", 0)),
         )
         for sid, s in data.get("sources", {}).items()
     }
@@ -507,6 +527,7 @@ def _catalog_from_dict(data: dict) -> Catalog:
             n_points=int(t["n_points"]),
             sources={int(sid): int(n) for sid, n in t["sources"].items()},
             bbox=_bbox_from_json(t["bbox"]),
+            instance_id=(None if t.get("instance_id") is None else int(t["instance_id"])),
         )
         for tid, t in data.get("trees", {}).items()
     }
@@ -568,6 +589,53 @@ def write_source_assignment(folder: str | Path, source_id: int, rev: str,
     """
     path = _source_data_dir(folder, source_id, rev) / "assignment.npy"
     _write_new_npy(path, np.ascontiguousarray(assignment, dtype=np.int32))
+
+
+SEMANTIC_NAME = "semantic.npy"
+
+
+def semantic_path(folder: str | Path, cat: Catalog, source_id: int) -> Path:
+    """data/sources/<sid>/<cat.sources[sid].ref>/semantic.npy (same version dir as assignment)."""
+    ref = cat.sources[source_id].ref
+    return _source_data_dir(folder, source_id, ref) / SEMANTIC_NAME
+
+
+def load_source_semantic(folder: str | Path, cat: Catalog, source_id: int,
+                         mmap: bool = False) -> Optional[np.ndarray]:
+    """(N,) int8 semantic classes of a source, or None if the source has none."""
+    if not cat.sources[source_id].has_semantic:
+        return None
+    return np.load(semantic_path(folder, cat, source_id), mmap_mode="r" if mmap else None)
+
+
+def write_source_semantic(folder: str | Path, source_id: int, rev: str,
+                          semantic: np.ndarray) -> None:
+    """data/sources/<sid>/<rev>/semantic.npy を新規に書く（最終パス直書き+fsync、v3 §4.2）。"""
+    from core.semantic import SEMANTIC_DTYPE
+    path = _source_data_dir(folder, source_id, rev) / SEMANTIC_NAME
+    _write_new_npy(path, np.ascontiguousarray(semantic, dtype=SEMANTIC_DTYPE))
+
+
+def carry_forward_source_file(folder: str | Path, cat: Catalog, source_id: int,
+                              rev: str, name: str) -> None:
+    """Copy an unchanged per-source file (`assignment.npy` / `semantic.npy`) from the current
+    version into version `rev`, so the new version directory is complete on its own (§1.2).
+
+    A hard link costs nothing and keeps "never overwrite" intact (the old version stays
+    byte-for-byte as it was; GC later only drops one link). Filesystems without hard links
+    fall back to a full copy + fsync.
+    """
+    src = _source_data_dir(folder, source_id, cat.sources[source_id].ref) / name
+    dst = _source_data_dir(folder, source_id, rev) / name
+    if dst.exists():
+        raise FileExistsError(f"Refusing to overwrite an existing file: {dst}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copyfile(src, dst)
+        with open(dst, "rb+") as f:
+            os.fsync(f.fileno())
 
 
 # ──────────────────────────────────────
@@ -697,6 +765,86 @@ def import_las_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
     return {"n_points": int(total), "bbox": bbox}
 
 
+def import_cloud_to_npy(path: str | Path, folder: str | Path, cat: Catalog,
+                        source_id: int,
+                        instance_field: Optional[str] = None,
+                        semantic_field: Optional[str] = None,
+                        on_progress: Optional[Callable[[int, int], None]] = None) -> dict:
+    """Write `raw/sources/<sid>/xyz.npy` from any supported cloud (LAS/LAZ/PLY/PCD) and
+    return the instance / semantic fields read on the way.
+
+    Unlike `import_las_to_npy` this does **not** write `assignment.npy`: the caller decides
+    the assignment from the instance labels (one tree per instance) and writes it together
+    with `semantic.npy` and the tree arrays, all in the same generation (§8.1).
+    xyz is streamed through `open_memmap`; only the label columns are kept in RAM
+    (int64 + int16 per point).
+
+    Returns
+    -------
+    dict: "n_points", "bbox", "instance" ((N,) int64 or None), "semantic" ((N,) int16 or None)
+    """
+    from core import cloud_io
+
+    path = Path(path)
+    if not path.exists():
+        raise FileNotFoundError(f"Not found: {path}")
+    header = cloud_io.probe(path)
+    total = header.n_points
+
+    xyz_path = raw_xyz_path(folder, source_id)
+    if source_id in cat.sources:
+        if xyz_path.exists():
+            raise FileExistsError(f"Refusing to overwrite an existing file: {xyz_path}")
+    elif xyz_path.parent.exists():
+        shutil.rmtree(xyz_path.parent)   # interrupted import of an unused sid (§8.1)
+    xyz_path.parent.mkdir(parents=True, exist_ok=True)
+
+    fields = [f for f in (instance_field, semantic_field) if f]
+    instance = np.empty(total, dtype=np.int64) if instance_field else None
+    semantic = np.empty(total, dtype=np.int16) if semantic_field else None
+
+    mm = np.lib.format.open_memmap(str(xyz_path), mode="w+", dtype=np.float64, shape=(total, 3))
+    try:
+        mins = np.full(3, np.inf)
+        maxs = np.full(3, -np.inf)
+        done = 0
+        for chunk in cloud_io.read_chunks(path, fields, CHUNK_SIZE):
+            n = len(chunk["x"])
+            if done + n > total:
+                raise ValueError(f"{path.name}: more points than the header declares ({total:,})")
+            block = mm[done:done + n]
+            block[:, 0] = chunk["x"]
+            block[:, 1] = chunk["y"]
+            block[:, 2] = chunk["z"]
+            if n:
+                for i, k in enumerate("xyz"):
+                    mins[i] = min(mins[i], float(chunk[k].min()))
+                    maxs[i] = max(maxs[i], float(chunk[k].max()))
+            if instance is not None:
+                instance[done:done + n] = chunk[instance_field]
+            if semantic is not None:
+                # clip so out-of-range values (e.g. 255 / float NaN-free) cannot wrap around;
+                # normalise_semantic later maps anything unknown to UNLABELLED
+                semantic[done:done + n] = np.clip(np.asarray(chunk[semantic_field]), -1, 127)
+            done += n
+            if on_progress:
+                on_progress(done, total)
+        if done != total:
+            raise ValueError(f"{path.name}: read {done:,} points but the header declares {total:,}")
+        mm.flush()
+    finally:
+        del mm
+
+    with open(xyz_path, "rb+") as f:
+        os.fsync(f.fileno())
+
+    if total == 0:
+        bbox: BBox = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    else:
+        bbox = (tuple(float(v) for v in mins), tuple(float(v) for v in maxs))
+    return {"n_points": int(total), "bbox": bbox, "instance": instance, "semantic": semantic}
+
+
 # ──────────────────────────────────────
 # 検証（v3 §5.2）
 # ──────────────────────────────────────
@@ -710,7 +858,10 @@ def check_refs(folder: str | Path, cat: Catalog) -> list[str]:
     missing: list[str] = []
 
     for source_id in cat.sources:
-        for p in (raw_xyz_path(folder, source_id), assignment_path(folder, cat, source_id)):
+        paths = [raw_xyz_path(folder, source_id), assignment_path(folder, cat, source_id)]
+        if cat.sources[source_id].has_semantic:
+            paths.append(semantic_path(folder, cat, source_id))
+        for p in paths:
             if not p.exists():
                 missing.append(str(p))
 

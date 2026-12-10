@@ -74,7 +74,8 @@ from pathlib import Path
 
 from PyQt5.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QLabel,
-    QPushButton, QToolButton, QSizePolicy,
+    QPushButton, QToolButton, QSizePolicy, QScrollArea, QFrame,
+    QCheckBox, QDoubleSpinBox, QSlider, QComboBox,
 )
 from PyQt5.QtCore import Qt, QSize, pyqtSignal
 from PyQt5.QtGui import QIcon, QColor
@@ -82,6 +83,15 @@ from PyQt5.QtGui import QIcon, QColor
 from ui.widgets import _make_separator, _load_svg_icon
 from ui.height_clip_bar import HeightClipBar, RangeIndicator
 from core.format_utils import format_height_value
+from core.semantic import CLASSES, CLASS_NAMES, CLASS_COLORS
+
+# Depth limit of polygon selection (m). The slider is logarithmic so 0.1 m and 50 m are
+# both reachable with fine control near the small end, where QC work happens.
+DEPTH_MIN, DEPTH_MAX, DEPTH_DEFAULT = 0.1, 50.0, 2.0
+_DEPTH_SLIDER_STEPS = 1000
+
+COLOR_BY_TREE = "tree"
+COLOR_BY_SEMANTIC = "semantic"
 
 _ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets"
 _ICON_COLOR = QColor("#ddd")  # Tabler SVG アイコン用のUI基調色
@@ -139,14 +149,39 @@ class LeftPanel(QWidget):
     sig_height_range_committed = pyqtSignal(float, float)  # 範囲外ダークアウトの組み直しタイミング
     sig_height_edit_toggled  = pyqtSignal(bool)          # Height ClipのEditモード開始/終了
     sig_height_interaction_toggled = pyqtSignal(bool)    # 下部バーの連続操作中か
+    sig_export_labelled   = pyqtSignal()            # whole source + instance/semantic labels
+    sig_depth_changed     = pyqtSignal(bool, float) # (limit on, depth m) for polygon selection
+    sig_assign_to_tree    = pyqtSignal()            # move selection into an existing tree
+    sig_unassign_selection = pyqtSignal()           # selected tree points -> unassigned
+    sig_color_mode        = pyqtSignal(str)         # COLOR_BY_TREE / COLOR_BY_SEMANTIC
+    sig_semantic_visible  = pyqtSignal(int, bool)   # (class, shown)
+    sig_set_semantic      = pyqtSignal(int)         # set the selection's class
+    sig_tree_step         = pyqtSignal(int)         # -1 / +1: isolate previous / next tree
+    sig_isolate_current   = pyqtSignal()            # isolate the highlighted tree
+    sig_show_all          = pyqtSignal()            # every loaded pool visible again
+    sig_neighbours_changed = pyqtSignal(bool, float)  # (show neighbours of the isolated tree, radius m)
+    sig_merge_selected    = pyqtSignal()            # merge the trees selected by click / panel
+    sig_delete_selected   = pyqtSignal()            # return the selected trees to unassigned
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedWidth(220)
+        self.setFixedWidth(256)   # 220 + room for the scrollbar and the QC rows
         self._setup_ui()
 
     def _setup_ui(self):
-        layout = QVBoxLayout(self)
+        # The groups no longer fit 900 px, so they scroll; the status line stays pinned below.
+        outer = QVBoxLayout(self)
+        outer.setSpacing(4)
+        outer.setContentsMargins(0, 0, 0, 8)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFrameShape(QFrame.NoFrame)
+        content = QWidget()
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        layout = QVBoxLayout(content)
         layout.setSpacing(6)
         layout.setContentsMargins(8, 8, 8, 8)
 
@@ -192,13 +227,21 @@ class LeftPanel(QWidget):
         layout.addWidget(_make_separator())
 
         # ── LASの入出力 ──
-        btn_import = _project_btn("Import LAS", "file-import")
+        btn_import = _project_btn("Import Cloud", "file-import")
+        btn_import.setToolTip("Import LAS / LAZ / PLY / PCD. Instance labels become trees.")
         btn_import.clicked.connect(self.sig_import_las.emit)
         layout.addWidget(btn_import)
 
         btn_export = _project_btn("Export LAS", "file-export")
+        btn_export.setToolTip("Export sources (unassigned points) and trees as separate LAS files")
         btn_export.clicked.connect(self.sig_export_las.emit)
         layout.addWidget(btn_export)
+
+        btn_export_lab = _project_btn("Export Labelled", "file-export")
+        btn_export_lab.setToolTip(
+            "Export a whole cloud with corrected instance_pred / semantic_pred per point")
+        btn_export_lab.clicked.connect(self.sig_export_labelled.emit)
+        layout.addWidget(btn_export_lab)
 
         layout.addWidget(_make_separator())
 
@@ -212,18 +255,26 @@ class LeftPanel(QWidget):
 
         layout.addWidget(_make_separator())
 
-        # ── 高さクリップ ──
-        layout.addWidget(self._make_height_clip_group())
+        # ── Semantic classes ──
+        layout.addWidget(self._make_semantic_group())
 
         layout.addWidget(_make_separator())
+
+        # ── QC: one tree at a time ──
+        layout.addWidget(self._make_qc_group())
+
+        layout.addWidget(_make_separator())
+
+        # ── 高さクリップ ──
+        layout.addWidget(self._make_height_clip_group())
 
         layout.addStretch()
 
         # ステータス表示
         self._lbl_status = QLabel("")
-        self._lbl_status.setStyleSheet("color: #aaa; font-size: 8pt;")
+        self._lbl_status.setStyleSheet("color: #aaa; font-size: 8pt; padding: 0 8px;")
         self._lbl_status.setWordWrap(True)
-        layout.addWidget(self._lbl_status)
+        outer.addWidget(self._lbl_status)
 
     def _make_clip_group(self) -> QWidget:
         group = QWidget()
@@ -305,11 +356,32 @@ class LeftPanel(QWidget):
         layout.addLayout(row_undo_reset)
 
         self._btn_create_tree = _clip_tool_btn()
-        self._btn_create_tree.setText("Create Tree")
+        self._btn_create_tree.setText("New Tree / Split")
+        self._btn_create_tree.setToolTip(
+            "Move the selection into a new tree.\n"
+            "Select part of one tree to split it.")
         self._btn_create_tree.setIcon(_png_icon("export_tree"))
         self._btn_create_tree.setEnabled(False)
         self._btn_create_tree.clicked.connect(self.sig_create_tree.emit)
         layout.addWidget(self._btn_create_tree)
+
+        self._btn_assign = QPushButton("Assign to Tree…")
+        self._btn_assign.setToolTip(
+            "Move the selection into an existing tree\n(defaults to the highlighted / isolated tree)")
+        self._btn_unassign = QPushButton("Unassign")
+        self._btn_unassign.setToolTip("Return the selected tree points to unassigned")
+        for b in (self._btn_assign, self._btn_unassign):
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setEnabled(False)
+            b.setStyleSheet("QPushButton { font-size: 8pt; }" + _DISABLED_QSS)
+        self._btn_assign.clicked.connect(self.sig_assign_to_tree.emit)
+        self._btn_unassign.clicked.connect(self.sig_unassign_selection.emit)
+        row_assign = QHBoxLayout()
+        row_assign.addWidget(self._btn_assign, 3)
+        row_assign.addWidget(self._btn_unassign, 2)
+        layout.addLayout(row_assign)
+
+        layout.addWidget(self._make_depth_row())
 
         group.setStyleSheet("""
             QToolButton {
@@ -401,6 +473,251 @@ class LeftPanel(QWidget):
         layout.addWidget(self._btn_identify)
 
         return group
+
+    # ──────────────────────────────────────
+    # Depth limit (polygon selection)
+    # ──────────────────────────────────────
+
+    def _make_depth_row(self) -> QWidget:
+        """Depth limit for polygon selection: only points from the front-most point inside
+        the polygon to `depth` metres behind it are selected (front to back along the view).
+        The slider acts as a ruler: moving it re-applies the last polygon live."""
+        box = QWidget()
+        v = QVBoxLayout(box)
+        v.setContentsMargins(0, 2, 0, 0)
+        v.setSpacing(2)
+
+        top = QHBoxLayout()
+        self._chk_depth = QCheckBox("Depth limit")
+        self._chk_depth.setFocusPolicy(Qt.NoFocus)
+        self._chk_depth.setToolTip(
+            "Select only points within this depth of the front-most point inside the polygon.\n"
+            "Change the depth after a selection to resize it live.")
+        top.addWidget(self._chk_depth)
+        top.addStretch()
+        self._spin_depth = QDoubleSpinBox()
+        self._spin_depth.setRange(DEPTH_MIN, DEPTH_MAX)
+        self._spin_depth.setDecimals(2)
+        self._spin_depth.setSingleStep(0.1)
+        self._spin_depth.setSuffix(" m")
+        self._spin_depth.setValue(DEPTH_DEFAULT)
+        self._spin_depth.setFocusPolicy(Qt.ClickFocus)
+        top.addWidget(self._spin_depth)
+        v.addLayout(top)
+
+        self._slider_depth = QSlider(Qt.Horizontal)
+        self._slider_depth.setRange(0, _DEPTH_SLIDER_STEPS)
+        self._slider_depth.setFocusPolicy(Qt.NoFocus)
+        self._slider_depth.setValue(self._depth_to_slider(DEPTH_DEFAULT))
+        v.addWidget(self._slider_depth)
+
+        self._depth_syncing = False
+        self._chk_depth.toggled.connect(self._on_depth_control_changed)
+        self._spin_depth.valueChanged.connect(self._on_depth_spin)
+        self._slider_depth.valueChanged.connect(self._on_depth_slider)
+        self._on_depth_control_changed()
+        return box
+
+    @staticmethod
+    def _depth_to_slider(d: float) -> int:
+        import math
+        t = (math.log(d) - math.log(DEPTH_MIN)) / (math.log(DEPTH_MAX) - math.log(DEPTH_MIN))
+        return int(round(max(0.0, min(1.0, t)) * _DEPTH_SLIDER_STEPS))
+
+    @staticmethod
+    def _slider_to_depth(v: int) -> float:
+        import math
+        t = v / _DEPTH_SLIDER_STEPS
+        return math.exp(math.log(DEPTH_MIN) + t * (math.log(DEPTH_MAX) - math.log(DEPTH_MIN)))
+
+    def _on_depth_spin(self, value: float):
+        if self._depth_syncing:
+            return
+        self._depth_syncing = True
+        self._slider_depth.setValue(self._depth_to_slider(value))
+        self._depth_syncing = False
+        self._on_depth_control_changed()
+
+    def _on_depth_slider(self, v: int):
+        if self._depth_syncing:
+            return
+        self._depth_syncing = True
+        self._spin_depth.setValue(round(self._slider_to_depth(v), 2))
+        self._depth_syncing = False
+        self._on_depth_control_changed()
+
+    def _on_depth_control_changed(self, *_):
+        on = self._chk_depth.isChecked()
+        self._spin_depth.setEnabled(on)
+        self._slider_depth.setEnabled(on)
+        self.sig_depth_changed.emit(on, float(self._spin_depth.value()))
+
+    def depth_limit(self) -> float | None:
+        """Current depth limit in metres, or None when the limit is off."""
+        return float(self._spin_depth.value()) if self._chk_depth.isChecked() else None
+
+    def nudge_depth(self, factor: float):
+        """Scale the depth (keyboard [ / ]); turns the limit on."""
+        self._chk_depth.setChecked(True)
+        self._spin_depth.setValue(min(DEPTH_MAX, max(DEPTH_MIN, self._spin_depth.value() * factor)))
+
+    # ──────────────────────────────────────
+    # Semantic classes
+    # ──────────────────────────────────────
+
+    def _make_semantic_group(self) -> QWidget:
+        group = QWidget()
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+
+        header = QHBoxLayout()
+        lbl = QLabel("Semantic")
+        lbl.setStyleSheet("font-weight: bold; color: #aaa; font-size: 8pt;")
+        header.addWidget(lbl)
+        header.addStretch()
+        header.addWidget(QLabel("Color"))
+        self._cmb_color = QComboBox()
+        self._cmb_color.addItem("by tree", COLOR_BY_TREE)
+        self._cmb_color.addItem("by class", COLOR_BY_SEMANTIC)
+        self._cmb_color.setFocusPolicy(Qt.NoFocus)
+        self._cmb_color.setToolTip("Color points by tree instance or by semantic class (C)")
+        self._cmb_color.currentIndexChanged.connect(
+            lambda _i: self.sig_color_mode.emit(self._cmb_color.currentData()))
+        header.addWidget(self._cmb_color)
+        layout.addLayout(header)
+
+        self._sem_checks: dict[int, QCheckBox] = {}
+        self._sem_set_buttons: dict[int, QPushButton] = {}
+        for i, cls in enumerate(CLASSES):
+            row = QHBoxLayout()
+            row.setSpacing(4)
+            chk = QCheckBox()
+            chk.setChecked(True)
+            chk.setFocusPolicy(Qt.NoFocus)
+            chk.setToolTip(f"Show {CLASS_NAMES[cls].lower()} points")
+            chk.toggled.connect(lambda on, c=cls: self.sig_semantic_visible.emit(c, on))
+            row.addWidget(chk)
+            r, g, b = (int(255 * v) for v in CLASS_COLORS[cls])
+            sw = QLabel()
+            sw.setFixedSize(12, 12)
+            sw.setStyleSheet(f"background-color: rgb({r},{g},{b}); border: 1px solid #555;")
+            row.addWidget(sw)
+            key = f"{i + 1}" if cls != CLASSES[-1] else "0"
+            name = QLabel(f"{CLASS_NAMES[cls]}")
+            name.setStyleSheet("font-size: 8pt;")
+            row.addWidget(name, 1)
+            btn = QPushButton(f"Set ({key})" if cls in (0, 1, 2) else "Set")
+            btn.setToolTip(f"Set the selection's class to {CLASS_NAMES[cls].lower()}")
+            btn.setFocusPolicy(Qt.NoFocus)
+            btn.setEnabled(False)
+            btn.setStyleSheet("QPushButton { font-size: 8pt; padding: 2px 6px; }" + _DISABLED_QSS)
+            btn.clicked.connect(lambda _c=False, c=cls: self.sig_set_semantic.emit(c))
+            row.addWidget(btn)
+            layout.addLayout(row)
+            self._sem_checks[cls] = chk
+            self._sem_set_buttons[cls] = btn
+        return group
+
+    def set_color_mode(self, mode: str):
+        i = self._cmb_color.findData(mode)
+        if i >= 0 and i != self._cmb_color.currentIndex():
+            self._cmb_color.setCurrentIndex(i)
+
+    def color_mode(self) -> str:
+        return self._cmb_color.currentData()
+
+    def set_semantic_checks(self, shown: dict[int, bool]):
+        """Reflect the class filter (session restore) without emitting signals."""
+        for cls, chk in self._sem_checks.items():
+            chk.blockSignals(True)
+            chk.setChecked(bool(shown.get(cls, True)))
+            chk.blockSignals(False)
+
+    # ──────────────────────────────────────
+    # QC navigation
+    # ──────────────────────────────────────
+
+    def _make_qc_group(self) -> QWidget:
+        group = QWidget()
+        layout = QVBoxLayout(group)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        lbl = QLabel("QC — one tree at a time")
+        lbl.setStyleSheet("font-weight: bold; color: #aaa; font-size: 8pt;")
+        layout.addWidget(lbl)
+
+        def _btn(text, tip):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setStyleSheet("QPushButton { font-size: 8pt; }" + _DISABLED_QSS)
+            return b
+
+        btn_prev = _btn("◀ Prev (,)", "Isolate the previous loaded tree and zoom to it (,)")
+        btn_next = _btn("Next (.) ▶", "Isolate the next loaded tree and zoom to it (.)")
+        btn_prev.clicked.connect(lambda: self.sig_tree_step.emit(-1))
+        btn_next.clicked.connect(lambda: self.sig_tree_step.emit(1))
+        row = QHBoxLayout()
+        row.addWidget(btn_prev)
+        row.addWidget(btn_next)
+        layout.addLayout(row)
+
+        btn_iso = _btn("Isolate (O)", "Show only the highlighted tree (O)")
+        btn_all = _btn("Show All (A)", "Show every loaded source and tree again (A)")
+        btn_iso.clicked.connect(self.sig_isolate_current.emit)
+        btn_all.clicked.connect(self.sig_show_all.emit)
+        row2 = QHBoxLayout()
+        row2.addWidget(btn_iso)
+        row2.addWidget(btn_all)
+        layout.addLayout(row2)
+
+        row3 = QHBoxLayout()
+        self._chk_neighbours = QCheckBox("Neighbours")
+        self._chk_neighbours.setFocusPolicy(Qt.NoFocus)
+        self._chk_neighbours.setToolTip(
+            "With an isolated tree, also show the trees whose footprint is within this distance (m)\n"
+            "(drawn darker). Ctrl+click two trees, then Merge Selected.")
+        self._spin_neighbours = QDoubleSpinBox()
+        self._spin_neighbours.setRange(0.0, 50.0)
+        self._spin_neighbours.setDecimals(1)
+        self._spin_neighbours.setSingleStep(0.5)
+        self._spin_neighbours.setSuffix(" m")
+        self._spin_neighbours.setValue(2.0)
+        self._spin_neighbours.setFocusPolicy(Qt.ClickFocus)
+        row3.addWidget(self._chk_neighbours)
+        row3.addStretch()
+        row3.addWidget(self._spin_neighbours)
+        layout.addLayout(row3)
+        emit_nb = lambda *_: self.sig_neighbours_changed.emit(
+            self._chk_neighbours.isChecked(), float(self._spin_neighbours.value()))
+        self._chk_neighbours.toggled.connect(emit_nb)
+        self._spin_neighbours.valueChanged.connect(emit_nb)
+
+        hint = QLabel("Click a tree to select it, Ctrl+click to add more")
+        hint.setStyleSheet("color: #888; font-size: 7pt;")
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        self._btn_merge_sel = _btn("Merge (M)", "Merge the selected trees into one")
+        self._btn_delete_sel = _btn("Delete (Del)",
+                                    "Delete the selected trees (their points become unassigned)")
+        self._btn_merge_sel.clicked.connect(self.sig_merge_selected.emit)
+        self._btn_delete_sel.clicked.connect(self.sig_delete_selected.emit)
+        self._btn_merge_sel.setEnabled(False)
+        self._btn_delete_sel.setEnabled(False)
+        row4 = QHBoxLayout()
+        row4.addWidget(self._btn_merge_sel)
+        row4.addWidget(self._btn_delete_sel)
+        layout.addLayout(row4)
+        return group
+
+    def set_tree_selection_count(self, n: int):
+        self._btn_merge_sel.setEnabled(n >= 2)
+        self._btn_delete_sel.setEnabled(n >= 1)
+        self._btn_merge_sel.setText(f"Merge {n} (M)" if n >= 2 else "Merge (M)")
+
+    def neighbour_radius(self) -> float | None:
+        return float(self._spin_neighbours.value()) if self._chk_neighbours.isChecked() else None
 
     _HEIGHT_EDIT_QSS_OFF = "QPushButton { background-color: #1e3a4d; font-size: 8pt; }" + _DISABLED_QSS
     _HEIGHT_EDIT_QSS_ON  = "QPushButton { background-color: #4d1e1e; font-size: 8pt; }" + _DISABLED_QSS
@@ -621,6 +938,10 @@ class LeftPanel(QWidget):
         self._btn_invert.setEnabled(enabled)
         self._btn_create_tree.setEnabled(enabled)
         self._btn_clear_selection.setEnabled(enabled)
+        self._btn_assign.setEnabled(enabled)
+        self._btn_unassign.setEnabled(enabled)
+        for b in self._sem_set_buttons.values():
+            b.setEnabled(enabled)
 
     # ──────────────────────────────────────
     # 内部スロット
