@@ -265,6 +265,7 @@ class RightPanel(QWidget):
     sig_tree_renamed          = pyqtSignal(int, str)   # (tree_id, new_name)
     sig_tree_unassign_requested = pyqtSignal(int)      # tree_id を未分類に戻す要求
     sig_source_delete_requested = pyqtSignal(int)      # source_id を削除する要求
+    sig_properties_requested  = pyqtSignal(str, int)   # (kind, ident) Propertiesを開く要求
     sig_tree_highlighted      = pyqtSignal(object)     # tree_id(int) | None
     sig_all_visible           = pyqtSignal(bool)       # True=全表示, False=全非表示（旧2本を統合）
     # シグナル（プロジェクトパネル: ロード/アンロード）
@@ -393,10 +394,12 @@ class RightPanel(QWidget):
             row_widget, pos, loaded,
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
-            on_rename, on_unassign, on_delete)
+            on_rename, on_unassign, on_delete,
+            on_properties=lambda: self.sig_properties_requested.emit(kind, obj_id))
 
     def _show_load_menu(self, row: QWidget, pos, loaded: bool, on_chosen, on_adjacent,
-                         on_rename=None, on_unassign=None, on_delete=None):
+                         on_rename=None, on_unassign=None, on_delete=None,
+                         on_properties=None):
         """行の右クリックメニュー（ロード / アンロード ＋ 隣接一括ロード、
          ＋ 個体の改名 ＋
         個体を未分類に戻す）。
@@ -406,6 +409,7 @@ class RightPanel(QWidget):
         。破壊的な操作なので最後に置く。
         `on_delete` を渡した行（ソース行のみ）も同様に「Delete Source」を足す（v3 §4.6）。
         全点未分類かどうかはここでは見ない（判定はMistApp側）。
+        `on_properties` を渡すと区切り線の後の最後に「Properties...」を足す（見るだけの操作）。
         プロジェクトパネルとロード済みパネルの両方から呼ばれる。
         `row`はどちらのパネルでも`mapToGlobal`が使えれば良く、`QTreeView`のビューポートを
         渡しても動く。
@@ -425,6 +429,10 @@ class RightPanel(QWidget):
         if on_delete is not None:
             menu.addSeparator()
             act_delete = menu.addAction("Delete Source")
+        act_properties = None
+        if on_properties is not None:
+            menu.addSeparator()
+            act_properties = menu.addAction("Properties...")
         chosen = menu.exec_(row.mapToGlobal(pos))
         menu.deleteLater()   # 親付きのままだと右クリックのたびにメニュー窓が残る（GDI/USERハンドルの消費）
         if chosen is act_load:
@@ -437,6 +445,8 @@ class RightPanel(QWidget):
             on_unassign()
         elif act_delete is not None and chosen is act_delete:
             on_delete()
+        elif act_properties is not None and chosen is act_properties:
+            on_properties()
 
     # ──────────────────────────────────────
     # ロード済みパネル（eye/lock/色/リネーム/ハイライト）
@@ -673,4 +683,5 @@ class RightPanel(QWidget):
             lambda load, s=sig, i=obj_id: s.emit(i, load),
             lambda: self.sig_adjacent_load_requested.emit(kind, obj_id),
             on_rename, on_unassign, on_delete,
+            on_properties=lambda: self.sig_properties_requested.emit(kind, obj_id),
         )

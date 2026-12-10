@@ -25,7 +25,7 @@ current project first.
 | Button | What it does |
 |---|---|
 | **Import** | Adds LAS/LAZ or PLY files to the project as sources |
-| **Export LAS** | Writes trees and unassigned points to LAS files |
+| **Export** | Writes trees and unassigned points to LAS files |
 
 ### View
 
@@ -134,3 +134,6 @@ everything.
 | **Rename** | | ✓ | Renames the tree |
 | **Return to Unassigned** | | ✓ | Deletes the tree and gives its points back to their sources |
 | **Delete Source** | ✓ | | Removes the source from the project |
+| **Properties...** | ✓ | ✓ | Shows the details of one row: for a source, the original file path and import time; for a tree, when it was created and last modified, and which sources its points come from |
+
+Sources and trees made before this was added show **—** for the original file and the times.

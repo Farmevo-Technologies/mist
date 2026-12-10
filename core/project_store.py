@@ -150,6 +150,9 @@ class SourceEntry:
     n_points: int
     n_assigned: int
     bbox: BBox
+    # 以下は任意（この項目が入る前の目録には無く、読むとNone）。Propertiesの表示用
+    origin_path: Optional[str] = None  # インポート元ファイルの絶対パス（タイル分割は全タイル同じ）
+    imported_at: Optional[str] = None  # インポート時刻（UTC、RFC 3339）
 
 
 @dataclass
@@ -159,6 +162,9 @@ class TreeEntry:
     n_points: int
     sources: dict[int, int]  # source_id -> そのソース由来の点数
     bbox: BBox
+    # 以下は任意（この項目が入る前の目録には無く、読むとNone）。Propertiesの表示用
+    created_at: Optional[str] = None   # Create Treeの時刻（UTC、RFC 3339）
+    modified_at: Optional[str] = None  # 点か名前が最後に変わって保存された時刻（同上）
 
 
 @dataclass
@@ -462,6 +468,12 @@ def _bbox_from_json(raw) -> BBox:
     return (tuple(float(v) for v in lo), tuple(float(v) for v in hi))
 
 
+def _with_optional(d: dict, **optional) -> dict:
+    """値がNoneでない任意フィールドだけを`d`へ足す（旧目録と同じ形のまま書くため）。"""
+    d.update({k: v for k, v in optional.items() if v is not None})
+    return d
+
+
 def _catalog_to_dict(cat: Catalog) -> dict:
     return {
         "json_version": PROJECT_JSON_VERSION,
@@ -471,23 +483,31 @@ def _catalog_to_dict(cat: Catalog) -> dict:
         "next_source_id": cat.next_source_id,
         "next_tree_id": cat.next_tree_id,
         "sources": {
-            str(sid): {
-                "name": s.name,
-                "ref": s.ref,
-                "n_points": s.n_points,
-                "n_assigned": s.n_assigned,
-                "bbox": _bbox_to_json(s.bbox),
-            }
+            str(sid): _with_optional(
+                {
+                    "name": s.name,
+                    "ref": s.ref,
+                    "n_points": s.n_points,
+                    "n_assigned": s.n_assigned,
+                    "bbox": _bbox_to_json(s.bbox),
+                },
+                origin_path=s.origin_path,
+                imported_at=s.imported_at,
+            )
             for sid, s in cat.sources.items()
         },
         "trees": {
-            str(tid): {
-                "name": t.name,
-                "ref": t.ref,
-                "n_points": t.n_points,
-                "sources": {str(sid): n for sid, n in t.sources.items()},
-                "bbox": _bbox_to_json(t.bbox),
-            }
+            str(tid): _with_optional(
+                {
+                    "name": t.name,
+                    "ref": t.ref,
+                    "n_points": t.n_points,
+                    "sources": {str(sid): n for sid, n in t.sources.items()},
+                    "bbox": _bbox_to_json(t.bbox),
+                },
+                created_at=t.created_at,
+                modified_at=t.modified_at,
+            )
             for tid, t in cat.trees.items()
         },
     }
@@ -501,6 +521,8 @@ def _catalog_from_dict(data: dict) -> Catalog:
             n_points=int(s["n_points"]),
             n_assigned=int(s["n_assigned"]),
             bbox=_bbox_from_json(s["bbox"]),
+            origin_path=s.get("origin_path"),
+            imported_at=s.get("imported_at"),
         )
         for sid, s in data.get("sources", {}).items()
     }
@@ -511,6 +533,8 @@ def _catalog_from_dict(data: dict) -> Catalog:
             n_points=int(t["n_points"]),
             sources={int(sid): int(n) for sid, n in t["sources"].items()},
             bbox=_bbox_from_json(t["bbox"]),
+            created_at=t.get("created_at"),
+            modified_at=t.get("modified_at"),
         )
         for tid, t in data.get("trees", {}).items()
     }

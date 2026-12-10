@@ -6,7 +6,7 @@
 
 ## 変更の内容（おさらい）
 
-- 左パネルのボタン名: **Import LAS → Import**（Export LAS はそのまま）
+- 左パネルのボタン名: **Import LAS → Import**、**Export LAS → Export**
 - Import を押すと、まず **Import Point Clouds** ダイアログが開く
   （左: 入力ファイル／右: プロジェクト内の名前と Status／右端: Import options／下: 横長の Import ボタン）
 - 名前をダイアログ内で変更できる。同名・読めないファイルは赤い行になり、Import を押せない

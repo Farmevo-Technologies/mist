@@ -684,17 +684,20 @@ class TreeStore:
                 out[key] = (b[4], b[5])
         return out
 
-    def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str) -> int:
+    def add_source(self, name: str, n_points: int, bbox: ps.BBox, ref: str,
+                   origin_path: str | None = None, imported_at: str | None = None) -> int:
         """インポート済みのソースをmetaへ登録しsource_idを発行する。
 
         xyzは受け取らない。インポートの出口は raw/sources/NNNN/xyz.npy であり、
         インポートは常にアンロード状態で完了する（v3 §8.1）。
         `ref`は、そのソースの`assignment.npy`を書いた世代のrev ID（v3 §3.3）。
+        `origin_path` / `imported_at` はPropertiesで見せるだけの記録（目録の任意フィールド）。
         """
         source_id = self.meta.next_source_id
         self.meta.next_source_id += 1
         self.meta.sources[source_id] = SourceEntry(
             name=name, ref=ref, n_points=int(n_points), n_assigned=0, bbox=bbox,
+            origin_path=origin_path, imported_at=imported_at,
         )
         self._init_source_state(source_id)
         return source_id
@@ -797,13 +800,15 @@ class TreeStore:
                 # 中断したインポートの残骸があれば import_las_to_npy が回収する
                 source_id = self.meta.next_source_id
                 grid = grids[i]
+                origin = str(path.resolve())
                 if grid is None:
                     if on_phase is not None:
                         on_phase("Reading")
                     info = ps.import_las_to_npy(
                         path, folder, self.meta, source_id, rev, on_progress=on_progress,
                     )
-                    assigned = self.add_source(names[i], info["n_points"], info["bbox"], ref=rev)
+                    assigned = self.add_source(names[i], info["n_points"], info["bbox"], ref=rev,
+                                               origin_path=origin, imported_at=ps.utc_now_iso())
                     assert assigned == source_id
                     added.append(source_id)
                     continue
@@ -812,7 +817,8 @@ class TreeStore:
                         path, folder, self.meta, source_id, rev, grid,
                         on_progress=on_progress, on_phase=on_phase):
                     assigned = self.add_source(tile_name(names[i], tile["tile"], grid),
-                                               tile["n_points"], tile["bbox"], ref=rev)
+                                               tile["n_points"], tile["bbox"], ref=rev,
+                                               origin_path=origin, imported_at=ps.utc_now_iso())
                     assert assigned == tile["source_id"]
                     added.append(assigned)
 
@@ -1406,9 +1412,11 @@ class TreeStore:
 
         self.loaded_trees[tree_id] = TreePool(xyz, source_id_arr, local_id_arr)
         # まだディスクに版が無いのでrefはセンチネル。保存時にその世代のrev IDへ差し替わる
+        now = ps.utc_now_iso()
         self.meta.trees[tree_id] = TreeEntry(
             name=name, ref=ps.UNWRITTEN_REF, n_points=0, sources={},
             bbox=((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+            created_at=now, modified_at=now,
         )
         self._refresh_tree_meta(tree_id)
         self._init_tree_state(tree_id)
@@ -1563,6 +1571,7 @@ class TreeStore:
         新しい世代を作ったか（Falseなら次回の保存に載る）
         """
         self.meta.trees[tree_id].name = new_name
+        self.meta.trees[tree_id].modified_at = ps.utc_now_iso()
         if self.folder is None or self.has_unsaved_changes():
             return False
         prev_cat = self._commit_generation(ps.new_rev_id(self.meta.rev))
@@ -1615,7 +1624,8 @@ class TreeStore:
         new_trees = dict(self.meta.trees)
 
         # 2. dirtyな個体を書く。サマリ（n_points/sources/bbox）は編集時点で
-        #    _refresh_tree_meta が更新済みなので、refだけを新しい版に差し替える
+        #    _refresh_tree_meta が更新済みなので、refを新しい版に差し替え、更新時刻を進める
+        now = ps.utc_now_iso()
         for tree_id in sorted(self.dirty_trees):
             pool = self.loaded_trees.get(tree_id)
             if pool is None:
@@ -1623,7 +1633,7 @@ class TreeStore:
                 raise RuntimeError(f"Tree {tree_id} has unsaved changes but is not loaded")
             ps.write_tree_arrays(folder, tree_id, rev,
                                  pool.xyz, pool.source_id, pool.local_id)
-            new_trees[tree_id] = replace(self.meta.trees[tree_id], ref=rev)
+            new_trees[tree_id] = replace(self.meta.trees[tree_id], ref=rev, modified_at=now)
 
         # 3. assignmentの書き戻し。n_assignedは書いた配列から数え直す（こちらが正）
         for source_id, edits in self.pending.items():

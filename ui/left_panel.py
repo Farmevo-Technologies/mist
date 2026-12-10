@@ -2,7 +2,7 @@
 left_panel.py
 =============
 左サイドパネル（最小構成）。
-- New Project / Open Project / Close Project / Import / Export LAS
+- New Project / Open Project / Close Project / Import / Export
 - Camera: Set Pivot
 - Selection & Clip: polygon selection, clip in/out, create tree, clear selection, undo, reset
 - Height Clip: 見出し / 有効範囲のMin・Max表示 / 範囲の横棒 / Edit / Reset だけ。見出し行の右端に適用中かどうか（緑● Active / 灰● Inactive）を出す。スライダーとApplyは3Dビュー中央下のHeightClipBar（ui/height_clip_bar.py）へ移った
@@ -204,7 +204,7 @@ class LeftPanel(QWidget):
         btn_import.clicked.connect(self.sig_import_las.emit)
         layout.addWidget(btn_import)
 
-        btn_export = _project_btn("Export LAS", "file-export")
+        btn_export = _project_btn("Export", "file-export")
         btn_export.clicked.connect(self.sig_export_las.emit)
         layout.addWidget(btn_export)
 
@@ -614,7 +614,7 @@ class LeftPanel(QWidget):
         タイミングで暗黙に走らないようにするため。
         起動直後と Close 直後は False で、`MistApp._open_project` が成功したときに
         True になる。
-        `Import` / `Export LAS` は従来どおり押せて、押したときに
+        `Import` / `Export` は従来どおり押せて、押したときに
         警告ダイアログで断る。
         """
         self._btn_close_project.setEnabled(is_open)

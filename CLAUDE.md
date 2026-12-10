@@ -19,6 +19,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `core/format_utils.py` — display / Height Clip bar math
 - `core/adjacency.py` — bbox-only neighbor search
 - `core/object_table.py` — Advance table rows
+- `core/object_properties.py` — right-click Properties rows (one source / tree, catalog only)
 - `core/cloud_distance.py` — C2C distance
 - `core/text_match.py` — Advance name search
 - `core/import_plan.py` — Import dialog row checks (LAS header summary, name clashes, tile rows)
@@ -35,7 +36,7 @@ cut with screen-space polygons, and saved as individuals (auto-save).
 - `ui/widgets.py` — shared widgets, icon loaders
 - `ui/startup_splash.py` — startup splash and `QApplication` creation (before the heavy imports)
 - `ui/import_dialog.py` — `ImportDialog`: input files ↔ source names (future auto-split lives here)
-- `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs
+- `ui/*_dialog.py`, `ui/select_pane.py` — modal dialogs (`ui/properties_dialog.py`: read-only Properties)
 
 ## Main flows
 

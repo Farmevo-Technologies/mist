@@ -1924,3 +1924,71 @@ def test_visible_xyz_bounds_correct_after_unload_and_reload(built_project):
     xyz = store.pool_xyz(key)
     remaining = xyz[mask]
     assert store.visible_xyz_bounds() == _xyz_bounds_of(remaining)
+
+
+# ──────────────────────────────────────
+# Propertiesの記録（origin_path / imported_at / created_at / modified_at）
+# ──────────────────────────────────────
+
+@pytest.fixture
+def fake_clock(monkeypatch):
+    """ps.utc_now_iso を呼ぶたびに1秒進む決まった時刻にする。"""
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(ps, "utc_now_iso",
+                        lambda: f"2026-12-10T00:00:{next(ticks):02d}Z"[:20])
+    return ticks
+
+
+def test_import_records_origin_path_and_time(built_project, tmp_path, fake_clock):
+    from core.tiling import TileGrid
+    folder = built_project.folder
+    store = TreeStore.open(folder)
+    wide = _wide_las(tmp_path / "wide.las")
+    small = _write_las_file(tmp_path / "small.las", np.full((4, 3), 1.0))
+
+    added = store.import_las_files([wide, small], names=["plot", "small"],
+                                   grids=[TileGrid(0.0, 0.0, 10.0, 3, 1), None])
+
+    reopened = TreeStore.open(folder)
+    origins = [reopened.meta.sources[s].origin_path for s in added]
+    assert origins == [str(wide.resolve()), str(wide.resolve()), str(small.resolve())]
+    assert all(reopened.meta.sources[s].imported_at for s in added)
+    # フィクスチャの既存ソースは記録を持たないまま
+    assert reopened.meta.sources[1].origin_path is None
+
+
+def test_create_tree_records_created_and_modified(built_project, fake_clock):
+    folder = built_project.folder
+    store = TreeStore.open(folder)
+    store.load_source(1)
+    tid = store.create_tree("new_tree", {(POOL_SOURCE, 1): np.array([0, 1])})
+    created = store.meta.trees[tid].created_at
+    assert created is not None
+    store.save()
+
+    entry = TreeStore.open(folder).meta.trees[tid]
+    assert entry.created_at == created
+    assert entry.modified_at is not None and entry.modified_at > created
+
+
+def test_editing_or_renaming_a_tree_advances_modified_but_not_created(built_project, fake_clock):
+    folder = built_project.folder
+    store = TreeStore.open(folder)
+    store.load_source(1)
+    tid = store.create_tree("new_tree", {(POOL_SOURCE, 1): np.array([0])})
+    store.save()
+    first = store.meta.trees[tid]
+
+    # 別の個体に点を奪われる → 奪われた側もdirtyとして保存され modified が進む
+    store.create_tree("thief", {(POOL_TREE, tid): np.array([0])})
+    store.save()
+    after_edit = store.meta.trees[tid]
+    assert after_edit.created_at == first.created_at
+    assert after_edit.modified_at > first.modified_at
+    edited_at = after_edit.modified_at   # rename_treeはエントリをその場で書き換えるので値で取る
+
+    store.rename_tree(tid, "renamed")
+    after_rename = TreeStore.open(folder).meta.trees[tid]
+    assert after_rename.name == "renamed"
+    assert after_rename.created_at == first.created_at
+    assert after_rename.modified_at > edited_at

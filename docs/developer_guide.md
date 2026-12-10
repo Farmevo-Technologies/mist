@@ -209,13 +209,19 @@ This is the only file ever replaced: temp file → fsync → `os.replace`.
 | `sources[sid].n_points` | int | rows in `raw/sources/<sid>/xyz.npy` |
 | `sources[sid].n_assigned` | int | count of `assignment > 0` (cache) |
 | `sources[sid].bbox` | [[x,y,z],[x,y,z]] | min / max |
+| `sources[sid].origin_path` | str (optional) | absolute path of the imported file (every tile of a split file has the same one) |
+| `sources[sid].imported_at` | str (optional) | import time, UTC, RFC 3339 |
 | `trees[tid].name` | str | user-given tree name |
 | `trees[tid].ref` | str | rev of `data/trees/<tid>/<ref>/` |
 | `trees[tid].n_points` | int | point count |
 | `trees[tid].sources` | {sid: count} | per-source point counts |
 | `trees[tid].bbox` | [[x,y,z],[x,y,z]] | min / max |
+| `trees[tid].created_at` | str (optional) | Create Tree time, UTC, RFC 3339 |
+| `trees[tid].modified_at` | str (optional) | last save that rewrote the tree's points (including losing points to another tree) or renamed it |
 
 - Object keys are strings (`"1"`), converted with `int()` on read.
+- The optional keys are only for the Properties dialog. Catalogs written before they existed lack
+  them; they read as `None` and are written only when set. `json_version` stays 3.
 - Colors are not saved; they are reassigned from `PALETTE_COLORS` by ID order.
 - View state (eye / lock / clip) is not in the catalog; it goes to `session/` (§10).
 

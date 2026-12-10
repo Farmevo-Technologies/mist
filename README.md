@@ -79,7 +79,7 @@ prompts, the ZIP version, and updates.
    **Create Tree** to save them as a corrected tree.
 6. **Unload All** — Click **Unload All** at the bottom of the **Loaded** list to
    clear the view. The corrected tree stays in the project.
-7. **Export LAS** — Select the corrected trees to export.
+7. **Export** — Select the corrected trees to export.
 
 ![Quick start buttons: the numbers match the steps above](fig/quick_start_buttons.png)
 

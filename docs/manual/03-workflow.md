@@ -18,14 +18,14 @@ For what each button does, see [The Main Window](02-interface.md).
 
 ### Workflow at a glance
 
-![Sources load from the project into the session. Create Tree saves the selection back to the project as tree_001. Export LAS reads the saved trees.](images/workflow-session.png)
+![Sources load from the project into the session. Create Tree saves the selection back to the project as tree_001. Export reads the saved trees.](images/workflow-session.png)
 
 Each filled dot is a selected point. Here, Sources 1, 3, and 5 contribute points to the
 same tree. Source 6 is loaded for context. Click **Create Tree** and name the tree
 `tree_001`. MIST saves it in the project with each point’s coordinates and original source and point IDs.
 
 Use **Unload All** and load the sources for the next tree. When you are ready to export,
-choose the saved trees in **Export LAS**. MIST reads their coordinates from the project
+choose the saved trees in **Export**. MIST reads their coordinates from the project
 and writes one LAS file per tree, even if the session is empty.
 
 ---
@@ -313,9 +313,9 @@ branches from one tree to another.
 
 ## Step 7. Export LAS files
 
-1. **Open the export dialog.** Click **Export LAS** in the left panel. You can export a saved tree even after **Unload All**.
+1. **Open the export dialog.** Click **Export** in the left panel. You can export a saved tree even after **Unload All**.
 
-   ![The Export LAS button outlined in orange with the Loaded list empty](images/export-open.png)
+   ![The Export button outlined in orange with the Loaded list empty](images/export-open.png)
 
 2. **Select the tree.** Under **Tree**, check `final_3036`, the tree created in Step 6. Leave **Source** unchecked to export just this tree, then click **OK**. To export a whole group, check its header.
 

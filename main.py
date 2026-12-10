@@ -169,8 +169,10 @@ from ui.import_dialog import ImportDialog
 from ui.adjacent_load_dialog import AdjacentLoadDialog
 from ui.advance_table_dialog import AdvanceTableDialog
 from ui.loaded_table_dialog import LoadedTableDialog
+from ui.properties_dialog import PropertiesDialog
 startup_splash.show_message("Loading 3D engine…")
 from core.object_table import build_loaded_rows
+from core.object_properties import source_properties, tree_properties
 from core.cloud_distance import min_distance_to_many, DEFAULT_DOWNSAMPLE_STEP
 from ui.scene import PointCloudScene, SELECTED_COLOR, ProjectionMismatchError
 
@@ -356,6 +358,7 @@ class MistApp(QMainWindow):
         rp.sig_tree_renamed.connect(self._on_tree_renamed)
         rp.sig_tree_unassign_requested.connect(self._on_tree_unassign_requested)
         rp.sig_source_delete_requested.connect(self._on_source_delete_requested)
+        rp.sig_properties_requested.connect(self._on_properties_requested)
         rp.sig_all_visible.connect(self._on_all_visible)
         rp.sig_source_load_requested.connect(self._on_source_load_requested)
         rp.sig_tree_load_requested.connect(self._on_tree_load_requested)
@@ -1995,6 +1998,22 @@ class MistApp(QMainWindow):
             + (f" ({hidden:,} pts are not shown — they come from sources that are not loaded)"
                if hidden else "")
         )
+
+    def _on_properties_requested(self, kind: str, ident: int):
+        """行の右クリック「Properties...」から呼ばれる。いまの目録（未保存の個体なら
+        メモリ上のサマリ）から詳細を組み立ててダイアログで見せるだけで、何も変えない。"""
+        meta = self.store.meta
+        if kind == "source":
+            if ident not in meta.sources:
+                return
+            title = f"Source Properties - {source_display_name(meta.sources[ident].name)}"
+            rows = source_properties(meta, ident)
+        else:
+            if ident not in meta.trees:
+                return
+            title = f"Tree Properties - {meta.trees[ident].name}"
+            rows = tree_properties(meta, ident)
+        PropertiesDialog.show_properties(title, rows, self)
 
     def _on_source_delete_requested(self, source_id: int):
         """ソース行の右クリック「Delete Source」から呼ばれる（v3 §4.6）。

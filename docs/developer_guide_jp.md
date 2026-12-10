@@ -252,13 +252,19 @@ MIST/
 | `sources[sid].n_points` | int | `raw/sources/<sid>/xyz.npy` の行数 |
 | `sources[sid].n_assigned` | int | `assignment > 0` の点数（未分類 % の算出用キャッシュ） |
 | `sources[sid].bbox` | [[x,y,z],[x,y,z]] | min / max |
+| `sources[sid].origin_path` | str（任意） | インポート元ファイルの絶対パス（タイル分割は全タイル同じ） |
+| `sources[sid].imported_at` | str（任意） | インポート時刻（UTC、RFC 3339） |
 | `trees[tid].name` | str | 個体名（ユーザー入力・任意文字列） |
 | `trees[tid].ref` | str | `data/trees/<tid>/<ref>/` を指す rev ID |
 | `trees[tid].n_points` | int | 個体の点数 |
 | `trees[tid].sources` | {sid(str): 点数(int)} | 由来ソースと点数のサマリ。開始位置は持たない |
 | `trees[tid].bbox` | [[x,y,z],[x,y,z]] | 表示範囲・カメラ初期化用 |
+| `trees[tid].created_at` | str（任意） | Create Tree の時刻（UTC、RFC 3339） |
+| `trees[tid].modified_at` | str（任意） | 点を書き直した保存（他の個体に点を奪われた場合を含む）か改名の最後の時刻 |
 
 - **オブジェクトキーは必ず文字列**（`"1"`）。読み込み時に `int()` へ変換する
+- **任意キーは Properties ダイアログの表示用だけ。** 追加前の目録には無く、読むと `None`、
+  値があるときだけ書く。`json_version` は 3 のまま
 - **色（source_colors / tree_colors）は保存しない。** `PALETTE_COLORS` から ID 順に毎回再割り当てする
 - **view_state（表示 / 非表示・ロック・クリップ）は目録には保存しない。** 作業状態として
   世代管理の外の `session/` に保存し、開くときに再開するかを選べる（§10）
